@@ -1,6 +1,6 @@
 """The whole Python suite in parallel: the tests `python -m unittest discover -s tests` finds, in slices of each test
 class shared out to a pool of worker processes, a progress line on stderr at most every 15 s, and unittest's own report
-and exit code at the end.
+and exit code at the end, its counts line followed by a line naming each test that failed or errored.
 
     python tests/run.py            the suite, from the repo root
     python tests/run.py -j 8       with 8 workers (default: 3/8 of the CPU count, at least 1)
@@ -89,10 +89,11 @@ def cases(suite):
 
 
 class Stand:
-    """A finished test as the parent prints it: unittest's report reads only str() and shortDescription()."""
+    """A finished test as the parent prints it: unittest's report reads only str() and shortDescription(); `rerun` is
+    the name the run's last lines give it (see rerun)."""
 
-    def __init__(self, name, doc):
-        self.name, self.doc = name, doc
+    def __init__(self, name, doc, rerun=None):
+        self.name, self.doc, self.rerun = name, doc, rerun
 
     def __str__(self):
         return self.name
@@ -101,8 +102,20 @@ class Stand:
         return self.doc
 
 
+def rerun(test):
+    """The name `python -m unittest` reruns a test by from the start folder: a subtest's own test, the class or module of
+    a fixture's error, the module of a module that cannot import."""
+    if isinstance(test, unittest.case._SubTest):
+        return test.test_case.id()
+    if isinstance(test, unittest.suite._ErrorHolder):  # "setUpClass (module.Class)"
+        return test.description.rpartition(" (")[2].rstrip(")")
+    if isinstance(test, unittest.loader._FailedTest):
+        return test._testMethodName
+    return test.id()
+
+
 def stand(test):
-    return str(test), test.shortDescription()
+    return str(test), test.shortDescription(), rerun(test)
 
 
 def start(folder, pattern, marks):
@@ -153,7 +166,7 @@ def not_run(units, error):
     text = "%s: %d tests not run: %d pools in a row broke before a worker started any of them (a worker died on " \
            "loading the tests, or between two). `python -m unittest discover` runs them in one process.\n" \
            % (type(error).__name__, len(tests), RETRIES)
-    return {"run": len(tests), "failures": [], "errors": [("tests not run", None, text)],
+    return {"run": len(tests), "failures": [], "errors": [("tests not run", None, None, text)],
             "skipped": [(*stand(t), "not run") for t in tests], "expectedFailures": [], "unexpectedSuccesses": [],
             "fixtures": []}
 
@@ -283,8 +296,8 @@ def suite(args, clock):
                 part[key] = [e for e in part[key] if e[0] not in fixtures]
             fixtures.update(part["fixtures"])
             for key in ("failures", "errors", "skipped", "expectedFailures"):
-                getattr(result, key).extend((Stand(name, doc), text) for name, doc, text in part[key])
-            result.unexpectedSuccesses.extend(Stand(name, doc) for name, doc in part["unexpectedSuccesses"])
+                getattr(result, key).extend((Stand(*test), text) for *test, text in part[key])
+            result.unexpectedSuccesses.extend(Stand(*test) for test in part["unexpectedSuccesses"])
             done += finished
             # Why a flushed progress line: the report comes only at the end, so a run the engine moved to the
             # background showed an empty output file until it ended (#281). stderr, unittest's own stream, so every
@@ -338,9 +351,23 @@ def suite(args, clock):
             getattr(result, key).sort(key=lambda pair: str(pair[0]))
 
     result = unittest.TextTestRunner(verbosity=0).run(merge)
+    # Why each failed test's name after the counts line: unittest names them only above it, so a run cut to its last
+    # lines (`| tail -15`) lost a one-off failure's name twice (#461, wiki SIM 0052). stderr, after the report on it.
+    for line in named(result, os.path.basename(folder)):
+        print(line, file=sys.stderr, flush=True)
     if result.testsRun == 0 and not result.skipped:
         return 5  # unittest's exit code for a run that found no tests
     return 0 if result.wasSuccessful() else 1
+
+
+def named(result, package):
+    """A line for each test that failed or errored, by the name it reruns by from the start folder's parent (a stand-in
+    such as "tests not run" by its own), one per test, sorted; none for a green run."""
+    kinds = {}
+    for kind, key in (("failed", "failures"), ("error", "errors")):
+        for test, _ in getattr(result, key):
+            kinds.setdefault(test.name if test.rerun is None else "%s.%s" % (package, test.rerun), kind)
+    return ["%s: %s" % (kinds[name], name) for name in sorted(kinds)]
 
 
 if __name__ == "__main__":
