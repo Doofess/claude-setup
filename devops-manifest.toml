@@ -621,7 +621,7 @@ decided = "#75, #77"
 name = "Installer keep flags"
 status = "shipped"
 area = "installer-dev"
-does = "Every keep flag is retired: -KeepScheme since #324 (no scheme is set), -KeepFont and -SkipFont since #418 (no font is installed or set). Each is still taken, so an older command line runs, but does nothing and is not recorded: the run records the clone's path in ~/.claude/claude-setup-state.json with `flags` empty, so an older run's record goes; shell_matrix.py passes no flag to its check, and /setup:setup-check's repair none to install.ps1 (#425)."
+does = "Every keep flag is retired: -KeepScheme since #324 (no scheme is set), -KeepFont and -SkipFont since #418 (no font is installed or set). Each is still taken, so an older command line runs, but does nothing and is not recorded: the run records the clone's path in ~/.claude/claude-setup-state.json and no `flags`, taking an older run's record out; shell_matrix.py passes no flag to its check, and /setup:setup-check's repair none to install.ps1 (#425)."
 decided = "#17, #47, #317, #324, #418, #425"
 
 [feature.installer-keybindings-sync]
@@ -802,7 +802,7 @@ decided = "#98, #105"
 name = "Installer retired mod settings cleanup"
 status = "shipped"
 area = "installer-dev"
-does = "Removes the retired SESSION_CARDS_NO_NERD_FONT from the settings env in its exact case, whatever its value (a mis-cased Env left as it is), and backs up ~/.claude/themes/clear.json to the run's themes\\ and deletes it, on full installs only; settings.json written once, only on a change. It moves no theme, and since #418 no other step does (Clear-RetiredModSettings writes no state file), and a failure fails the run."
+does = "Removes the retired SESSION_CARDS_NO_NERD_FONT from the settings env in its exact case, whatever its value (a mis-cased Env left as it is), and backs up ~/.claude/themes/clear.json to the run's themes\\ and deletes it, unless the theme setting is still custom:clear (key and value in their exact case), when the copy stays and the run's output says so, on full installs only; settings.json written once, only on a change. It moves no theme, and since #418 no other step does (Clear-RetiredModSettings writes no state file), and a failure fails the run."
 decided = "#337, #418; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
 
 [feature.installer-retired-skills]

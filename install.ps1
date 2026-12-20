@@ -56,7 +56,8 @@
   6. No font step since #418: no Nerd Font is installed and no Windows Terminal or VS Code font, cell height or
      contrast is set, and what an earlier install set stays. No colour scheme is set: every profile keeps its own
   7. Clears the mod settings older installs wrote: SESSION_CARDS_NO_NERD_FONT leaves the settings env, and
-     ~/.claude/themes/clear.json is deleted (into step 1's backup's themes\). No theme is moved, a retired one included.
+     ~/.claude/themes/clear.json is deleted (into step 1's backup's themes\), unless the theme setting is still
+     custom:clear, when it stays and the output says so. No theme is moved, a retired one included.
      Full installs only, after the step 4 merge
   8. Sets the Windows Terminal start folder, adds a profile block that leaves System32 for C:\dev to both the PowerShell 7
      and the Windows PowerShell 5.1 profile, and sets the 5.1 execution policy to RemoteSigned for this user when it is
@@ -165,18 +166,17 @@ function Write-Utf8NoBom($path, $text) {
   [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
 }
 
-function Set-StateRepo([string]$statePath, [string]$repoDir, [string[]]$flags = @()) {
-  # Records the clone and the flags this install ran with in the state file (/setup:setup-check reads them, so a
-  # repair runs with them). Keeps every other key; writes only on change. `flags` is always written as a JSON array,
-  # [] when empty: since #418 no flag is recorded (the keep flags are retired), so an earlier run's record goes.
+function Set-StateRepo([string]$statePath, [string]$repoDir) {
+  # Records the clone in the state file (/setup:setup-check reads it, to find the clone). Keeps every other key; writes
+  # only on change. An older run's `flags` goes: the keep flags it recorded retired (#324, #418) and nothing reads it
+  # since #425, when /setup:setup-check's repair stopped passing them.
   $state = $null
   if (Test-Path $statePath) { $state = Read-Utf8 $statePath | ConvertFrom-Json }
   if ($null -eq $state) { $state = [pscustomobject]@{} }
-  $flagList = [string[]]@($flags | Where-Object { $_ })
-  $same = $state.PSObject.Properties['repo'] -and $state.repo -ceq $repoDir -and $state.PSObject.Properties['flags'] -and ((@($state.flags) -join ' ') -ceq ($flagList -join ' '))
+  $same = $state.PSObject.Properties['repo'] -and $state.repo -ceq $repoDir -and -not $state.PSObject.Properties['flags']
   if ($same) { return }
   $state | Add-Member -NotePropertyName repo -NotePropertyValue $repoDir -Force
-  $state | Add-Member -NotePropertyName flags -NotePropertyValue $flagList -Force
+  $state.PSObject.Properties.Remove('flags')
   Write-Utf8NoBom $statePath (($state | ConvertTo-Json -Depth 20) + "`n")
 }
 
@@ -833,8 +833,11 @@ function Remove-VisualKeybinding($kb) {
 # switch, leaves the settings env whatever its value; env counts only in its exact case, as Claude Code reads it, so a
 # mis-cased Env stays as it is. settings.json is written only when the switch was there. Then the retired copy
 # $claudeDir\themes\clear.json, which custom:clear named, is copied into $backup\themes and deleted; the user's other
-# themes stay. No theme is moved, a retired one included (#337's move to dark and light went with #418), and the state
-# file is not touched. Returns NoNerdFont (the switch was removed) and Removed (the clear copy was deleted).
+# themes stay. The copy stays while the theme setting still names it (theme custom:clear, key and value in their exact
+# case, as Claude Code reads them): no theme is moved since #418, so deleting it would leave the setting naming a missing
+# file, and Claude Code would fall back to its default theme unasked. No theme is moved, a retired one included (#337's
+# move to dark and light went with #418), and the state file is not touched. Returns NoNerdFont (the switch was
+# removed), Removed (the clear copy was deleted) and Kept (the copy stays, as the theme names it).
 function Clear-RetiredModSettings([string]$settingsPath, [string]$claudeDir, [string]$backup) {
   $settings = ConvertFrom-JsonExact (Read-Utf8 $settingsPath)
   $name = 'SESSION_CARDS_NO_NERD_FONT'
@@ -846,15 +849,20 @@ function Clear-RetiredModSettings([string]$settingsPath, [string]$claudeDir, [st
     Write-Utf8NoBom $settingsPath ((ConvertTo-SettingsJson $settings) + "`n")
   }
   $copy = Join-Path $claudeDir 'themes\clear.json'
+  $themeProp = Get-ExactProperty $settings 'theme'
+  $named = [bool]($themeProp -and $themeProp.Value -is [string] -and $themeProp.Value -ceq 'custom:clear')
   $removed = $false
-  if (Test-Path -LiteralPath $copy -PathType Leaf) {
+  $kept = $false
+  if ($named) {
+    $kept = Test-Path -LiteralPath $copy -PathType Leaf
+  } elseif (Test-Path -LiteralPath $copy -PathType Leaf) {
     $saved = Join-Path $backup 'themes'
     New-Item -ItemType Directory -Force $saved | Out-Null
     Copy-Item -LiteralPath $copy (Join-Path $saved 'clear.json') -Force
     Remove-Item -LiteralPath $copy -Force
     $removed = $true
   }
-  [pscustomobject]@{ NoNerdFont = $switch; Removed = $removed }
+  [pscustomobject]@{ NoNerdFont = $switch; Removed = $removed; Kept = $kept }
 }
 
 # statusbar.py retires (user stories 37 to 39): the better-tui mod draws the bar. On every full install this takes
@@ -1337,18 +1345,20 @@ function Invoke-CleanSlate([string]$id, [string]$claudeDir, [string]$claudeJson,
   # the setup uninstalls itself, and $userPlugin, which stays at every scope.
   & $step 'plugins' 'plugins' {
     $failed = New-Object 'System.Collections.Generic.List[string]'
-    $pl = Remove-AllUserPlugins $claude $failed @($setupPlugin, $userPlugin)
+    # Each kept plugin's id and its owner, the word the lines name it by; the ids match in any case, as
+    # Remove-AllUserPlugins' keep list does.
+    $owners = @{ $userPlugin = 'user' }
+    if ($setupPlugin) { $owners[$setupPlugin] = 'setup' }
+    $pl = Remove-AllUserPlugins $claude $failed @($owners.Keys)
     foreach ($p in $pl.Removed) { & $line "uninstalled plugin $p" }
-    foreach ($p in $pl.Kept) {
-      if ($p -eq $userPlugin) { & $line "plugin $p is the user's own, at user scope; kept" 'none' }
-      else { & $line "plugin $p is the setup's own, at user scope; kept" 'none' }
-    }
+    foreach ($p in $pl.Kept) { & $line "plugin $p is the $($owners[$p])'s own, at user scope; kept" 'none' }
     foreach ($e in $pl.Elsewhere) {
-      if ($setupPlugin -and $e.Id -eq $setupPlugin -and $e.Scope -eq 'project') {
+      $owner = $owners[[string]$e.Id]   # [string]: a hashtable refuses a $null index
+      if ($owner -eq 'setup' -and $e.Scope -eq 'project') {
         & $line "plugin $($e.Id) is the setup's own, at project scope in $($e.Path); the setup uninstalls it there and keeps it at user scope" 'none'
         continue
       }
-      if ($e.Id -eq $userPlugin) {
+      if ($owner -eq 'user') {
         & $line "plugin $($e.Id) is the user's own, at $($e.Scope) scope in $($e.Path); kept" 'none'
         continue
       }
@@ -5041,22 +5051,23 @@ if (-not $Check) {
   if ($removed -eq 0) { Write-Color '    nothing to remove' 244 }
 
   # No flag is recorded any more: -KeepScheme (#324), -KeepFont and -SkipFont (#418) are retired and do nothing, so
-  # `flags` is written empty and a record of one from an earlier run goes on this one.
+  # the state file holds no `flags`, and a record of them from an earlier run goes on this one.
   Set-StateRepo (Join-Path $claudeDir 'claude-setup-state.json') $repo
 
   # 6. No font step since #418 (spec #409, the owner's Q29): no Nerd Font is installed and Windows Terminal's font and
   # cell height are not set; what an earlier install set stays.
 
   # 7. The mod settings older installs wrote (#337), still taken back (#418, the owner's Q32): the retired
-  # SESSION_CARDS_NO_NERD_FONT leaves the env, and the retired user-level clear copy goes, after a backup
-  # (Clear-RetiredModSettings); on full installs only, after the merge, which keeps the PC's env keys. No theme is moved
-  # (#418). No row checks it, so a failure fails the run.
+  # SESSION_CARDS_NO_NERD_FONT leaves the env, and the retired user-level clear copy goes, after a backup, unless the
+  # theme setting still names it (custom:clear), when it stays (Clear-RetiredModSettings); on full installs only, after
+  # the merge, which keeps the PC's env keys. No theme is moved (#418). No row checks it, so a failure fails the run.
   Write-Step 'Retired mod settings'
   try {
     $retired = Clear-RetiredModSettings $settingsPath $claudeDir $backup
     if ($retired.NoNerdFont) { Write-Host '    removed SESSION_CARDS_NO_NERD_FONT from the settings env (retired: the mod recognises a Nerd Font itself)' }
     if ($retired.Removed) { Write-Host "    deleted ~/.claude/themes/clear.json (retired; a copy is in $backup\themes)" }
-    if (-not ($retired.NoNerdFont -or $retired.Removed)) { Write-Color '    nothing to clear' 244 }
+    if ($retired.Kept) { Write-Color '    kept ~/.claude/themes/clear.json (retired, but the theme setting custom:clear names it)' 244 }
+    if (-not ($retired.NoNerdFont -or $retired.Removed -or $retired.Kept)) { Write-Color '    nothing to clear' 244 }
   } catch {
     Write-Color "    retired settings: $($_.Exception.Message)" 203
     $failures += "retired mod settings: $($_.Exception.Message)"
