@@ -244,7 +244,7 @@ mismatch the status bar shows one line once in the session, a row of its own abo
 palette's text colour: `better-tui: This terminal is light but your theme is dark: pick Auto in /theme` (or `dark` and
 `light` the other way round). It is the bar's own row, not one of Claude Code's toasts, as Claude Code draws a toast
 in the theme's grey, which a mismatched theme leaves unreadable. Where Claude Code spares the status line one row only,
-or a status line command of yours prints, the bar draws no hint. It changes no setting and writes no file. `auto` never gets it, and nor does a session whose background came from the fallback (step 3 above), a theme of a plugin
+or a status line command of yours prints, the bar draws no theme hint. It changes no setting and writes no file. `auto` never gets it, and nor does a session whose background came from the fallback (step 3 above), a theme of a plugin
 whose folder the mod was not told (one with a hooks module loaded before better-tui), a custom theme whose
 file the mod cannot read, a session under `NO_COLOR`, or one no one sees (`claude -p`, the SDK). Claude Code fixes the theme it draws at a session's start, so the mod checks then alone, not when Terminal's
 scheme changes mid-session.
@@ -260,7 +260,7 @@ session that read no background (a headless `claude -p`, a terminal the mod cann
 only where that file does not exist yet, and never overwrites one. `/theme` lists them as "better-tui dark" and "better-tui light";
 the mod never sets the theme, nor does the installer. To use one, pick "better-tui dark" on a dark terminal or
 "better-tui light" on a light one (the files are written at a session's start, so they are listed from the next session
-on); unlike `auto` it does not follow the window, so a session on the other kind of background gets the hint. A host app that runs Claude Code on the other kind of background picks the other for its sessions alone with
+on); unlike `auto` it does not follow the window, so a session on the other kind of background gets the theme hint. A host app that runs Claude Code on the other kind of background picks the other for its sessions alone with
 `--settings '{"theme":"custom:better-tui-light"}'` (`custom:better-tui-dark` for a dark one). A running session redraws
 the moment the file its theme names changes, and a dark and a light session at once each keep their own. What a theme
 cannot reach: syntax highlighting and markdown follow Claude Code's own colours for the theme's kind (its `base`), and
@@ -1373,3 +1373,15 @@ starts from the reference colours, the ones Claude Code's dark theme draws, and 
 terminal's background. The mod writes two generated themes, `better-tui-dark` and `better-tui-light`, for you to pick once
 in `/theme`; a host app picks the other with a `--settings` line. The task list's agent rows are drawn as the transcript's
 agent rows. The mod never changes your settings, and its README says to pick another theme before uninstalling.
+
+better-tui needs no setup (spec #409, ADR 0006, 2026-12-19, better-tui 1.2.0), so it can sit in Anthropic's plugin
+directory: it never changes a setting silently and looks right under the font and theme you already have. Where no Nerd
+Font is recognised, the status bar draws Symbol icons, which any font shows, and the branch is the word label
+`Branch → <name>`; word labels use the arrow `→`. Colour correction moved from the generated themes to redraws: the
+mod redraws the Edit and Write diff, the welcome logo in Claude orange, the other tool results, the notices and the folded
+tool line in its own corrected colours, and the spinner stays Claude Code's. Where the theme's kind does not match the
+terminal's background, one line suggests built-in `auto`, which the README and this manual now recommend; the generated
+themes stay as an optional extra. `install.ps1` no longer installs or updates better-tui, installs the Nerd Font or sets
+a terminal font, and `-Check` drops those rows, while `-KeepFont` and `-SkipFont` are still accepted and do nothing.
+The installer undoes nothing an earlier install set but keeps its cleanups of what older installs left, and
+`setup-check`'s repair stops passing font flags. The glossary names Symbol icons, Nerd Font icons and word labels.
