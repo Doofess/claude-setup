@@ -3,8 +3,8 @@ param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, 
       [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [string]$Lead = '',
       [ValidateSet('lead', 'designer')][string]$Launcher = '',
       [string]$Background = '', [string]$Profile = '', [string]$Font = '', [string]$Theme = '', [switch]$NoStatusLine,
-      [switch]$NoColor, [switch]$Tools, [switch]$Keep, [int]$Frames = 1, [int]$Interval = 200,
-      [int]$BurstAfter = 0)
+      [switch]$NoColor, [switch]$Tools, [switch]$Shell, [switch]$Keep, [int]$Frames = 1, [int]$Interval = 200,
+      [int]$BurstAfter = 0, [string]$Keys = '', [string]$Flags = '')
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
@@ -120,6 +120,99 @@ if ($burstEarly -and ($Frames -lt 2 -or -not $Then -or $Then.Trim() -ceq '/conte
     "-Frames 2 or more and a -Then that runs a turn (not /context) with it, and 0 to 60, not $BurstAfter.")
   exit 1
 }
+# Why a list (#444): a claude flag can widen what the demo reaches, so -Flags passes only the ones listed here, each
+# probed to change what the window draws and nothing else; --verbose shows the transcript in full (2.1.353, observed).
+$launchFlags = @('--verbose')
+# Why each of these is refused, the reason printed beside it; any other flag is off the list until probed. A reason
+# several flags share is one variable, named for what they do.
+$allowList = 'the capture sets the demo''s tool rules itself (-Tools, -Shell), and an allow rule widens a turn'
+$denyList = 'the capture sets the demo''s tool rules itself, and a tool list takes the words after it'
+$printSession = 'a print session draws no window to capture, and runs past the turn checks'
+$pastSession = 'it opens a past session of the folder, someone''s real work, in the demo'
+$flagRefusals = [ordered]@{
+  '--dangerously-skip-permissions' = 'it runs every tool call unasked, past the dontAsk mode a turn runs in'
+  '--allow-dangerously-skip-permissions' = 'it lets the session switch to bypassing every permission check'
+  '--permission-mode' = 'the capture sets the permission mode itself (-Mode), and holds a turn to dontAsk'
+  '--add-dir' = 'it gives the file tools a folder past the demo''s own'
+  '--settings' = 'the capture writes the demo''s one settings file; another would add hooks, allow rules or env'
+  '--setting-sources' = 'it changes which settings files load, the capture''s own among them'
+  '--mcp-config' = 'it starts MCP servers, tools past the demo''s own'
+  '--plugin-dir' = 'it loads a plugin with its hooks and tools: pass a probe mod as -PluginDir, a branch as -Worktree'
+  '--allowedTools' = $allowList
+  '--allowed-tools' = $allowList
+  '--disallowedTools' = $denyList
+  '--disallowed-tools' = $denyList
+  '--tools' = 'the capture sets the demo''s tool rules itself (-Tools, -Shell)'
+  '--agent' = 'the capture starts an agent itself (-Agent, -Launcher), and counts its first turn'
+  '--agents' = 'it defines agents a turn could start, with tools and modes of their own'
+  '--system-prompt' = 'it replaces the system prompt, the capture''s note that keeps a turn to one line among it'
+  '--append-system-prompt' = 'the capture appends the demo''s own system prompt, which keeps a turn to one line'
+  '--chrome' = 'it undoes --no-chrome, and the Chrome dialog writes its answer to the user''s ~/.claude.json'
+  '--ide' = 'it connects the demo to an IDE, a reach past its window'
+  '-p' = $printSession
+  '--print' = $printSession
+  '--resume' = $pastSession
+  '-r' = $pastSession
+  '--continue' = $pastSession
+  '-c' = $pastSession
+  '--fork-session' = $pastSession
+}
+# Why a name without its -- counts as the flag: under pwsh -File, -Flags --verbose binds --verbose as a parameter.
+$flagList = @($Flags -split '[\s,]+' | Where-Object { $_ } | ForEach-Object { if ($_.StartsWith('-')) { $_ } else { "--$_" } })
+foreach ($flag in $flagList) {
+  if ($launchFlags -ccontains $flag) { continue }
+  $name = ($flag -split '=', 2)[0]
+  $why = if ($flagRefusals.Contains($name)) { $flagRefusals[$name] } else {
+    "it is not on the list of flags a demo takes ($($launchFlags -join ', ')); a flag joins it once probed to widen nothing" }
+  Write-Output "refused: -Flags $flag is not passed: $why."
+  exit 1
+}
+# Why named keys alone (#444): type_prompt.py holds the list, so a key that could type a prompt or change the demo's
+# mode is refused here, with the keys it takes, before a window starts. Why its names (PR #446 review): it is the one
+# parser of them, and prints each it takes, lowercased, one a line.
+$keyList = @()
+if ($PSBoundParameters.ContainsKey('Keys')) {
+  $keyCheck = @(& python -I -S (Join-Path $PSScriptRoot 'type_prompt.py') --check $Keys)
+  if ($LASTEXITCODE -ne 0) { Write-Output "$keyCheck"; exit 1 }
+  $keyList = @($keyCheck | Where-Object { $_ })
+}
+# Why not with -BurstAfter (#444): that burst is taken while -Then's turn runs, and keys follow a turn's end.
+if ($keyList.Count -and $burstEarly) {
+  Write-Output 'refused: -Keys are pressed once the last turn ends, and -BurstAfter captures while it runs: pass one.'
+  exit 1
+}
+$token = [guid]::NewGuid().ToString('N')
+$scheme = ''
+$ownScheme = "livecheck-$token"
+$addScheme = $false   # whether the pick is the capture's own scheme, added to Terminal's settings for this run
+if ($Background) {
+  # Why these (#320): Windows Terminal's bundled schemes since 1.0 (its defaults.json), so each name exists on any PC.
+  # The nearest background wins, the first of a tie; none is #f6f5f3, which gets One Half Light (#FAFAFA).
+  # Why one of the capture's own, last (#431, C15, C17): no bundled scheme is near #d0d0d0 (Solarized Light's #FDF6E3
+  # was its pick), so the capture adds one for the run, named by its token as -Font names its profile; last, so a tie
+  # goes to a bundled one.
+  $schemes = [ordered]@{ 'Campbell' = '0C0C0C'; 'Campbell Powershell' = '012456'; 'Vintage' = '000000';
+    'One Half Dark' = '282C34'; 'One Half Light' = 'FAFAFA'; 'Solarized Dark' = '002B36'; 'Solarized Light' = 'FDF6E3';
+    'Tango Dark' = '000000'; 'Tango Light' = 'FFFFFF'; $ownScheme = 'D0D0D0' }
+  $want = $Background.TrimStart('#')
+  $best = [double]::MaxValue
+  foreach ($name in $schemes.Keys) {
+    $distance = 0
+    foreach ($i in 0, 2, 4) {
+      $distance += [Math]::Pow([Convert]::ToInt32($want.Substring($i, 2), 16) - [Convert]::ToInt32($schemes[$name].Substring($i, 2), 16), 2)
+    }
+    if ($distance -lt $best) { $best = $distance; $scheme = $name }
+  }
+  $addScheme = $scheme -ceq $ownScheme
+  $whose = if ($addScheme) { ", the capture's own, added to Terminal's settings for this run" } else { '' }
+  Write-Output "background ${Background}: Windows Terminal scheme $scheme (#$($schemes[$scheme]))$whose"
+}
+# Why not with -Keep (#431, C16): the capture's own scheme goes as the capture ends, and a kept demo would outlive it.
+if ($addScheme -and $Keep) {
+  Write-Output ("refused: -Background $Background draws on a scheme of the capture's own, which it takes out as it " +
+    'ends, so a -Keep demo would outlive it.')
+  exit 1
+}
 # Windows Terminal's settings.json is JSON with comments and trailing commas (JSONC). One scanner, the functions below,
 # both reads it and edits it, so the two never disagree. The index past the string or comment that starts at $i, or $i
 # where none does.
@@ -173,8 +266,11 @@ function Get-WtEnd([string]$t, [int]$open) {
   }
   return $t.Length
 }
-# The index of the [ that opens profiles.list, or profiles itself in the older layout; -1 where there is neither.
-function Find-WtList([string]$t) {
+# The lists a capture adds to: profiles.list, or profiles itself in the older layout, and schemes.
+$profileLists = '/profiles/list', '/profiles'
+$schemeLists = , '/schemes'
+# The index of the [ that opens the first of the lists $paths names that the text holds; -1 where it holds none.
+function Find-WtList([string]$t, [string[]]$paths) {
   $path = New-Object Collections.Generic.List[string]
   $str = ''; $key = ''; $i = 0
   while ($i -lt $t.Length) {
@@ -185,17 +281,17 @@ function Find-WtList([string]$t) {
     elseif ($c -eq ',') { $key = '' }
     elseif ($c -eq '{' -or $c -eq '[') {
       $path.Add($key); $key = ''
-      if ($c -eq '[' -and (($path -join '/') -ceq '/profiles/list' -or ($path -join '/') -ceq '/profiles')) { return $i }
+      if ($c -eq '[' -and $paths -ccontains ($path -join '/')) { return $i }
     }
     elseif (($c -eq '}' -or $c -eq ']') -and $path.Count) { $path.RemoveAt($path.Count - 1) }
     $i++
   }
   return -1
 }
-# The text without the profiles.list entry whose guid is $guid, and the whitespace and comma that set it apart, as
-# the capture added it; $null where no entry has that guid.
-function Remove-WtEntry([string]$t, [string]$guid) {
-  $open = Find-WtList $t
+# The text without the entry of the list $paths names whose $key is $value (a profile's guid, a scheme's name), and the
+# whitespace and comma that set it apart, as the capture added it; $null where no entry there has it.
+function Remove-WtEntry([string]$t, [string[]]$paths, [string]$key, [string]$value) {
+  $open = Find-WtList $t $paths
   if ($open -lt 0) { return $null }
   $end = Get-WtEnd $t $open
   $i = $open + 1
@@ -204,15 +300,35 @@ function Remove-WtEntry([string]$t, [string]$guid) {
     if ($n -ne $i) { $i = $n; continue }
     if ($t[$i] -ne '{') { $i++; continue }
     $close = Get-WtEnd $t $i
-    if ($t.Substring($i, $close - $i + 1) -match ('"guid"\s*:\s*"' + [regex]::Escape($guid) + '"')) {
-      $a = $i; while ($a -gt 0 -and [char]::IsWhiteSpace($t[$a - 1])) { $a-- }
-      $b = $close + 1; $j = $b; while ($j -lt $t.Length -and [char]::IsWhiteSpace($t[$j])) { $j++ }
-      if ($j -lt $t.Length -and $t[$j] -eq ',') { $b = $j + 1 } elseif ($a -gt 0 -and $t[$a - 1] -eq ',') { $a-- }
-      return $t.Substring(0, $a) + $t.Substring($b)
+    if ($t.Substring($i, $close - $i + 1) -match ('"' + $key + '"\s*:\s*"' + [regex]::Escape($value) + '"')) {
+      return Remove-WtSpan $t $i $close
     }
     $i = $close + 1
   }
   return $null
+}
+# The text without the span from $i to $close, the whitespace before it and the comma that sets it apart.
+function Remove-WtSpan([string]$t, [int]$i, [int]$close) {
+  $a = $i; while ($a -gt 0 -and [char]::IsWhiteSpace($t[$a - 1])) { $a-- }
+  $b = $close + 1; $j = $b; while ($j -lt $t.Length -and [char]::IsWhiteSpace($t[$j])) { $j++ }
+  if ($j -lt $t.Length -and $t[$j] -eq ',') { $b = $j + 1 } elseif ($a -gt 0 -and $t[$a - 1] -eq ',') { $a-- }
+  return $t.Substring(0, $a) + $t.Substring($b)
+}
+# The text without the member whose value is the list $paths names, key and all, as the capture added it; $null where
+# there is none, or the list holds anything, as an entry or a comment there is someone else's.
+function Remove-WtMember([string]$t, [string[]]$paths) {
+  $open = Find-WtList $t $paths
+  if ($open -lt 0) { return $null }
+  $end = Get-WtEnd $t $open
+  if ($end -ge $t.Length -or $t.Substring($open + 1, $end - $open - 1).Trim()) { return $null }
+  # Back from the [ over the colon to the key's opening quote: a key the capture wrote holds no quote of its own.
+  $k = $open - 1; while ($k -ge 0 -and [char]::IsWhiteSpace($t[$k])) { $k-- }
+  if ($k -lt 0 -or $t[$k] -ne ':') { return $null }
+  $k--; while ($k -ge 0 -and [char]::IsWhiteSpace($t[$k])) { $k-- }
+  if ($k -lt 1 -or $t[$k] -ne '"') { return $null }
+  $k = $t.LastIndexOf('"', $k - 1)
+  if ($k -lt 0) { return $null }
+  return Remove-WtSpan $t $k $end
 }
 # Hands the text of Terminal's settings file ($wtFile) to $edit and writes back what it returns, keeping the file's
 # UTF-8 BOM or its lack of one; writes nothing and returns $false where $edit returns $null.
@@ -230,8 +346,8 @@ function Update-WtFile([scriptblock]$edit) {
 $wtExe = 'wt'
 $wtFile = ''
 $expectGuid = ''   # the Terminal profile the demo's tab must report, checked once its window is up
-if ($Profile -or $Font) {
-  $asked = if ($Font) { "-Font '$Font'" } else { "-Profile '$Profile'" }
+if ($Profile -or $Font -or $addScheme) {
+  $asked = if ($Font) { "-Font '$Font'" } elseif ($Profile) { "-Profile '$Profile'" } else { "-Background '$Background'" }
   Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class WtAlias {
@@ -305,23 +421,11 @@ public static class WtAlias {
     }
   }
 }
-$scheme = ''
-if ($Background) {
-  # Why these (#320): Windows Terminal's bundled schemes since 1.0 (its defaults.json), so each name exists on any PC.
-  # The nearest background wins, the first of a tie; none is #f6f5f3, which gets One Half Light (#FAFAFA).
-  $schemes = [ordered]@{ 'Campbell' = '0C0C0C'; 'Campbell Powershell' = '012456'; 'Vintage' = '000000';
-    'One Half Dark' = '282C34'; 'One Half Light' = 'FAFAFA'; 'Solarized Dark' = '002B36'; 'Solarized Light' = 'FDF6E3';
-    'Tango Dark' = '000000'; 'Tango Light' = 'FFFFFF' }
-  $want = $Background.TrimStart('#')
-  $best = [double]::MaxValue
-  foreach ($name in $schemes.Keys) {
-    $distance = 0
-    foreach ($i in 0, 2, 4) {
-      $distance += [Math]::Pow([Convert]::ToInt32($want.Substring($i, 2), 16) - [Convert]::ToInt32($schemes[$name].Substring($i, 2), 16), 2)
-    }
-    if ($distance -lt $best) { $best = $distance; $scheme = $name }
-  }
-  Write-Output "background ${Background}: Windows Terminal scheme $scheme (#$($schemes[$scheme]))"
+# Why -Shell needs -Tools (#430, C4, C11): it adds the shells and one fetch to -Tools' rules, whose Read rule is what
+# lets Glob and Grep reach the project folder, and whose refusals (no project folder, no turn) hold for it too.
+if ($Shell -and -not $Tools) {
+  Write-Output 'refused: -Shell adds a narrow shell and one fetch to a -Tools demo: pass -Tools with it.'
+  exit 1
 }
 $projectDir = if ($Project) { 'C:\dev\livecheck-scratch\' + $Lead + '\' + $Project } else { '' }
 # Why a project folder (#236): the tools' file rules reach that fresh scratch folder alone, never a checkout's files.
@@ -410,6 +514,13 @@ if ($Then -and $Prompt -and ($Agent -or $leadTurn)) {
     'lead agent that has one) may run two. Drop -Prompt, or -Agent.')
   exit 1
 }
+# Why -Keys needs one first turn, as -Then does (#444): they are pressed once it ends, and a demo with none runs in
+# bypass, where a key that confirms runs unguarded.
+if ($keyList.Count -and -not $Then -and (-not $turns -or ($Prompt -and ($Agent -or $leadTurn)))) {
+  Write-Output ('refused: -Keys are pressed once the first turn ends, and a demo needs one: a -Prompt, -Agent, ' +
+    '-Launcher designer or lead agent with an initialPrompt, not -Prompt beside such an agent, which may run two.')
+  exit 1
+}
 # Why -Tools needs a turn (#236): the tools are the turn's; with none, -Tools would change nothing the picture shows.
 if ($Tools -and -not $turns) {
   Write-Output ('refused: -Tools gives a turn its tools, and a demo with no -Prompt, -Agent, -Launcher designer or ' +
@@ -433,6 +544,11 @@ public static class LiveW {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  // The most common colour, as 0xRRGGBB, of 32-bit pixels in BGRA order; the first to reach the top count wins a tie.
+  public static int Common(byte[] p) { var n = new System.Collections.Generic.Dictionary<int, int>(); int best = 0, most = 0;
+    for (int i = 0; i + 3 < p.Length; i += 4) { int c = (p[i + 2] << 16) | (p[i + 1] << 8) | p[i]; int k;
+      n.TryGetValue(c, out k); n[c] = ++k; if (k > most) { most = k; best = c; } }
+    return best; }
   public static IntPtr Find(string t) { IntPtr found = IntPtr.Zero;
     EnumWindows((h, l) => { var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.ToString() == t) { found = h; return false; } return true; }, IntPtr.Zero);
     return found; }
@@ -444,7 +560,6 @@ foreach ($v in 'NO_COLOR', 'CLAUDECODE', 'CLAUDE_PID') { Remove-Item "env:$v" -E
 Get-ChildItem env: | Where-Object { $_.Name -like 'CLAUDE_CODE_*' } | ForEach-Object { Remove-Item "env:$($_.Name)" -ErrorAction SilentlyContinue }
 if ($NoColor) { $env:NO_COLOR = '1' }
 
-$token = [guid]::NewGuid().ToString('N')
 $title = "LIVECHK$($token.Substring(0, 8))"
 $settings = Join-Path ([IO.Path]::GetTempPath()) "livecheck-$token.json"   # the token also marks the demo's command line
 # Why no status line of the demo's own (#326): the better-tui mod draws the bar, the worktree's one here, which
@@ -481,7 +596,7 @@ function New-TurnHook([string]$file) {
   [ordered]@{ type = 'command'; command = ('python -I -S "{0}" "{1}"' -f $script, $file.Replace([string][char]92, '/')) }
 }
 $hooks = [ordered]@{}
-if ($Then) {
+if ($Then -or $keyList.Count) {   # -Keys wait for a turn's end the same way (#444)
   $hooks['SessionStart'] = @([ordered]@{ matcher = 'startup'; hooks = @(New-TurnHook $startMarker) })
   $hooks['Stop'] = @([ordered]@{ hooks = @(New-TurnHook $marker) })
 }
@@ -494,6 +609,25 @@ if ($Tools) {
   $holdCommand = 'python -I -S "{0}" "{1}" "{2}"' -f $hold, $holdMarker.Replace([string][char]92, '/'),
     $settings.Replace([string][char]92, '/')
   $hooks['PreToolUse'] = @([ordered]@{ matcher = 'Read'; hooks = @([ordered]@{ type = 'command'; command = $holdCommand; timeout = 330 }) })
+}
+# Why these commands (#430, C3): one per shape a check pictures, the same in Bash and PowerShell: a short result, one
+# folded past three lines, stderr with exit 0, and a failure. Each runs python, which no rule takes for read-only, so its
+# run proves the rule (a read-only echo runs anyway, 2.1.353), and none holds a variable, a redirect, a chain or a quote.
+$shellCommands = @('python --version', 'python -I -m this', 'python -I -W bogus -c pass', 'python -I -c raise')
+# Why a gate beside the exact allow rules (#430, C1, C2, C12): the rules let a chain of allowed parts or a read-only
+# command through (2.1.353, observed), and a hook's refusal holds in every mode and in subagents. It passes the same
+# strings alone, and example.com's page; onFailure block, as a gate that cannot run would let the call through (it
+# blocks from a --settings file too, 2.1.353, observed). Its list is a file beside the settings, which Open-Demo writes
+# and stop-demo.ps1 removes, so a refusal the demo shows names a short hook command.
+$shellList = [IO.Path]::ChangeExtension($marker, '.shell')
+$shellListJson = ''
+if ($Shell) {
+  $lists = [ordered]@{ Bash = $shellCommands; PowerShell = $shellCommands; WebFetch = @('https://example.com/') }
+  $shellListJson = $lists | ConvertTo-Json
+  $gate = 'python -I -S "{0}" "{1}"' -f (Join-Path $PSScriptRoot 'shell_gate.py').Replace([string][char]92, '/'),
+    $shellList.Replace([string][char]92, '/')
+  $hooks['PreToolUse'] += [ordered]@{ matcher = 'Bash|PowerShell|WebFetch'
+    hooks = @([ordered]@{ type = 'command'; command = $gate; timeout = 30; onFailure = 'block' }) }
 }
 # Why a SessionStart hook for -Profile and -Font (PR #352 review): it notes the tab's WT_PROFILE_ID, the profile the
 # mod sees, so a tab that missed its profile is told apart from what the mod draws.
@@ -574,28 +708,51 @@ function Read-TranscriptPast([string]$path, [long]$from) {
     } finally { $fs.Dispose() }
   } catch { return '' }
 }
-# Types -Then into the demo once its first turn has ended, then waits for the second turn's end ($thenEnded).
-function Send-Then {
+# Whether a prompt names a wait file, so its turn waits, then stops its held agent with TaskStop (#411, Q34): that turn's
+# Stop comes once TaskStop has ended the agent, the picture it is for, so its hold ends no wait.
+# Why anchored (PR #422 review): hold.py waits only when the whole file name is one, in any case, so the name here
+# starts the text or follows a space, a quote or a path separator, and ends it or comes before one, or a sentence's end.
+function Test-WaitFile([string]$text) {
+  $text -match '(?<![^\s/\\"''`(])livecheck-wait-\d{1,6}\.txt(?=\.?(?:$|[\s"''`),;:!?]))'
+}
+# Waits at most -TurnWait s for the first turn's end. Returns the transcript path the SessionStart hook noted (Started),
+# the turns' ends noted so far (Ended) and whether a hold ended the wait (Held), or $null when the first turn did not end.
+# With -UntilHeld, a -Tools demo's hold ends it too, as for -Then's turn, unless -Prompt names a wait file.
+function Wait-FirstTurn([switch]$UntilHeld) {
   $deadline = (Get-Date).AddSeconds($TurnWait)
   $started = ''
-  # Why a command's output row ends only a /context step (PR #225 review round 5; the second, #226): during an ordinary
-  # first turn an early row would have -Then typed mid-turn, and that turn's own Stop counted as the second turn's end.
+  # Why a command's output row ends only a /context step (PR #225 review round 5; the second's, #226, in Send-Then):
+  # during an ordinary first turn an early row would have -Then typed mid-turn, and that turn's own Stop counted as the
+  # second turn's end.
   $noTurn = $Prompt.Trim() -ceq '/context'
-  $thenNoTurn = $Then.Trim() -ceq '/context'
+  # Why not for -Then (PR #446 review): typed at the first turn's hold, -Then would land mid-turn.
+  $holdEnds = $UntilHeld -and $Tools -and -not (Test-WaitFile $Prompt)
   while ((Read-Turns).Count -lt 1 -and (Get-Date) -lt $deadline) {
     if (-not $started) { $started = Read-Started }
     if ($noTurn -and (Test-CommandOutput $started 0)) { break }
+    if ($holdEnds -and (Read-Held) -gt 0) { break }
     Start-Sleep -Milliseconds 500
   }
   # Why read once more (PR #230 review): the wait may have ended before the start marker was read.
   if (-not $started) { $started = Read-Started }
   $ended = Read-Turns
-  if ($ended.Count -lt 1 -and -not ($noTurn -and (Test-CommandOutput $started 0))) {
-    Write-Output "the first turn did not end within $TurnWait s: -Then was not typed"; return
-  }
-  $demo = @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'" |
+  $held = $ended.Count -lt 1 -and $holdEnds -and (Read-Held) -gt 0
+  if ($ended.Count -lt 1 -and -not $held -and -not ($noTurn -and (Test-CommandOutput $started 0))) { return $null }
+  return @{ Started = $started; Ended = $ended; Held = $held }
+}
+# The demo's claude.exe: each process whose command line carries this run's settings file. Why typed into only when it
+# is exactly one: typing into any other claude.exe could reach the owner's own session.
+function Get-Demo {
+  , @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'" |
     Where-Object { $_.CommandLine -and $_.CommandLine.Contains("livecheck-$token.json") })
-  # Why exactly one: typing into any other claude.exe could reach the owner's own session.
+}
+# Types -Then into the demo once its first turn has ended, then waits for the second turn's end ($thenEnded).
+function Send-Then {
+  $first = Wait-FirstTurn
+  if (-not $first) { Write-Output "the first turn did not end within $TurnWait s: -Then was not typed"; return }
+  $started = $first.Started; $ended = $first.Ended
+  $thenNoTurn = $Then.Trim() -ceq '/context'
+  $demo = Get-Demo
   if ($demo.Count -ne 1) { Write-Output "-Then was not typed: $($demo.Count) claude.exe processes carry livecheck-$token.json"; return }
   # Why the fallback (#226): a Stop hook given an empty transcript_path notes '', where no output row is ever found.
   $transcript = if ($ended.Count -and $ended[-1]) { $ended[-1] } else { $started }
@@ -619,11 +776,7 @@ function Send-Then {
     Start-Sleep -Milliseconds ($BurstAfter * 1000)
     return
   }
-  # Why a wait file keeps the hold from ending it (#411, Q34): that turn waits, then stops its held agent with
-  # TaskStop, so its Stop comes once TaskStop has ended the agent, the picture it is for.
-  # Why anchored (PR #422 review): hold.py waits only when the whole file name is one, in any case, so the name here
-  # starts the text or follows a space, a quote or a path separator, and ends it or comes before one, or a sentence's end.
-  $stopsItsAgent = $Then -match '(?<![^\s/\\"''`(])livecheck-wait-\d{1,6}\.txt(?=\.?(?:$|[\s"''`),;:!?]))'
+  $stopsItsAgent = Test-WaitFile $Then
   $deadline = (Get-Date).AddSeconds($TurnWait)
   while ((Get-Date) -lt $deadline) {
     if ((Read-Turns).Count -gt $ended.Count) { Write-Output 'second turn ended: its Stop hook ran'; $script:thenEnded = $true; return }
@@ -638,6 +791,27 @@ function Send-Then {
   }
   Write-Output "the second turn did not end within $TurnWait s"
 }
+# Presses -Keys in the demo once its last turn has ended, or under -Tools its agent is held: the first turn, or with
+# -Then the second. Why a fixed wait after them, and no turn wait (#444): a key such as ctrl+o redraws the screen and
+# runs no turn.
+function Send-Keys {
+  if ($Then -and -not $thenEnded) { Write-Output '-Keys were not pressed: the -Then turn did not end'; return }
+  if (-not $Then) {
+    # Why a hold ends it (PR #446 review): the engine ends a turn only once its background agents finish, so a held
+    # agent's first turn has no Stop before the capture, as for -Then's.
+    $first = Wait-FirstTurn -UntilHeld
+    if (-not $first) { Write-Output "the first turn did not end within $TurnWait s: -Keys were not pressed"; return }
+    if ($first.Held) { Write-Output "first turn's agent is held: its Read of livecheck-hold.txt waits for the capture" }
+    else { Write-Output 'first turn ended' }
+  }
+  $demo = Get-Demo
+  if ($demo.Count -ne 1) { Write-Output "-Keys were not pressed: $($demo.Count) claude.exe processes carry livecheck-$token.json"; return }
+  & python -I -S (Join-Path $PSScriptRoot 'type_prompt.py') $demo[0].ProcessId --keys ($keyList -join ',')
+  if ($LASTEXITCODE -ne 0) { Write-Output "-Keys were not pressed: type_prompt.py exited $LASTEXITCODE"; return }
+  Write-Output "pressed -Keys $($keyList -join ', ') in claude.exe $($demo[0].ProcessId); 2 s for the screen to redraw"
+  Start-Sleep -Seconds 2
+  $script:keysPressed = $true
+}
 # One verbatim command line: Start-Process would join an array without quoting, and wt treats ';' as its own separator.
 function ConvertTo-WtArg([string]$a) {
   $bs = [string][char]92; $q = [string][char]34
@@ -650,16 +824,36 @@ function ConvertTo-WtArg([string]$a) {
 $stopScript = Join-Path $PSScriptRoot 'stop-demo.ps1'
 $saved = $false
 $thenEnded = $false
+$keysPressed = $false
 $turnsBefore = -1   # with -BurstAfter, the turns ended when -Then was typed; -1 until it is
 $thenTranscript = ''; $thenFrom = 0   # with -BurstAfter, the transcript -Then went to and its length before the typing
 $turnShown = $false   # with -BurstAfter, whether a frame was taken while the second turn ran
 $fontAdded = $false
 $fontLeft = $false
 $tabMissed = $false
+$offBack = ''   # with -Background, the first frame's most common colour where it is not the scheme's background
+# The profile settings in the settings file read ($wtDoc) that draw over a scheme's background, as "<where> <key>
+# <value>", comma-separated: in profiles.defaults, which every tab takes, and in the -Profile's own entry; '' where
+# there are none, or no file was read. Why named (PR #439 review): a picture off its scheme is then them, not a miss.
+function Get-OverBackground {
+  if (-not $wtDoc) { return '' }
+  $places = @([pscustomobject]@{ Name = 'profiles.defaults'; Entry = $(if ($wtDoc.profiles -isnot [array]) { $wtDoc.profiles.defaults }) })
+  if ($Profile -and $known.Count) { $places += [pscustomobject]@{ Name = "$($known[0].name)"; Entry = $known[0] } }
+  $found = foreach ($place in $places) {
+    if (-not $place.Entry) { continue }
+    foreach ($key in 'opacity', 'useAcrylic', 'background', 'backgroundImage') {
+      $value = $place.Entry.$key
+      if ($null -eq $value -or ($key -eq 'opacity' -and ($value -as [double]) -ge 100) -or ($key -eq 'useAcrylic' -and -not $value)) { continue }
+      "$($place.Name) $key $value"
+    }
+  }
+  return (@($found) -join ', ')
+}
 $cfgJson = $cfg | ConvertTo-Json -Depth 10
 # Writes the demo's settings file, opens its tab ($wtLine), finds its window ($h) and lets the TUI draw.
 function Open-Demo {
   [IO.File]::WriteAllText($settings, $cfgJson, (New-Object Text.UTF8Encoding $false))
+  if ($shellListJson) { [IO.File]::WriteAllText($shellList, $shellListJson, (New-Object Text.UTF8Encoding $false)) }
   Start-Process $wtExe -ArgumentList $wtLine
   $script:h = [IntPtr]::Zero
   for ($i = 0; $i -lt $Wait -and $script:h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $script:h = [LiveW]::Find($title) }
@@ -720,13 +914,14 @@ function Restore-GeneratedThemes {
 }
 $themesLeft = $false
 # Why under the machine-wide lock (#375, spec #361): an install and another capture edit Terminal's settings too, so a
-# -Font capture holds the lead plugin's lock from its look for another capture's profile until its own is out, and a
-# second one waits its turn. lock_hold.py, run under machine_lock.py, holds it until its input closes: here, once the
-# profile is out, or as this process ends, a crash included.
+# -Font capture holds the lead plugin's lock from its look for another capture's profile until its own is out, a
+# capture on its own scheme (#431) only for the scheme's add and its removal, and a second one waits its turn.
+# lock_hold.py, run under machine_lock.py, holds it until its input closes: here, once the edit is done, or as this
+# process ends, a crash included.
 $lockProcess = $null
-# Takes the lock, waiting while another command holds it (machine_lock.py says so on stderr); '' once it is held, else
-# why not.
-function Lock-Terminal {
+# Takes the lock, waiting while another command holds it (machine_lock.py says so on stderr), at most $seconds when
+# that is above 0; '' once it is held, else why not.
+function Lock-Terminal([int]$seconds = 0) {
   $python = @(Get-Command python -CommandType Application -ErrorAction SilentlyContinue)
   if (-not $python.Count) { return 'no python is on PATH' }
   $lock = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..\plugins\lead\scripts\machine_lock.py'))
@@ -735,7 +930,16 @@ function Lock-Terminal {
     (Join-Path $PSScriptRoot 'lock_hold.py'), $token
   $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true
   try { $script:lockProcess = [Diagnostics.Process]::Start($psi) } catch { return "python did not start: $($_.Exception.Message)" }
-  $said = $script:lockProcess.StandardOutput.ReadLine()
+  $read = $script:lockProcess.StandardOutput.ReadLineAsync()
+  if ($seconds -gt 0 -and -not $read.Wait($seconds * 1000)) {
+    # Given up by closing its input, as Unlock-Terminal releases a held lock, without waiting for it: lock_hold.py
+    # then ends the moment machine_lock.py runs it, so a lock taken later is freed at once, and machine_lock.py gives
+    # up its wait itself once this process is gone. No stray holder is left.
+    try { $script:lockProcess.StandardInput.Close() } catch { }
+    $script:lockProcess = $null
+    return "the machine-wide lock was not free within $seconds s"
+  }
+  $said = $read.Result
   if ($said -cne 'held') { Unlock-Terminal; return "$lock did not take it (its error is above)" }
   return ''
 }
@@ -744,47 +948,122 @@ function Unlock-Terminal {
   try { $script:lockProcess.StandardInput.Close(); [void]$script:lockProcess.WaitForExit(10000) } catch { }
   $script:lockProcess = $null
 }
+# Why a note per scheme (#431, the owner's case 2): livecheck-<token>.scheme in the temp folder holds the pid and start
+# time of the capture that added it, so another capture tells one still running (that process, started then) from a
+# leftover (none, or the pid used again). stop-demo.ps1 leaves it, as the scheme outlives the demo's stop.
+function Get-SchemeNote([string]$name) { Join-Path ([IO.Path]::GetTempPath()) "$name.scheme" }
+$schemeNote = Get-SchemeNote $ownScheme
+# A capture's own profile or scheme name: livecheck- and its 32-hex token.
+$captureName = '^livecheck-[0-9a-f]{32}$'
+function Test-SchemeInUse([string]$name) {
+  try {
+    $said = ([IO.File]::ReadAllText((Get-SchemeNote $name))).Trim() -split ' '
+    $them = Get-Process -Id ([int]$said[0]) -ErrorAction Stop
+    return "$($them.StartTime.ToUniversalTime().Ticks)" -ceq $said[1]
+  } catch { return $false }   # no note, a pid no process has, or one whose start cannot be read: a leftover
+}
 $tabProfile = $Profile
-if ($Font) {
-  Write-Output "-Font edits ${wtFile}: taking this PC's machine-wide lock first"
+$schemeAdded = $false
+$schemeLeft = $false
+if ($Font -or $addScheme) {
+  $editors = @(@(if ($Font) { '-Font' }) + @(if ($addScheme) { '-Background' })) -join ' and '
+  Write-Output "$editors edits ${wtFile}: taking this PC's machine-wide lock first"
   $why = Lock-Terminal
   if ($why) {
-    Write-Output "refused: -Font edits Terminal's settings only under this PC's machine-wide lock, and $why."
+    Write-Output "refused: $editors edits Terminal's settings only under this PC's machine-wide lock, and $why."
     exit 1
   }
+  $wtDoc = try { ConvertFrom-Wt ([IO.File]::ReadAllText($wtFile)) } catch { $null }   # unread, the add below fails
   # Why refused (PR #352 review): another capture's profile, now that this one holds the lock, is one that stopped
   # before taking it out, or a capture that runs without the lock; a second would share the file. Named, and left for
   # the lead to take out.
-  $left = @(try {
-    $wtDoc = ConvertFrom-Wt ([IO.File]::ReadAllText($wtFile))
+  $left = @(if ($Font -and $wtDoc) {
     @(if ($wtDoc.profiles -is [array]) { $wtDoc.profiles } else { $wtDoc.profiles.list }) |
-      Where-Object { "$($_.name)" -cmatch '^livecheck-[0-9a-f]{32}$' }
-  } catch { })   # a file that cannot be read now fails the add below, which reads it again
+      Where-Object { "$($_.name)" -cmatch $captureName }
+  })
   if ($left.Count) {
     Unlock-Terminal
     Write-Output ("refused: $wtFile already holds a capture's temporary profile, $($left[0].name) (guid " +
       "$($left[0].guid)): a capture stopped before taking it out, or one runs without the lock. Report it to the lead.")
     exit 1
   }
-  $fontGuid = '{' + [guid]::NewGuid().ToString() + '}'
-  $entry = '{ "guid": "' + $fontGuid + '", "name": "livecheck-' + $token + '", "font": { "face": ' + (ConvertTo-Json $Font) + ' } }'
-  $fontAdded = Update-WtFile {
-    param($t)
-    $open = Find-WtList $t
-    if ($open -lt 0) { return $null }
-    $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
-    return $t.Insert($open + 1, $nl + '            ' + $entry + ',')
-  }
-  # Why refused here (PR #352 review): the list is found in the very text the entry goes into, so a file without one,
-  # or changed since it was read above, gets nothing written rather than an entry outside any list.
-  if (-not $fontAdded) {
+  # Why refused (#431, C16): a capture holds the lock only while it adds or takes out its scheme, so another capture's
+  # is one still running or one that stopped before taking it out. Why told apart (the owner, 2026-12-19, case 2): the
+  # first is for this capture to run again once that one ends, the second for the lead to take out.
+  $left = @(if ($addScheme -and $wtDoc) { @($wtDoc.schemes) | Where-Object { "$($_.name)" -cmatch $captureName } })
+  $inUse = @($left | Where-Object { Test-SchemeInUse "$($_.name)" })
+  if ($inUse.Count) {
     Unlock-Terminal
-    Write-Output "refused: $wtFile has no profiles list for $asked to add its temporary profile to; nothing was written."
+    Write-Output ("refused: $wtFile holds temporary scheme $($inUse[0].name), in use by a running capture. Run this " +
+      'capture again once that one ends.')
     exit 1
   }
-  $tabProfile = $fontGuid
-  $expectGuid = $fontGuid
-  Write-Output "temporary profile livecheck-$token, font $Font, in $wtFile"
+  if ($left.Count) {
+    Unlock-Terminal
+    Write-Output ("refused: $wtFile already holds a capture's temporary scheme, $($left[0].name), whose capture is " +
+      'gone: it stopped before taking it out. Report it to the lead.')
+    exit 1
+  }
+  # Noted before the add, under the lock, so no other capture sees the scheme without its note.
+  if ($addScheme) {
+    $me = Get-Process -Id $PID
+    [IO.File]::WriteAllText($schemeNote, "$PID $($me.StartTime.ToUniversalTime().Ticks)")
+  }
+  $fontGuid = '{' + [guid]::NewGuid().ToString() + '}'
+  $entry = '{ "guid": "' + $fontGuid + '", "name": "livecheck-' + $token + '", "font": { "face": ' + (ConvertTo-Json $Font) + ' } }'
+  # Why One Half Light's colours (#431, C15): the bundled light scheme the pick gave before, on #d0d0d0.
+  $ownEntry = [ordered]@{ name = $ownScheme; background = '#D0D0D0'; foreground = '#383A42'; cursorColor = '#4F525D'
+    selectionBackground = '#383A42'; black = '#383A42'; red = '#E45649'; green = '#50A14F'; yellow = '#C18301'
+    blue = '#0184BC'; purple = '#A626A4'; cyan = '#0997B3'; white = '#FAFAFA'; brightBlack = '#4F525D'
+    brightRed = '#DF6C75'; brightGreen = '#98C379'; brightYellow = '#E4C07A'; brightBlue = '#61AFEF'
+    brightPurple = '#C577DD'; brightCyan = '#56B5C1'; brightWhite = '#FFFFFF' } | ConvertTo-Json -Compress
+  $missing = ''
+  $schemesMade = $false   # whether the add made the schemes list, as the file had none
+  # Both entries in one write, each where its list opens, the later first so the earlier's index holds.
+  $added = Update-WtFile {
+    param($t)
+    $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $inserts = @{}   # each list's opening index: the text to insert after it
+    if ($Font) {
+      $open = Find-WtList $t $profileLists
+      if ($open -lt 0) { $script:missing = 'profiles list'; return $null }
+      $inserts[$open] = $nl + '            ' + $entry + ','
+    }
+    if ($addScheme) {
+      $open = Find-WtList $t $schemeLists
+      if ($open -ge 0) { $inserts[$open] = $nl + '        ' + $ownEntry + ',' }
+      else {
+        # Why a list of its own (#431, the owner's case 1): a file with none gets one, first in the settings object,
+        # which the removal takes out again while it holds nothing else.
+        $open = Skip-WtSpace $t 0
+        if ($open -ge $t.Length -or $t[$open] -ne '{') { $script:missing = 'settings object'; return $null }
+        $inserts[$open] = $nl + '    "schemes": [' + $nl + '        ' + $ownEntry + $nl + '    ],'
+        $script:schemesMade = $true
+      }
+    }
+    foreach ($open in @($inserts.Keys | Sort-Object -Descending)) { $t = $t.Insert($open + 1, $inserts[$open]) }
+    return $t
+  }
+  # Why refused here (PR #352 review; a scheme's, #431, C17): the place is found in the very text the entry goes into,
+  # so a file without one, or changed since it was read above, gets nothing written rather than an entry outside any
+  # list, and wt is never asked for a scheme its settings lack.
+  if (-not $added) {
+    Remove-Item -LiteralPath $schemeNote -ErrorAction SilentlyContinue
+    Unlock-Terminal
+    Write-Output "refused: $wtFile has no $missing for $editors to add its temporary entry to; nothing was written."
+    exit 1
+  }
+  $fontAdded = [bool]$Font
+  $schemeAdded = $addScheme
+  if ($Font) {
+    $tabProfile = $fontGuid
+    $expectGuid = $fontGuid
+    Write-Output "temporary profile livecheck-$token, font $Font, in $wtFile"
+  }
+  if ($addScheme) { Write-Output "temporary scheme $ownScheme, background #D0D0D0, in $wtFile" }
+  # Why freed now without -Font (#431, C16): a scheme capture holds the lock only for its add and its removal, so a
+  # merge or an install waits for an edit, not a whole capture; -Font's profile keeps it held, as before.
+  if (-not $Font) { Unlock-Terminal }
 }
 # Why one try from the settings file on: whatever fails after it, the demo is stopped and the file removed.
 try {
@@ -795,6 +1074,7 @@ try {
   if ($tabProfile) { $wtArgs += '--profile', $tabProfile }   # new-tab options, so before the command line
   if ($scheme) { $wtArgs += '--colorScheme', $scheme }
   $wtArgs += 'claude.exe', '--no-chrome', '--permission-mode', $Mode, '--settings', $settings
+  $wtArgs += $flagList   # before the tool lists, which take every word up to the next option
   if ($PluginDir) { $wtArgs += '--plugin-dir', (Resolve-Path $PluginDir).Path }   # a probe mod, beside the installed ones
   if ($Agent) { $wtArgs += '--agent', $Agent }
   $wtArgs += $launch
@@ -804,16 +1084,25 @@ try {
   # list takes every word up to the next option, so it stays before --append-system-prompt.
   # Why these rules for -Tools (#236): dontAsk refuses a Read or Edit no allow rule lists (2.1.332), so the file tools
   # reach the project folder alone, and a subagent inherits the session's rules; Agent and SendMessage are what an
-  # agent row's check needs. Deny rules hold in any permission mode: no shell, so no push, and no web.
+  # agent row's check needs. Deny rules hold in any permission mode: without -Shell, no shell, so no push, and no web.
   # Why TaskStop (#411): a turn ends an agent it started, so the picture shows a subagent ended by it; it is no shell,
   # web or file tool, so the demo still reads and writes its project folder alone.
+  # Why -Shell's rules (#430): an exact rule for each listed command in each shell and example.com's domain, the gate
+  # above beside them; Monitor and WebSearch stay denied (C6), and a deny would beat these allows. Why Skill denied too
+  # (PR #439 review): a skill's own shell command is unproven against the gate, so a -Shell demo loads none.
   if ($turns -and $Tools) {
     $folder = "//c/dev/livecheck-scratch/$Lead/$Project/**"
     $wtArgs += '--allowedTools', 'Agent', 'SendMessage', 'TaskStop', "Read($folder)", "Edit($folder)"
-    $wtArgs += '--disallowedTools', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch'
+    $steer = ''
+    if ($Shell) {
+      foreach ($tool in 'Bash', 'PowerShell') { $wtArgs += @($shellCommands | ForEach-Object { "$tool($_)" }) }
+      $wtArgs += 'WebFetch(domain:example.com)'
+      $wtArgs += '--disallowedTools', 'Monitor', 'WebSearch', 'Skill'
+      $steer = 'Run each command exactly as the prompt writes it, alone in its own call, with nothing added. '
+    } else { $wtArgs += '--disallowedTools', 'Bash', 'PowerShell', 'Monitor', 'WebFetch', 'WebSearch' }
     $wtArgs += '--append-system-prompt', ('This session is a screenshot demo in a scratch folder. Do what the ' +
-      'user''s prompt asks with the tools it names, then end your turn with one line of plain text. Load no skill ' +
-      'and ask no question.')
+      'user''s prompt asks with the tools it names, then end your turn with one line of plain text. ' + $steer +
+      'Load no skill and ask no question.')
   } elseif ($turns) {
     $wtArgs += '--disallowedTools', 'Agent'
     $wtArgs += '--append-system-prompt', ('This session is a screenshot demo. Answer the user''s prompt in one line ' +
@@ -843,6 +1132,7 @@ try {
   if ($h -eq [IntPtr]::Zero) { Write-Output 'window not found' }
   elseif (-not $tabMissed) {
     if ($Then) { Send-Then; if ($thenEnded) { Start-Sleep -Seconds 2 } }   # 2 s for the TUI to draw the second turn
+    if ($keyList.Count) { Send-Keys }
     [void][LiveW]::ShowWindow($h, 4)   # SW_SHOWNOACTIVATE
     # Why a burst (#388): an animation (the shimmer, a spinner word) shows in one frame only by luck, so -Frames takes
     # that many, frame k at k x -Interval ms from the first, whatever saving one takes, each beside -Out as
@@ -869,6 +1159,13 @@ try {
       $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
       $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
       [void][LiveW]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+      if ($Background -and -not $offBack) {
+        $data = $bmp.LockBits((New-Object Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height), 'ReadOnly', 'Format32bppArgb')
+        $pixels = New-Object byte[] ($data.Stride * $data.Height)
+        [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $pixels, 0, $pixels.Length); $bmp.UnlockBits($data)
+        $common = '{0:X6}' -f [LiveW]::Common($pixels)
+        if ($common -cne $schemes[$scheme]) { $offBack = "#$common" + $(if ($Frames -gt 1) { " in frame $($k + 1)" } else { '' }) }
+      }
       $bmp.Save($path); $bmp.Dispose()
       if ($turnsBefore -ge 0 -and -not $endedBy) {
         $turnsNow = Read-TurnCount
@@ -895,6 +1192,26 @@ try {
           "($thenTranscript) while its turn could be told running, so no frame shows it")
       }
     }
+    # Why checked (#431, the owner's case 4): Terminal reads a changed settings file after a delay, so a tab can miss
+    # the scheme the capture just added and draw on another background unseen, a picture read as the mod's result.
+    # Why only a warning on a bundled scheme (PR #439 review): the capture edits nothing there, and a profile's own
+    # settings may draw over any scheme's background by design, which failed no capture before.
+    if ($offBack) {
+      $off = "the picture's most common colour is $offBack, not #$($schemes[$scheme]), the background of Windows " +
+        "Terminal scheme $scheme"
+      $over = Get-OverBackground
+      if ($addScheme) {
+        $cause = if ($over) {
+          "Terminal's profile settings draw over a scheme's background here ($over), so the picture shows them, not " +
+            'the mod: capture with -Profile on a profile without them'
+        } else { 'the tab did not draw on its scheme, so this is the capture failing, not the mod' }
+        Write-Output "capture failed: ${off}: $cause. The PNG is kept, to look at."
+      } else {
+        $cause = if ($over) { "the profile settings $over draw over it" } else {
+          "a profile's opacity, acrylic, own background or image may draw over it" }
+        Write-Output "warning: ${off}: $cause. Measure with contrast.py against the colour the window shows."
+      }
+    }
     $saved = $true
   }
 } finally {
@@ -911,17 +1228,57 @@ try {
   # not found someone changed it, and what stays in the user's file is for the lead to look at.
   if ($fontAdded) {
     $why = ''
-    try { if (-not (Update-WtFile { param($t) Remove-WtEntry $t $fontGuid })) { $why = 'no entry there has its guid' } }
+    try { if (-not (Update-WtFile { param($t) Remove-WtEntry $t $profileLists 'guid' $fontGuid })) { $why = 'no entry there has its guid' } }
     catch { $why = $_.Exception.Message }
     if ($why) {
       $fontLeft = $true
       Write-Output "temporary profile livecheck-$token ($fontGuid) stays in ${wtFile}: $why. Report it to the lead."
     } else { Write-Output "took temporary profile livecheck-$token out of $wtFile" }
   }
-  Unlock-Terminal   # after the removal, so the profile never outlives the lock
+  # Why the lock taken again (#431, C16): a scheme capture freed it once its scheme was in; -Font's still holds it.
+  if ($schemeAdded) {
+    $why = ''
+    if (-not $lockProcess) {
+      # Why bounded (PR #439 review): a -Font -Then capture, a merge or an install can hold the lock past the caller's
+      # tool timeout, which would kill this capture mid-wait with nothing said; the skill states the bound, so a caller
+      # sets its timeout past it. LIVECHECK_LOCK_WAIT, in seconds, sets another (the tests' short one).
+      $lockWait = if ("$env:LIVECHECK_LOCK_WAIT" -match '^[1-9][0-9]{0,4}$') { [int]$env:LIVECHECK_LOCK_WAIT } else { 120 }
+      Write-Output ("taking this PC's machine-wide lock, waiting at most $lockWait s, to take temporary scheme " +
+        "$ownScheme out of $wtFile")
+      $why = Lock-Terminal $lockWait
+    }
+    $schemeGone = $false   # whether the scheme was no longer there, taken out or renamed by someone else
+    $listGone = $false     # whether the schemes list the add made went
+    if (-not $why) {
+      $take = {
+        param($t)
+        $u = Remove-WtEntry $t $schemeLists 'name' $ownScheme
+        if ($null -eq $u) { $script:schemeGone = $true; $u = $t }
+        # The list the add made goes too, while nothing else is in it.
+        if ($schemesMade) { $v = Remove-WtMember $u $schemeLists; if ($null -ne $v) { $u = $v; $script:listGone = $true } }
+        if ($u -ceq $t) { return $null }   # nothing to write
+        return $u
+      }
+      try { [void](Update-WtFile $take) } catch { $why = $_.Exception.Message }
+    }
+    # Why said as it is (PR #439 review): a scheme someone else took out leaves nothing of the capture's but maybe the
+    # list it made, so "stays in" is said only of a scheme that does.
+    $made = if (-not $schemesMade) { '' } elseif ($listGone) { '; took out the schemes list the capture made' } else {
+      '; the schemes list the capture made stays, as it holds something else' }
+    if ($why) {
+      $schemeLeft = $true
+      Write-Output "temporary scheme $ownScheme stays in ${wtFile}: $why. Report it to the lead."
+    } elseif ($schemeGone) {
+      $schemeLeft = $true
+      Write-Output ("temporary scheme $ownScheme is not in $wtFile any more: someone took it out or renamed it, so " +
+        "the capture took no scheme out$made. Report it to the lead.")
+    } else { Write-Output "took temporary scheme $ownScheme out of $wtFile" }
+    Remove-Item -LiteralPath $schemeNote -ErrorAction SilentlyContinue   # a scheme left in is a leftover from here on
+  }
+  Unlock-Terminal   # after the removals, so neither entry outlives the lock
   # After the stop, so the demo writes no theme after its files are put back; a kept demo runs on, and draws in them.
   Restore-GeneratedThemes
   if ($Keep) { Write-Output 'the kept demo now draws in the generated themes as they were before it, dark where there was none' }
 }
-if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or $fontLeft -or $themesLeft) { exit 1 }
+if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or ($keyList.Count -and -not $keysPressed) -or ($offBack -and $addScheme) -or $fontLeft -or $schemeLeft -or $themesLeft) { exit 1 }
 exit 0
