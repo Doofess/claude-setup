@@ -10,7 +10,7 @@ every session, and better-tui where you installed it (the two third-party design
 else. A project's lead agent, started by the `lead` command, and the designer, started by the `designer` command, each
 load their own toolset, so a session loads only what its job uses.
 
-![The status bar on a dark background at 160 columns: repo, branch, model and effort, context meter at 10% (37k/367k), 7-day plan meter at 48% with its reset time, session cost and session time](images/statusbar.png)
+![The status bar on a dark background at 160 columns: the repo with its GitHub icon, the branch after the word label `Branch →` (main), the model and effort, the context meter at 11% (39k/367k), the 7-day plan meter at 19% with its reset time (4d3h), the session cost and the session time, and the hint line below](images/statusbar.png)
 
 ## What you see
 
@@ -38,7 +38,7 @@ colour as they fill: green below 50%, yellow from 50%, orange from 70% and red f
 The bar works out its colours from the terminal's background (see [Session cards](#session-cards) below), so it reads on
 a light terminal too. The bar in a One Half Light window (`#FAFAFA`), the mod drawing for `#f6f5f3`, with its colours worked out for the light background:
 
-![The bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3, in colours worked out for the light background: repo, branch main with no PR badge, the model name in orange, effort, context meter, 7-day plan meter with its reset time, session cost and session time, and the bypass permissions on label on the hint line](images/statusbar-light.png)
+![The bar in a One Half Light window, #FAFAFA, at 160 columns, the mod drawing for #f6f5f3, in colours worked out for the light background: the repo, `Branch → main` with no PR badge, the model name in orange, the effort, the context meter at 0%, the 7-day plan meter at 19% with its reset time, the session cost and the session time, and the permission mode (bypass permissions on) on the hint line](images/statusbar-light.png)
 
 When the window is narrow, the least important pieces drop first: session time, cost, then reset times and
 the plan meters. On a very narrow window the repo loses its owner, then letters of its name, and past that a long
@@ -47,11 +47,13 @@ back its room (the repo doesn't change in a session; the branch tells worktrees 
 still, the effort, then the model, then the branch move whole to the hint line, the branch taking back the room each
 leaves, so Claude Code never cuts a figure at the edge; the context always stays, and only where even it alone is too
 wide (a window under 28 columns) does Claude Code cut it. Once the line fits, any dropped piece that still fits comes
-back, so no room is wasted. The picture below is from before better-tui 1.2.0, when the context meter was cut:
+back, so no room is wasted. At 40 columns the bar keeps the branch cut to `ma…`, then the whole context meter with its figure; the repo, the model and the effort have moved off the bar, and the hint line shows the permission mode (bypass permissions on):
 
-<img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns, with no repo: the branch cut to w…, then Opus 5.5 with high effort, then the context meter cut at the window's edge partway through its blocks, so its figure does not show; the bypass permissions on mode line below">
+<img src="images/statusbar-narrow.png" width="380" alt="The bar at 40 columns: `Branch → ma…`, then the context meter at 0% with its figure (0/367k), complete at the window's edge; no repo, model or effort on the bar; the permission mode (bypass permissions on) on the hint line below">
 
-Dropped pieces aren't lost. The mod moves them onto Claude Code's hint line, beside the permissions text, from the
+The model and the effort do not show on the hint line either: a piece too wide for the room after the hint drops (see below).
+
+Dropped pieces are not lost while they fit. The mod moves them onto Claude Code's hint line, beside the permissions text, from the
 same layout as the bar:
 
 - A reset time whose meter stays on the top row sits right under the meter's first block, without its `→`.
@@ -68,7 +70,7 @@ same layout as the bar:
   opens at once; the pieces then follow it dim, packed left after a ` · `, a meter as its percentage alone, since dim
   blocks can't show how full it is.
 
-![At 104 columns the bar keeps repo, branch, model, effort, context meter and cost; the 7-day meter moves onto the hint line with its reset time, right of the PR #328 badge](images/hint-overflow.png)
+![At 104 columns the bar keeps the repo, `Branch → main`, the model, the effort, the context meter, the cost and the session time; the 7-day meter (19%) moves onto the hint line with its reset time (4d3h), to the right of the `don't ask on · (shift+tab to cycle)` text](images/hint-overflow.png)
 
 While a status line command prints something (another app's, say), the mod's bar steps aside: that line shows as it
 is, and no piece of the bar goes on the hint line. The installer sets no status line command: it takes out the
@@ -272,12 +274,12 @@ picks no theme and, since #418, moves none: every theme stays as the PC has it, 
 and `-Check` has no theme row. The retired `~/.claude/themes/clear.json` is deleted after a copy goes into the run's
 backup, unless your theme is still `custom:clear`: then it stays, so the theme keeps its file, and the run says so.
 
-![A real session on a dark background: a prompt card timed 20:01, a finished `Ran Agent :` row with the researcher agent's name in black on a blue chip after the colon (Opus, high effort, 3s, 5k tokens), Claude's replies, and the status bar below the prompt](images/session-cards.png)
+![A real session on a dark background: a prompt card timed 11:36, a folded `Read 1 file` line, a finished `Ran Subagent →` agent row with the researcher's name in black on a blue chip (Opus, high effort, done, 3s, 4k tokens) and Claude Code's `Backgrounded agent` line under it, Claude's replies, and the status bar below the prompt](images/session-cards.png)
 
-The same session on a light terminal, a One Half Light window (`#FAFAFA`), the mod drawing
+A session like it on a light terminal, a One Half Light window (`#FAFAFA`), the mod drawing
 for `#f6f5f3`:
 
-![The same session in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the researcher agent row with its name in black on a blue chip after the colon (Opus, high effort, 2s, 5k tokens), the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
+![A session like it in a One Half Light window, #FAFAFA, the mod drawing for #f6f5f3: the prompt card, the `Read 1 file` folded line, the `Ran Subagent →` agent row with the researcher's name in black on a blue chip (Opus, high effort, done, 3s, 4k tokens) and the `Backgrounded agent` line under it, the replies and the status bar, each in colours worked out for the light background](images/session-cards-light.png)
 
 The status bar in these two has no repo or branch, because the demo's folder is not a git repo.
 
@@ -1345,6 +1347,9 @@ themes stay as an optional extra. `install.ps1` no longer installs or updates be
 a terminal font, and `-Check` drops those rows, while `-KeepFont` and `-SkipFont` are still accepted and do nothing.
 The installer undoes nothing an earlier install set but keeps its cleanups of what older installs left, and
 `setup-check`'s repair stops passing font flags. The glossary names Symbol icons, Nerd Font icons and word labels.
+
+The docs' six pictures of the bar and the cards were retaken on better-tui 1.2.0 on 2026-12-20 (#456): the branch reads
+`Branch → main`, the 40-column bar keeps the branch and the whole context meter, and the agent row reads `Ran Subagent →`.
 
 The clean slate was retired on 2026-12-20 (#452), as it had done its one job on every PC: `install.ps1` no longer
 resets a PC on its first run, `clean_slate.py` and its tests are gone, and a new PC's `settings.json` is merged into
