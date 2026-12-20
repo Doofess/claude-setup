@@ -2833,6 +2833,158 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         cfg, line, out = self.kept_settings()
         self.assertNotIn("theme", cfg, out)  # without it, the user's own theme
 
+    # The engine facts these plugin theme tests rest on (2.1.353, probed in dontAsk): the wiki's
+    # shared/notes/claude-code/2026-12-20-plugin-theme-id-2.1.353.md.
+
+    def plugin_copy(self, name, slugs=("pal",), folder="pkg", top=None, files=(), **manifest):
+        """A plugin folder named folder, its manifest naming it name (and holding manifest; no manifest at all when
+        name is None), shipping themes/<slug>.json for each of slugs and a theme file at each of files."""
+        top = top or tempfile.mkdtemp(prefix="capture plugin ")
+        self.addCleanup(shutil.rmtree, top, True)
+        root = os.path.join(top, folder)
+        os.makedirs(root, exist_ok=True)
+        if name is not None:
+            write(root, ".claude-plugin/plugin.json", json.dumps({"name": name, "version": "1.0.0", **manifest}))
+        for rel in ["themes/%s.json" % slug for slug in slugs] + list(files):
+            write(root, rel, json.dumps({"name": rel, "base": "dark", "overrides": {}}))
+        return root
+
+    def test_a_plugin_theme_a_probe_plugin_ships_goes_in_the_demos_settings_file(self):
+        # #434 (C18): a plugin's theme is custom:<plugin>:<slug>, the plugin's manifest name, no marketplace's.
+        pkg = self.plugin_copy("th-probe")
+        cfg, line, out = self.kept_settings("-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:pal")
+        self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
+
+    def test_a_plugin_theme_of_a_folder_with_no_manifest_goes_by_the_folders_name(self):
+        # PR #459 review: a --plugin-dir folder with no manifest loads, named after its folder (probed: th-bare:pal).
+        bare = self.plugin_copy(None, folder="th-bare")
+        cfg, line, out = self.kept_settings("-PluginDir", "'%s'" % bare, "-Theme", "custom:th-bare:pal")
+        self.assertEqual(cfg["theme"], "custom:th-bare:pal", out)
+        # A manifest with no name fails to load the plugin at all (probed), so neither name draws.
+        nameless = self.plugin_copy(None, folder="th-nameless")
+        write(nameless, ".claude-plugin/plugin.json", json.dumps({"version": "1.0.0"}))
+        self.assert_refused_naming("th-nameless", "-PluginDir", "'%s'" % nameless, "-Theme", "custom:th-nameless:pal",
+                                   env={})
+
+    def test_a_plugin_theme_no_copy_the_demo_loads_ships_is_refused_before_a_window_starts(self):
+        # #434 (C18): the engine draws dark for a theme it cannot find, and says nothing, so the picture would mislead.
+        pkg = self.plugin_copy("th-probe")
+        for args, named in ((("-Theme", "custom:th-probe:pal"), "th-probe"),  # no copy loaded at all
+                            (("-PluginDir", "'%s'" % pkg, "-Theme", "custom:pkg:pal"), "pkg"),  # its folder, no name
+                            (("-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:other"), "themes/other.json")):
+            with self.subTest(args):
+                self.assert_refused_naming(named, *args, env={})
+        self.assert_refused_before_a_window("-PluginDir", "'%s'" % pkg, "-Theme", "custom:Th-Probe:pal")
+
+    def test_a_plugin_theme_a_manifest_list_names_goes_in_the_demos_settings_file(self):
+        # PR #459 review: a manifest's theme list (themes, or experimental.themes, which wins) loads each file it names
+        # and each folder's files (probed), in place of themes/.
+        lists = {"a file": ({"themes": ["./themes/pal.json"]}, ()), "one path": ({"themes": "./themes/pal.json"}, ()),
+                 "a folder": ({"themes": ["./more"]}, ("more/pal.json",)),
+                 "experimental": ({"experimental": {"themes": ["./themes/pal.json"]}}, ())}
+        for case, (manifest, files) in lists.items():
+            with self.subTest(case):
+                pkg = self.plugin_copy("th-probe", slugs=("pal", "other"), files=files, **manifest)
+                cfg, line, out = self.kept_settings("-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:pal")
+                self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
+
+    def test_a_plugin_theme_a_manifest_list_leaves_out_is_refused_before_a_window_starts(self):
+        # PR #459 review: when a manifest lists themes, themes/ does not load by itself (probed).
+        lists = {"another file": {"themes": ["./themes/other.json"]},
+                 "experimental wins": {"themes": ["./themes/pal.json"], "experimental": {"themes": ["./themes/other.json"]}}}
+        for case, manifest in lists.items():
+            with self.subTest(case):
+                pkg = self.plugin_copy("th-probe", slugs=("pal", "other"), **manifest)
+                self.assert_refused_naming("th-probe", "-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:pal",
+                                           env={})
+
+    def installed_config(self, key="th-probe@probe-mkt", enabled=True, slugs=("pal",), scope="user", project=None,
+                         source_slugs=None):
+        """A config folder where key is installed (plugins/installed_plugins.json, its copy in the cache, at scope
+        for project) and, with enabled, turned on in its settings.json; as an env for a capture. With source_slugs,
+        its marketplace is a folder (known_marketplaces.json) whose own copy ships those, as the cache ships slugs."""
+        config = tempfile.mkdtemp(prefix="capture config ")
+        self.addCleanup(shutil.rmtree, config, True)
+        name, market = key.split("@")
+        root = self.plugin_copy(name, slugs, folder="1.0.0", top=os.path.join(config, "plugins", "cache", market, name))
+        record = {"scope": scope, "installPath": root, "version": "1.0.0"}
+        if project:
+            record["projectPath"] = project
+        write(config, "plugins/installed_plugins.json", json.dumps({"version": 2, "plugins": {key: [record]}}))
+        if source_slugs is not None:
+            source = os.path.join(config, "source market")
+            self.plugin_copy(name, source_slugs, folder="pkg", top=source)
+            write(source, ".claude-plugin/marketplace.json", json.dumps(
+                {"name": market, "owner": {"name": "x"}, "plugins": [{"name": name, "source": "./pkg"}]}))
+            write(config, "plugins/known_marketplaces.json", json.dumps(
+                {market: {"source": {"source": "directory", "path": source}, "installLocation": source}}))
+        if enabled:
+            write(config, "settings.json", json.dumps({"enabledPlugins": {key: True}}))
+        return {"CLAUDE_CONFIG_DIR": config, "LEAD_MACHINE_LOCK": os.path.join(config, "machine.lock")}
+
+    def test_a_plugin_theme_an_enabled_installed_copy_ships_goes_in_the_demos_settings_file(self):
+        # #434 (C18): an installed plugin's theme id has no marketplace name.
+        cfg, line, out = self.kept_settings("-Theme", "custom:th-probe:pal", env=self.installed_config())
+        self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
+        # A launcher's settings file enables plugins too, as `designer` passes it as --settings.
+        home = self.plugin_home()
+        write(os.path.join(home, ".claude"), "designer-settings.json",
+              json.dumps({"enabledPlugins": {"th-probe@probe-mkt": True}}))
+        env = dict(self.installed_config(enabled=False), USERPROFILE=home)
+        cfg, line, out = self.kept_settings("-Launcher", "designer", "-Theme", "custom:th-probe:pal", env=env)
+        self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
+
+    def test_a_plugin_theme_of_an_installed_copy_that_does_not_load_is_refused_before_a_window_starts(self):
+        # #434 (C18): a copy the settings leave off loads nothing, and a --plugin-dir copy of that name replaces the
+        # installed one, so only its themes count.
+        self.assert_refused_naming("th-probe@probe-mkt", "-Theme", "custom:th-probe:pal",
+                                   env=self.installed_config(enabled=False))
+        pkg = self.plugin_copy("th-probe", slugs=())
+        self.assert_refused_naming("themes/pal.json", "-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:pal",
+                                   env=self.installed_config())
+
+    def test_a_plugin_theme_of_a_folder_marketplace_is_checked_in_the_folder_the_engine_loads(self):
+        # PR #459 review: for a marketplace whose source is a folder, the engine loads the plugin from that folder,
+        # not the cache (probed: root ...\mkt\pkg for thprobe@i434mkt).
+        cfg, line, out = self.kept_settings("-Theme", "custom:th-probe:pal",
+                                            env=self.installed_config(slugs=(), source_slugs=("pal",)))
+        self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
+        self.assert_refused_naming("th-probe", "-Theme", "custom:th-probe:pal",
+                                   env=self.installed_config(slugs=("pal",), source_slugs=()))
+
+    def test_a_plugin_theme_of_a_project_install_counts_only_in_its_project(self):
+        # PR #459 review: a project or local install loads only in its project, a user install everywhere.
+        here = tempfile.mkdtemp(prefix="capture project ")
+        self.addCleanup(shutil.rmtree, here, True)
+        elsewhere = tempfile.mkdtemp(prefix="capture other ")
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        for scope in ("project", "local"):
+            with self.subTest(scope):
+                cfg, line, out = self.kept_settings("-Theme", "custom:th-probe:pal", cwd=here,
+                                                    env=self.installed_config(scope=scope, project=here))
+                self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
+                p, png = self.run_capture("-Theme", "custom:th-probe:pal", window=False, cwd=elsewhere,
+                                          env=self.installed_config(scope=scope, project=here))
+                out = p.stdout + p.stderr
+                self.assertEqual(p.returncode, 1, out)
+                self.assertIn("refused", out)
+                self.assertIn("th-probe", out)
+                self.assertNotIn("started:", out)
+
+    def test_a_plugin_theme_a_launchers_or_a_worktrees_copy_ships_goes_in_the_demos_settings_file(self):
+        # #434 (C18): a launcher's plugins and a -Worktree's better-tui load by folder, as -PluginDir does.
+        home = self.plugin_home()
+        self.plugin_copy("designer", folder="designer", top=os.path.join(home, ".claude", "claude-setup-plugins"))
+        cfg, line, out = self.kept_settings("-Launcher", "designer", "-Theme", "custom:designer:pal",
+                                            env={"USERPROFILE": home})
+        self.assertEqual(cfg["theme"], "custom:designer:pal", out)
+        tree = tempfile.mkdtemp(prefix="capture worktree ")
+        self.addCleanup(shutil.rmtree, tree, True)
+        self.plugin_copy("better-tui", folder="better-tui", top=os.path.join(tree, "mods"))
+        cfg, line, out = self.kept_settings("-Worktree", "'%s'" % tree, "-Theme", "custom:better-tui:pal")
+        self.assertEqual(cfg["theme"], "custom:better-tui:pal", out)
+        self.assert_refused_naming("better-tui", "-Worktree", "'%s'" % ROOT, "-Theme", "custom:better-tui:pal", env={})
+
     def test_the_generated_themes_the_demo_writes_are_put_back_as_they_were(self):
         # PR #360 review: the demo's better-tui writes the user's own themes/better-tui-*.json for the demo's
         # background, and every user session on that theme redraws in it; the capture puts each back as it ends.
