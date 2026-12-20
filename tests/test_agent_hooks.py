@@ -2052,6 +2052,13 @@ function Start-Sleep { param($Seconds, $Milliseconds)
 function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $LiteralPath, $PathType)
   if ($env:FAKE_SCRATCH -and "$LiteralPath" -like 'C:\dev\livecheck-scratch\*') { return $true }
   Microsoft.PowerShell.Management\Test-Path @PSBoundParameters }
+# With FAKE_SCRATCH_DIR, a folder listing under the standing scratch folder lists that folder's files in its place.
+function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $LiteralPath, $Filter, [switch]$File,
+    [switch]$Force)
+  if ($env:FAKE_SCRATCH_DIR -and "$LiteralPath" -like 'C:\dev\livecheck-scratch\*') {
+    $PSBoundParameters['LiteralPath'] = $env:FAKE_SCRATCH_DIR + "$LiteralPath".Substring('C:\dev\livecheck-scratch'.Length)
+  }
+  Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters }
 """
 
     TOP_USAGE = "Usage: claude [options] [command] [prompt]"
@@ -4234,16 +4241,21 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys escape in claude\.exe \d+.*saved ")
         self.assertNotIn("agent is held", out)
 
-    def test_keys_after_an_agents_initial_prompt_that_waits_to_stop_its_held_agent_follow_its_stop_hook(self):
-        # #447: an -Agent's initialPrompt runs the first turn, so one that names a wait file stops its held agent later,
-        # as such a -Prompt does. The agent is a user agent, in the demo's config folder.
-        env, folder = self.fake_engine()
-        config = tempfile.mkdtemp(prefix="capture agents ")
-        self.addCleanup(shutil.rmtree, config, True)
-        os.mkdir(os.path.join(config, "agents"))
-        write(os.path.join(config, "agents"), "probe.md", "---\nname: probe\ndescription: reads a wait file\n"
-              "initialPrompt: |\n  read livecheck-wait-60.txt now\n---\nYou are a probe.\n")
-        env["CLAUDE_CONFIG_DIR"] = config
+    WAITS = "initialPrompt: |\n  read livecheck-wait-60.txt now\n"  # an initialPrompt that names a wait file
+
+    def agents(self, *files):
+        """A folder with an agents subfolder holding files, each (file name, agent name, frontmatter lines)."""
+        top = tempfile.mkdtemp(prefix="capture agents ")
+        self.addCleanup(shutil.rmtree, top, True)
+        os.makedirs(os.path.join(top, "agents"))
+        for file, name, front in files:
+            write(os.path.join(top, "agents"), file, "---\nname: %s\ndescription: a probe\n%s---\nYou are a probe.\n" % (
+                name, front))
+        return top
+
+    def assert_keys_follow_the_agents_stop(self, env, folder):
+        """A -Tools demo of -Agent probe, whose first turn holds its agent, waits, then stops it: -Keys follow its
+        Stop hook, not the hold."""
         self.first_turn(env, folder, 'start "" /b cmd /d /c call "%s"' % os.path.join(folder, "hold.cmd"),
                         "ping -n 4 127.0.0.1 >nul", 'call "%s"' % os.path.join(folder, "stop.cmd"))
         code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Agent", "probe",
@@ -4251,6 +4263,28 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys escape in claude\.exe \d+.*saved ")
         self.assertNotIn("agent is held", out)
+
+    def test_keys_after_an_agents_initial_prompt_that_waits_to_stop_its_held_agent_follow_its_stop_hook(self):
+        # #447: an -Agent's initialPrompt runs the first turn, so one that names a wait file stops its held agent later,
+        # as such a -Prompt does. The agent is a user agent, in the demo's config folder, found by its frontmatter's
+        # name (PR #473 review): a file named after the agent that names another is not it.
+        env, folder = self.fake_engine()
+        env["CLAUDE_CONFIG_DIR"] = self.agents(("probe.md", "other", "initialPrompt: hi\n"),
+                                               ("probe-agent.md", "probe", self.WAITS))
+        self.assert_keys_follow_the_agents_stop(env, folder)
+
+    def test_an_agent_in_the_demos_folder_comes_before_the_config_folders(self):
+        # PR #473 review: the demo's own .claude/agents is read first, as the engine's docs rank a project's agent over
+        # a user's of the same name. The stand-in lists a folder of the test's own as the scratch folder.
+        env, folder = self.fake_engine()
+        scratch = tempfile.mkdtemp(prefix="capture scratch ")
+        self.addCleanup(shutil.rmtree, scratch, True)
+        project = os.path.join(scratch, LEAD_NAME, "lc-tools", ".claude")
+        os.makedirs(project)
+        shutil.copytree(os.path.join(self.agents(("probe.md", "probe", self.WAITS)), "agents"),
+                        os.path.join(project, "agents"))
+        env.update(FAKE_SCRATCH_DIR=scratch, CLAUDE_CONFIG_DIR=self.agents(("probe.md", "probe", "initialPrompt: hi\n")))
+        self.assert_keys_follow_the_agents_stop(env, folder)
 
     def wait_verdicts(self, name):
         """Whether hold.py waits on a Read of name, and whether a capture whose -Then names it follows the turn's Stop
