@@ -21,10 +21,12 @@ import {
   settingsFiles,
   type Span,
 } from './bar'
-import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile } from './background'
+import { envBackground, fragmentFolders, isSettingsText, readBackground, resolveBackground, terminalBackground, terminalSettings, themeBackground, themeFile, themeKind } from './background'
 import { nerdFont, terminalFont, vscodeFont, vscodeSettings } from './font'
-import { type AgentColour, chipFill, chipOf, conversions, correct, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
+import { type AgentColour, chipFill, chipOf, conversions, correct, diffInk, kindOf, PILL_COLOUR, palette, REFERENCE, REFERENCE_COLOURS, tracks, type Palette, type Role } from './colour'
 import { addPlugin, colourOf, type Definitions, definitions, keptColour, lookedUpBefore } from './definitions'
+import { diffTree, patchOf } from './diff'
+import { callRow, fetchTree, field, groupTree, noticeTree, readTree, SHELL_TOOLS, searchTree, shellTree } from './results'
 import { folders, noColourIn } from './home'
 import { type Found, themeFor, type Themed } from './theme'
 
@@ -41,8 +43,8 @@ export { LIGHT_REFERENCE } from './background'
 const backgroundAtom = atom({ plugin: 'better-tui', key: 'background' } as const, REFERENCE)
 
 /**
- * The colours of the last background asked for: the palette and the status bar's (the palette and the meter tracks).
- * Built when the background is found, before the draws that read it, so a draw only reads them (after a hot reload,
+ * The colours of the last background asked for: the palette and the status bar's (the palette and the meter tracks),
+ * and a diff's (colour.ts `diffInk`, which keeps its own). Built when the background is found, before the draws that read it, so a draw only reads them (after a hot reload,
  * which empties the module, the first draw builds them again).
  */
 let inks: { background: string; ink: Palette; bar: BarInk } | undefined
@@ -51,6 +53,8 @@ function inkFor(background: string): { ink: Palette; bar: BarInk } {
   if (inks?.background !== background) {
     const ink = palette(background)
     inks = { background, ink, bar: barInk(ink, tracks(background)) }
+    // A diff's colours (#416), built with the palette, so a diff's draw only reads them.
+    diffInk(background)
   }
 
   return inks
@@ -257,9 +261,6 @@ type Described = { icon: string; verb: [string, string]; detail: string }
 type RowState = 'running' | 'done' | 'failed' | 'stopped'
 
 const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
-
-const field = (input: unknown, key: string): unknown =>
-  typeof input === 'object' && input !== null ? (input as Record<string, unknown>)[key] : undefined
 
 /** Forward slashes, relative to `cwd` when under it, else as given. */
 function relative(path: string, cwd: string): string {
@@ -731,8 +732,17 @@ const barAtom = atom({ plugin: 'better-tui', key: 'bar' } as const, null as BarD
  */
 const footerAtom = atom({ plugin: 'better-tui', key: 'footer' } as const, null as { columns: number; aside: boolean } | null)
 
-/** The bar's layout at a footer width, drawn in colour or not and with icons or words. */
-type LayoutAt = (columns: number, colourless: boolean, icons: boolean) => Layout
+/** The theme mismatch hint (#415) the status line draws above the bar until `until`; null for none. */
+const themeHintAtom = atom({ plugin: 'better-tui', key: 'themeHint' } as const, null as { text: string; until: number } | null)
+
+/** How long the theme mismatch hint shows: it shows as the session starts, maybe before anyone looks. */
+const HINT_MS = 15_000
+
+/**
+ * The bar's layout at a footer width, drawn in colour or not, with the Nerd Font icons or the Symbol icons, and with
+ * the repo's ⚷ or `Repo →`.
+ */
+type LayoutAt = (columns: number, colourless: boolean, icons: boolean, repoSymbol: boolean) => Layout
 
 /**
  * The bar laid out from the figures and the background, the one layout the status line and the hint line both draw:
@@ -747,8 +757,8 @@ const barLayout = derive([barAtom, backgroundAtom], (data, background): LayoutAt
 
   const made = new Map<string, Layout>()
 
-  return (columns, colourless, icons) => {
-    const key = `${columns} ${colourless} ${icons}`
+  return (columns, colourless, icons, repoSymbol) => {
+    const key = `${columns} ${colourless} ${icons} ${repoSymbol}`
     let out = made.get(key)
 
     if (out === undefined) {
@@ -757,7 +767,7 @@ const barLayout = derive([barAtom, backgroundAtom], (data, background): LayoutAt
         made.clear()
       }
 
-      out = layout(data, colourless ? NO_BAR_INK : inkFor(background).bar, icons, columns)
+      out = layout(data, colourless ? NO_BAR_INK : inkFor(background).bar, icons, columns, repoSymbol)
       made.set(key, out)
     }
 
@@ -1018,8 +1028,40 @@ async function noGlyphsBySetting($: EngineInterface): Promise<boolean | undefine
   return set === '1' || set === '0' ? set === '0' : undefined
 }
 
-/** Whether the font lacks the Nerd Font glyphs, as last found; undefined until found. */
-type Glyphs = { none?: boolean }
+/**
+ * Whether the font lacks the Nerd Font glyphs, and whether it draws the repo's Symbol icon ⚷ (`repoSymbol`), as last
+ * found; each undefined until found.
+ */
+type Glyphs = { none?: boolean; repoSymbol?: boolean }
+
+/**
+ * Whether the terminal's fonts draw ⚷ (U+26B7), the repo's Symbol icon (#414): not on Linux, whose standard font
+ * (DejaVu Sans Mono) has none, the bar drawing `Repo →` there; Windows Terminal draws it from Segoe UI Symbol, under
+ * WSL too (the Fable agent's DirectWrite probe of 2026-12-19). The platform is the engine's (d.ts SessionInfo.platform,
+ * 2.1.352); where it cannot be read, ⚷.
+ */
+async function repoSymbolIn($: EngineInterface): Promise<boolean> {
+  const info = await $.session.info().catch(() => undefined)
+  return info?.platform !== 'linux'
+}
+
+/**
+ * Whether a bar draw has ⚷: as the session's start found it. After a hot reload, until found, `Repo →`, which any font
+ * draws; it is found after the draw, as the font is (drawnGlyphs), and the bar drawn again.
+ */
+async function drawnRepoSymbol($: EngineInterface, glyphs: Glyphs, pending: Set<string>): Promise<boolean> {
+  if (glyphs.repoSymbol !== undefined) {
+    return glyphs.repoSymbol
+  }
+
+  await read($, fontFound)
+  afterDraw($, pending, 'repoSymbol', async () => {
+    glyphs.repoSymbol ??= await repoSymbolIn($)
+    await update($, fontFound, n => n + 1)
+  })
+
+  return false
+}
 
 /** Bumped when the font is found after a draw that drew words for want of it (after a hot reload): those rows redraw. */
 const fontFound = atom({ plugin: 'better-tui', key: 'fontFound' } as const, 0)
@@ -1166,9 +1208,9 @@ async function backgroundFiles($: EngineInterface): Promise<string[]> {
  * The terminal background (background.ts): TERMINAL_BACKGROUND, Windows Terminal's settings (`terminal`, as read
  * already, else read now), then the fallback from Claude Code's theme, with whether it was read (not the fallback).
  * Undefined where `changed`, one of Terminal's settings files, cannot be read now (gone, or no longer settings text):
- * the last background stays.
+ * the last background stays. A plugin's theme is read under its root in `roots` (`readTheme`).
  */
-async function findBackground($: EngineInterface, changed?: string, terminal?: TerminalFiles): Promise<Found | undefined> {
+async function findBackground($: EngineInterface, roots: ReadonlyMap<string, string>, changed?: string, terminal?: TerminalFiles): Promise<Found | undefined> {
   const env = await envOf($.env.get('TERMINAL_BACKGROUND'))
   const termProgram = await envOf($.env.get('TERM_PROGRAM'))
   const { profileId, settings, fragments } = envBackground(env) !== undefined ? { profileId: '', settings: [], fragments: [] } : (terminal ?? (await readTerminal($)))
@@ -1185,12 +1227,65 @@ async function findBackground($: EngineInterface, changed?: string, terminal?: T
     return { background: read, read: true }
   }
 
+  const { setting, file } = await readTheme($, roots)
+  return { background: themeBackground(setting, file), read: false }
+}
+
+/**
+ * Claude Code's theme setting (`/config`'s row) and, for a custom theme, its file's text where it reads: the user's,
+ * or a plugin's under its root in `roots` (`themeFile`).
+ */
+async function readTheme($: EngineInterface, roots: ReadonlyMap<string, string>): Promise<{ setting?: string; file?: string }> {
   const theme = (await $.config.list().catch(() => [])).find(row => row.key === 'theme')?.value
   const setting = typeof theme === 'string' ? theme : undefined
   const { config } = await folders($)
-  const file = config === '' ? undefined : themeFile(setting, config)
+  const path = config === '' ? undefined : themeFile(setting, config, roots)
+  const file = path === undefined ? undefined : await $.fs.read(path).catch(() => undefined)
 
-  return { background: themeBackground(setting, file === undefined ? undefined : await $.fs.read(file).catch(() => undefined)), read: false }
+  return { ...(setting === undefined ? {} : { setting }), ...(file === undefined ? {} : { file }) }
+}
+
+/**
+ * The hint where the drawn theme's kind is not the terminal's (#415, the owner's Q15): one line at the session's start
+ * naming the fix, for HINT_MS, which changes no setting. The status line draws it, above the bar, in the palette's text
+ * colour: an engine toast is drawn in the theme's grey, which the mismatched theme leaves unreadable (#415's live checks
+ * on 2.1.353: 2.18:1 on light, 3.06:1 on dark), and takes no colour. None where the background was not read, as the
+ * fallback comes from the theme itself, where the theme's kind is not known (`auto` among them), under NO_COLOR, where
+ * no theme draws, nor in a session no one sees (`claude -p`, the SDK).
+ */
+async function hintTheme($: EngineInterface, roots: ReadonlyMap<string, string>, found: Found | undefined, seen: boolean, colourless: boolean): Promise<void> {
+  const { setting, file } = found?.read !== true || !seen || colourless ? {} : await readTheme($, roots)
+  const theme = themeKind(setting, file)
+  const terminal = found === undefined ? undefined : kindOf(found.background)
+  const now = await $.clock.now()
+  const hint =
+    theme === undefined || theme === terminal
+      ? null
+      : { text: `better-tui: This terminal is ${terminal} but your theme is ${theme}: pick Auto in /theme`, until: now + HINT_MS }
+
+  if (hint !== null || (await read($, themeHintAtom)) !== null) {
+    await update($, themeHintAtom, () => hint)
+  }
+
+  if (hint !== null) {
+    $.clock.after(HINT_MS, () => void endHint($, hint.until))
+  }
+}
+
+/**
+ * Takes the theme hint off once its time is up, unless a later session's start set another. Tried again while a draw
+ * runs, which refuses a write (2.1.346 observed: `drawing is pure`), as `tell` is.
+ */
+async function endHint($: EngineInterface, until: number, tries = 1): Promise<void> {
+  try {
+    if ((await read($, themeHintAtom))?.until === until) {
+      await update($, themeHintAtom, () => null)
+    }
+  } catch {
+    if (tries < TELL_TRIES) {
+      $.clock.after(TELL_RETRY_MS, () => void endHint($, until, tries + 1))
+    }
+  }
 }
 
 /** Draws the mod on `background`: its colours built first, so the draws the change sets off only read them. */
@@ -1274,6 +1369,8 @@ async function gatherNow($: EngineInterface, sources: Sources, effort?: string |
   const data: BarData = {
     ...(repo === undefined ? {} : { repo }),
     ...(branch === undefined ? {} : { branch }),
+    // A detached HEAD: the branch is the commit's short sha (#437 keeps its `Branch →`).
+    ...(branch !== undefined && !copy?.branch ? { detached: true as const } : {}),
     ...(id === '' ? {} : { model: sources.labelled }),
     ...(level === undefined ? {} : { effort: level }),
     ...(stepped ? { stepped } : {}),
@@ -1291,6 +1388,15 @@ async function gatherNow($: EngineInterface, sources: Sources, effort?: string |
     await update($, barAtom, () => data)
   }
 }
+
+/**
+ * The welcome logo's mascot, its three rows as Claude Code 2.1.353 holds them (one string joined by newlines, UTF-16 at
+ * byte offset 109241768 of the binary): its eyes are the quadrants the two U+259B cells leave out.
+ */
+const MASCOT = [' \u2590\u259B\u2588\u2588\u2588\u259B\u2588', '\u259D\u259C\u2588\u2588\u2588\u2588\u2588\u2588\u2580', ' \u259D\u259D   \u259D\u259D '] as const
+
+/** The cells the mascot takes, its widest row. */
+const MASCOT_CELLS = 9
 
 export const register: Register = on => {
   const colouring: Colouring = {}
@@ -1366,11 +1472,13 @@ export const register: Register = on => {
     // from which every colour the mod draws comes.
     const terminal = await readTerminal($)
     glyphs.none = await noGlyphsIn($, terminal)
-    const found = await findBackground($, undefined, terminal)
+    glyphs.repoSymbol = await repoSymbolIn($)
+    const found = await findBackground($, defs.roots, undefined, terminal)
     await useBackground($, found?.background)
     themed.background = undefined
     themed.read = undefined
     await themeFor($, themed, found)
+    await hintTheme($, defs.roots, found, e.isInteractive, colouring.none === true)
 
     // The bar's figures, and from now on each minute: its session time and reset times move with the clock.
     sources.interactive = interactive
@@ -1402,7 +1510,7 @@ export const register: Register = on => {
     const result = await next(e)
 
     if ((await backgroundFiles($)).some(path => samePath(path, e.file_path))) {
-      const found = await findBackground($, e.file_path)
+      const found = await findBackground($, defs.roots, e.file_path)
       await useBackground($, found?.background)
       await themeFor($, themed, found)
     }
@@ -1709,6 +1817,18 @@ export const register: Register = on => {
   const shells = new Set<string>()
   const all = () => [...shells]
 
+  // How each call's row draws its result, as the last group that listed it was drawn (#419): `inline` for an expanded
+  // group's (--verbose, a group a hook unfolded), whose rows draw their results inline and get no ToolResult;
+  // `standalone` for a folded group's, whose calls the fullscreen full view (ctrl+o) draws as rows of their own, each
+  // result its own ToolResult (d.ts 2.1.353 ToolGroup's remark at 15518). A ui.render hook may not write $.state, so the
+  // ToolGroup hook keeps them here. Only a `standalone` row takes the mod's full-view row: one whose group the mod has
+  // not seen (drawn before its group, or after a hot reload, which empties the map) is the engine's, as nothing says the
+  // group is drawn first (engine-scout saw it so in six demos of 2.1.353, no reload or scroll tried: agent-wiki
+  // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, Q2).
+  const rowResults = new Map<string, 'inline' | 'standalone'>()
+  /** The most ids kept: the oldest go past it, as a row that old has long scrolled away. */
+  const ROW_RESULTS_KEPT = 2000
+
   // A call that went to the background (run_in_background, ctrl+b, a timeout) answers with the task's id.
   const backgrounded = (answer: { result?: unknown }) => {
     const id = answer.result === undefined ? undefined : (answer.result as { backgroundTaskId?: string }).backgroundTaskId
@@ -1880,6 +2000,52 @@ export const register: Register = on => {
         </Text>
         <Text color={ink.success}>{` · done ${line.done}`}</Text>
         {running > 0 && <Text color={ink.dim}>{` · ${running} ${running === 1 ? 'shell' : 'shells'} still running`}</Text>}
+      </Box>
+    )
+  })
+
+  // The welcome logo (#417): the engine's, its mascot in Claude orange as the palette moves it to the background (on a
+  // light one Anthropic's orange darkened only to 4.5:1, #397), where built-in light draws the dark theme's #d77757 at
+  // 2.89:1. The props carry every line the logo shows (d.ts 2.1.352, `Welcome`, 15707); the engine draws its own dim
+  // line after the tree for what the person must see (an expired trial, Remote Control's status).
+  on('ui.render', { component: 'Welcome' }, async ($, e, next) => {
+    const { version, model, plan, cwd, agent } = e.props
+
+    if (e.surface !== 'terminal') {
+      return next(e)
+    }
+
+    const ink = await inkOf($, colouring)
+    const { Box, Text } = $.ui.resolve(e)
+
+    // As the engine's logo lays it out: the mascot, two cells, then the name and version, the model and plan, and the
+    // folder, each cut to the width (the d.ts 2.1.353 `Welcome`, 15750: "the mascot, and the version, model, plan and
+    // folder lines"). The version, model and folder words dim, as the engine draws them in the theme's `inactive`
+    // (2.1.348: agent-wiki shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md, section 3), the name bold
+    // in the text colour, as #417's live check of 2026-12-19 passed it (agent-wiki
+    // claude-setup/2026-12-18-better-tui-bundled-font.md, spec #409). In a session run as an agent the folder line starts
+    // `@<agent> · ` (2.1.353, the same live check, #417's Q43); the name in the prompt's border is the engine's.
+    return (
+      <Box flexDirection="row">
+        <Box flexDirection="column" width={MASCOT_CELLS} marginRight={2} flexShrink={0}>
+          {MASCOT.map(row => (
+            <Text color={ink.claudeMark}>{row}</Text>
+          ))}
+        </Box>
+        <Box flexDirection="column">
+          <Text wrap="truncate-end">
+            <Text bold color={ink.text}>
+              Claude Code
+            </Text>
+            <Text color={ink.dim}>{` v${version}`}</Text>
+          </Text>
+          <Text color={ink.dim} wrap="truncate-end">
+            {[model, plan].filter(part => part !== '').join(' · ')}
+          </Text>
+          <Text color={ink.dim} wrap="truncate-end">
+            {[agent === null ? '' : `@${agent}`, cwd].filter(part => part !== '').join(' · ')}
+          </Text>
+        </Box>
       </Box>
     )
   })
@@ -2066,7 +2232,21 @@ export const register: Register = on => {
     // shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, #443).
     const stillRunning = e.props.isRunning === true && e.props.output === undefined
 
-    // Expanded rows (ctrl+o, --verbose, an unfolded group) and tasks are the engine's.
+    // The full view (ctrl+o) in the fullscreen layout, where each call is a row of its own and its result its own
+    // ToolResult (d.ts 2.1.353 ToolGroup, 15518): the rows Claude Code's pictures show, in its words and the palette's
+    // colours (`callRow`, #419), for a row a folded group listed (`rowResults`). A row an expanded group listed draws
+    // its result inline, and one no group the mod saw listed may: both stay the engine's, as do the main screen's
+    // expanded rows, NO_COLOR's and the tasks'.
+    if (e.surface === 'terminal' && isExpanded === true && e.viewport?.isFullscreen === true && rowResults.get(e.props.tool_use_id) === 'standalone') {
+      const { successMark, errorMark } = await inkOf($, colouring)
+      const row =
+        successMark === undefined || errorMark === undefined
+          ? undefined
+          : callRow($.ui.resolve(e), tool, input, { isRunning: stillRunning, isErrored, isInterrupted }, e.viewport.columns, { success: successMark, error: errorMark })
+
+      return row ?? next(e)
+    }
+
     if (e.surface !== 'terminal' || isExpanded === true || tool === 'Task') {
       return next(e)
     }
@@ -2076,7 +2256,8 @@ export const register: Register = on => {
     const none = await drawnGlyphs($, glyphs, waiting)
 
     // Every row the mod draws here puts its icon and verb in the permission colour, an Agent row's too. Reads, searches
-    // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the mod leaves as it is.
+    // and (in fullscreen) shell commands fold into the engine's ToolGroup count line, which the ToolGroup hook below
+    // redraws in Claude Code's words or leaves to the engine.
     if (tool === 'Agent') {
       const columns = e.viewport?.columns ?? 120
       const record = agents.get(e.props.tool_use_id)
@@ -2169,6 +2350,99 @@ export const register: Register = on => {
         {state === 'stopped' && <Text color={ink.text}>{mark}</Text>}
       </Box>
     )
+  })
+
+  // A tool's result block under its row (d.ts 2.1.353 ToolResult, 15468), drawn by the mod in its own colours under any
+  // theme: an Edit or Write diff (#416, `diffTree`), and (#419, hooks/results.tsx) a shell's, a whole file's read's and a
+  // search's block in the full view and a fetch's line in the folded view. Every other result, and one whose shape the
+  // mod does not know, stays the engine's, as do an error's text (the d.ts: an errored result "draws the error text and
+  // not `output`", a text no prop holds), the other surfaces and NO_COLOR, under which a diff's fills are its reading.
+  on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
+    const { tool, output, isErrored, isExpanded } = e.props
+    // The palette's dim grey, which NO_COLOR leaves undefined, as it does every colour.
+    const { dim } = e.surface === 'terminal' && !isErrored ? await inkOf($, colouring) : NO_INK
+
+    if (dim === undefined) {
+      return next(e)
+    }
+
+    const columns = e.viewport?.columns ?? 120
+    const hunks = patchOf(tool, output)
+
+    if (hunks !== undefined) {
+      const diff = diffInk(await read($, backgroundAtom))
+
+      return diffTree($.ui.resolve(e), hunks, { ...diff, gutter: dim, connector: dim }, columns)
+    }
+
+    // Every picture of Claude Code's blocks was taken in the fullscreen layout, where its full view (ctrl+o) draws each
+    // call's row and result block apart (d.ts 2.1.353 ToolGroup, 15518) and its folded view folds a shell call, a read
+    // or a search into the count line (ToolGroup); the main screen's views, no picture shows.
+    if (e.viewport?.isFullscreen !== true) {
+      return next(e)
+    }
+
+    const el = $.ui.resolve(e)
+    const shell = SHELL_TOOLS.has(tool)
+    // The folded view's: a fetch's line. The full view's: a shell's, a read's and a search's blocks (a fetch's draws the
+    // reply under it, unindented, and no prop says which component draws that).
+    const block =
+      isExpanded !== true
+        ? tool === 'WebFetch'
+          ? fetchTree(el, output, { dim })
+          : undefined
+        : shell
+          ? shellTree(el, output, columns, { dim })
+          : tool === 'Read'
+            ? readTree(el, output, { dim })
+            : searchTree(el, tool, output, columns, { dim })
+
+    return block ?? next(e)
+  })
+
+  // The folded line of a run of calls (d.ts 2.1.353 ToolGroup, 15523), drawn in the palette's dim grey where its calls
+  // are all reads, all shell commands, one search, or one search then one read (`groupTree`): only a finished group of
+  // calls alone, folded, takes a tree of the mod's (its `isCallsOnly`, which the d.ts asks of a hook that draws a group
+  // its own way, and which a failed call makes false: so ` · 1 failed` and a refused call's `Did not run` stay the
+  // engine's); a live group, which can show the current task's summary, an unfolded one, the other surfaces and NO_COLOR
+  // are the engine's, as is every other group.
+  on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
+    const { calls, isActive, isExpanded, isCallsOnly } = e.props
+
+    // An expanded group's rows draw their results inline, with no ToolResult (d.ts 2.1.353 ToolUse `output`), a folded
+    // group's in the full view their own: each call's kind is kept, the latest draw's, for the ToolUse hook
+    // (`rowResults`).
+    if (e.surface === 'terminal') {
+      for (const call of calls) {
+        if (call.tool_use_id !== undefined) {
+          rowResults.delete(call.tool_use_id)
+          rowResults.set(call.tool_use_id, isExpanded ? 'inline' : 'standalone')
+        }
+      }
+
+      capMap(rowResults, ROW_RESULTS_KEPT)
+    }
+
+    if (e.surface !== 'terminal' || isActive || isExpanded || isCallsOnly !== true) {
+      return next(e)
+    }
+
+    const { dim } = await inkOf($, colouring)
+    const tree = dim === undefined ? undefined : groupTree($.ui.resolve(e), calls, { dim })
+
+    return tree ?? next(e)
+  })
+
+  // A notice under the logo (d.ts 2.1.352 InfoNotice, 15665), its text and command in the palette's dim grey
+  // (`noticeTree`), where Claude Code draws it in the theme's; NO_COLOR leaves it the engine's.
+  on('ui.render', { component: 'InfoNotice' }, async ($, e, next) => {
+    const { dim } = e.surface === 'terminal' ? await inkOf($, colouring) : NO_INK
+
+    if (dim === undefined) {
+      return next(e)
+    }
+
+    return noticeTree($.ui.resolve(e), e.props.text, e.props.command, { dim })
   })
 
   /** The cells a nested task-list row's connector takes for each level it is nested (d.ts 2.1.348, AgentRow `columns`). */
@@ -2289,11 +2563,11 @@ export const register: Register = on => {
     }
 
     colouring.none ??= await noColourIn($)
-    const { line } = at(e.props.columns, colouring.none, !(await drawnGlyphs($, glyphs, waiting)))
-    const { Text } = $.ui.resolve(e)
+    const { line } = at(e.props.columns, colouring.none, !(await drawnGlyphs($, glyphs, waiting)), await drawnRepoSymbol($, glyphs, waiting))
+    const { Box, Text } = $.ui.resolve(e)
 
     // One Text, so a row narrower than the layout cuts its end instead of wrapping onto a second line.
-    return (
+    const row = (
       <Text wrap="truncate-end">
         {line.map(span => (
           <Text color={span.colour ?? undefined} bold={span.bold}>
@@ -2301,6 +2575,25 @@ export const register: Register = on => {
           </Text>
         ))}
       </Text>
+    )
+    // The theme mismatch hint, a row above the bar, so the bar stays next to the hint line its pieces line up on;
+    // only where a second row is to spare (`maxRows`, d.ts 2.1.352 StatusLine: fewer where more would push the hint
+    // line off the screen). Its time is also held against the bar's last gather, so a hot reload, which drops the
+    // timer that ends it, ends it by the next minute's.
+    const hint = await read($, themeHintAtom)
+    const gathered = (await read($, barAtom))?.now ?? 0
+
+    if (hint === null || gathered >= hint.until || e.props.maxRows < 2) {
+      return row
+    }
+
+    return (
+      <Box flexDirection="column">
+        <Text wrap="truncate-end" color={(await inkOf($, colouring)).text}>
+          {hint.text}
+        </Text>
+        {row}
+      </Box>
     )
   })
 
@@ -2331,7 +2624,8 @@ export const register: Register = on => {
     const columns = e.viewport?.columns ?? 80
     colouring.none ??= await noColourIn($)
     // The status line's own width, as its last draw found it; before that draw, the footer's as the engine keeps it.
-    const record: Overflow = { ...laidAt(footer?.columns ?? columns - MARGIN, colouring.none, !none).overflow, label }
+    const repoSymbol = await drawnRepoSymbol($, glyphs, waiting)
+    const record: Overflow = { ...laidAt(footer?.columns ?? columns - MARGIN, colouring.none, !none, repoSymbol).overflow, label }
     const cells = [...shown].length
 
     const overflow: Overflow = record // for the closures below

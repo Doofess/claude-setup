@@ -38,7 +38,7 @@ _Avoid_: dry run
 A difference between what the repo says a PC should have and what the PC has.
 
 **Keep flags**:
-The install options that keep a PC's own terminal font or colour scheme; every later check and repair honours them.
+Install options kept so older command lines still run; since #409 the installer sets no font or scheme, so they change nothing.
 
 **Same-experience table**:
 The table every install ends with: one row for each thing that decides what the screen looks like, each with what was expected, what was found, and whether they match.
@@ -91,7 +91,7 @@ Claude Code's list under the hint line of the main session and its background ag
 _Avoid_: background-tasks list, agent list
 
 **Theme**:
-The Claude Code theme a session draws its own text in; better-tui's is the generated theme.
+The Claude Code theme a session draws its own text in; built-in Auto follows the terminal and is the one better-tui recommends.
 _Avoid_: colour scheme (that is the terminal's), palette (that is the mod's)
 
 **Reference colours**:
@@ -103,7 +103,7 @@ Moving a reference colour to the current terminal background so it keeps its hue
 _Avoid_: colour mapping, recolouring
 
 **Generated theme**:
-One of the two Claude Code themes better-tui writes from the reference colours, one for dark terminal backgrounds and one for light, each for the latest background of its kind; the user picks one, and a host app may pick the other per session.
+One of the two Claude Code themes better-tui writes from the reference colours, one for dark terminal backgrounds and one for light, each for the latest background of its kind; an optional extra a user may pick, as better-tui colour-corrects without it.
 _Avoid_: better-tui theme, custom theme (any user can write one)
 
 **Palette**:
@@ -144,6 +144,33 @@ A slash command's output, drawn as a violet card of its own.
 
 **Tool row**:
 A tool call shrunk to one short row: an icon and a few words.
+
+**Full view**:
+Claude Code's detailed transcript, opened with ctrl+o, where each tool call is a row of its own with its result under it.
+_Avoid_: detailed view, ctrl+o view
+
+**Folded line**:
+The one dim line Claude Code draws in place of a finished run of tool calls, counting them (`Read 2 files`, `Ran 1 shell command`).
+_Avoid_: count line, group line, summary line
+
+**Call row**:
+A tool call's own row in the full view: its bullet, the tool's name and its input (`● Bash(python --version)`).
+_Avoid_: tool row, which is the main transcript's one-row call
+
+**Theme hint**:
+better-tui's one line on the status bar, shown when the theme is of the other kind from the terminal's background, recommending `auto`.
+_Avoid_: the hint, theme warning; not the hint line, which is Claude Code's
+
+**Symbol icons**:
+The icons better-tui draws from ordinary Unicode symbols, which any font shows.
+_Avoid_: Unicode set, plain icons
+
+**Nerd Font icons**:
+The richer icon set, drawn where a Nerd Font is recognised.
+_Avoid_: NF icons, glyphs
+
+**Word labels**:
+The words the status bar draws in place of an icon (`Branch →`, `Repo →`). With no icons at all (no Nerd Font, no `⚷`), one arrow after the repo stands for `Branch →`: `Repo → owner/name → main`.
 
 **Agent row**:
 A subagent's row, drawn in the transcript and the task list: its head (its state in the transcript, the word `Subagent` in the task list), its agent chip, model and effort, what it is doing, how long it has run and the tokens it has used.

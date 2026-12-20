@@ -19,7 +19,7 @@ def result(**over):
         "exit": 0,
         "rows": [
             {"name": "Python version", "expected": "3.x", "actual": "3.13", "status": "ok"},
-            {"name": "Font", "expected": "Nerd", "actual": "Nerd", "status": "kept"},
+            {"name": "Status line command", "expected": "none of ours", "actual": "npx -y ccstatusline", "status": "kept"},
         ],
         "claude": "2.1.310 (Claude Code)",
         "python": "C:/Python/python.exe 3.13.1",
@@ -113,27 +113,26 @@ class FailuresTest(unittest.TestCase):
 
 
 class FlagsTest(unittest.TestCase):
-    def test_recorded_flags_reach_every_install_command(self):
-        for shell in ("powershell", "pwsh", "git-bash", "cmd"):
-            cmd = shell_matrix.commands(shell, ["-KeepFont"])["install"]
-            self.assertTrue(cmd.endswith("-Check -Json -KeepFont"), cmd)
+    def test_every_shell_runs_the_check_with_no_flag(self):
+        for shell in shell_matrix.SHELL_NAMES:
+            self.assertTrue(shell_matrix.commands(shell)["install"].endswith("-Check -Json"), shell)
 
-    def test_no_flags_leaves_the_command_alone(self):
-        self.assertTrue(shell_matrix.commands("cmd")["install"].endswith("-Check -Json"))
-
-    def test_only_the_two_keep_flags_pass_through(self):
-        # -SkipPlugins: a flag older installs recorded in the state file; it no longer exists. -KeepScheme: retired
-        # with #324, as no colour scheme is set or checked.
-        got = shell_matrix.known_flags(["-KeepFont", "-Evil; calc", "-KeepScheme", "-SkipFont", "-SkipPlugins", 3])
-        self.assertEqual(got, ["-KeepFont", "-SkipFont"])
-
-    def test_state_file_flags_are_read(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "state.json")
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"repo": "C:/x", "flags": ["-KeepScheme", "-KeepFont"]}, f)
-            self.assertEqual(shell_matrix.recorded_flags(path), ["-KeepFont"])
-            self.assertEqual(shell_matrix.recorded_flags(os.path.join(d, "missing.json")), [])
+    def test_a_flag_an_older_install_recorded_never_reaches_the_check(self):
+        # #418 (spec #409), as -KeepScheme since #324: -KeepFont and -SkipFont do nothing, so no flag decides what a
+        # check expects, and an older state file's record of one is not read. The probe runs in a child Python whose
+        # home is a scratch folder holding such a record, its shell commands faked, so this PC's ~/.claude stays out.
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import shell_matrix as m; seen = []; "
+                "m.SHELLS['cmd'] = ['cmd', '/c']; m.run_in = lambda shell, command, timeout=0: seen.append(command) or (0, '', ''); "
+                "m.probe('cmd'); print([c for c in seen if '-Check' in c][0])")
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, ".claude"))
+            with open(os.path.join(home, ".claude", "claude-setup-state.json"), "w", encoding="utf-8") as f:
+                json.dump({"repo": "C:/x", "flags": ["-KeepFont", "-SkipFont"]}, f)
+            env = dict(os.environ, USERPROFILE=home, HOME=home)
+            proc = subprocess.run([sys.executable, "-c", code, os.path.dirname(shell_matrix.__file__)],
+                                  capture_output=True, text=True, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(proc.stdout.strip().endswith("-Check -Json"), proc.stdout)
 
 
 # Stands in for install.ps1: what engine ran it, the path it ran as, and its arguments, then a failing exit.
@@ -156,11 +155,10 @@ class InstallCommandTest(unittest.TestCase):
                     if not shell_matrix.SHELLS[shell]:
                         continue
                     with self.subTest(shell=shell):
-                        code, out, err = shell_matrix.run_in(shell, shell_matrix.commands(shell, ["-KeepFont"])["install"],
-                                                             timeout=120)
+                        code, out, err = shell_matrix.run_in(shell, shell_matrix.commands(shell)["install"], timeout=120)
                         doc = shell_matrix.last_json(out)
                         self.assertIsNotNone(doc, out + err)
-                        self.assertEqual((doc["edition"], doc["args"]), ("Core", "-Check|-Json|-KeepFont"))
+                        self.assertEqual((doc["edition"], doc["args"]), ("Core", "-Check|-Json"))
                         self.assertNotEqual(code, 0)   # both PowerShells turn exit 3 into 1 under -Command
                         paths[shell] = doc["path"]
             # The same path in every shell, so no row reads the repo differently in one of them.

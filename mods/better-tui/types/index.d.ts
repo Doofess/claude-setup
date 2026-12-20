@@ -13,14 +13,15 @@ export type TurnRecord = { seq: number; durationMs: number; endedAt: number }
 export type PlanWindow = { percent: number; resetsAt?: number }
 
 /**
- * What the status bar shows, gathered on events and each minute: the repo (host kind and owner/name), the branch,
- * the model (id and display name), the effort (`stepped` once a request or `/effort` said it, after which the
+ * What the status bar shows, gathered on events and each minute: the repo (host kind and owner/name), the branch
+ * (`detached` where it is a detached commit's short sha), the model (id and display name), the effort (`stepped` once a request or `/effort` said it, after which the
  * settings are not read for it), the context (`tokens` of `window`; `compact` the auto-compact window), the plan
  * windows as last reported, the cost in dollars, when the session began and when these were gathered (ms).
  */
 export type BarData = {
   repo?: { kind: 'github' | 'gitlab' | 'other'; path: string }
   branch?: string
+  detached?: true
   model?: { id: string; label: string }
   effort?: string
   stepped?: boolean
@@ -63,6 +64,11 @@ declare module 'claude-code' {
       turns: TurnRecord[]
       /** The ids of the background shells that run now, so the turn-end lines redraw as one starts or ends. */
       runningShells: string[]
+      /**
+       * The theme mismatch hint the status line draws above the bar (#415): its text and until when (ms since the
+       * epoch); null where the session's start found no mismatch, and once that time is past.
+       */
+      themeHint: { text: string; until: number } | null
     }
   }
 }

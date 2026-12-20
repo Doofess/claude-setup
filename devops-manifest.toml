@@ -132,21 +132,19 @@ replaced_by = "the roster's builders in .claude/agents (the agent-*-dev, agent-s
 
 [feature.better-tui-diff-redraw]
 name = "better-tui diff redraw"
-status = "being built"
-spec = "#409"
+status = "shipped"
 area = "mod-dev"
-does = "Redraws an Edit or Write result's diff from its patch (structuredPatch) in the corrected palette, under any theme: line and word fills by 1.1.6's rules (word fill the darker, at least 0.07 OKLab from its line, the diff text at 4.5:1 on all four), a readable gutter, wrapping and fold/expand as Claude Code does, no syntax colour; a result of an unknown shape is left to Claude Code."
+does = "Redraws an Edit or Write result's diff from its patch (structuredPatch, the ToolResult render's output) in the corrected palette, under any theme (hooks/diff.tsx, colour.ts diffInk): line and word fills by 1.1.6's rules on light (the word fill the darker, at least 0.07 OKLab from its line), on dark each fill corrected then darkened so the word fill stays the further from the background, 0.07 apart, the diff text at 4.5:1 on all four; a gutter, the summary line and the no-newline note in the palette's dim grey; wrapping inside a row 5 cells in and 7 short of the edge; every row drawn, no fold, as Claude Code draws a long diff (a 60-line Edit, all 123 rows, on 2.1.353; the live check of 2026-12-19); no syntax colour. A Write that made a file, a staged or empty patch, an error, an unknown shape, another surface and NO_COLOR are left to Claude Code."
 needs = ["the ToolResult render's structuredPatch", "feature:session-cards-computed-colours"]
 decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
 
 [feature.better-tui-generated-themes]
 name = "better-tui generated themes"
 status = "shipped"
-spec = "#409"
 area = "mod-dev"
-does = "Writes two Claude Code themes, better-tui-dark and better-tui-light (shown in /theme as \"better-tui dark\" and \"better-tui light\"), in the config folder's themes folder, each the reference colours after colour correction for the latest terminal background of its kind (base dark or light, so syntax and markdown use Claude Code's table for that kind); a running session using one redraws when its file changes; each session that read its terminal background keeps its own kind's file current, written at session start and on a background change only when its text would differ; a session that fell back (no background read: a headless claude -p, an SDK run, a window outside Windows Terminal, an unreadable one; session-cards-terminal-background) writes the kind its fallback gives only where that file does not exist yet, so /theme lists it, and never overwrites one (the owner's Q243, revising #353's Q184); none under NO_COLOR; the user picks one in /theme and better-tui never changes the setting. Built (#358, better-tui 1.1.0): mods/better-tui/hooks/theme.ts makes each theme's text (name \"better-tui dark\" or \"better-tui light\", base by kindOf, the palette's rule, and all 68 reference keys through correctKey (correctAsWord before #385), colour correction at the aim the palette gives a word in that colour, so a key the mod's own rows also draw is the rows' colour on every background, and on #0C0C0C the dark file holds the reference colours exactly), worked out once per background; its keepTheme writes `<config>/themes/better-tui-<kind>.json` ($.fs.write, folders made as needed) at session start for the background found, and on a FileChanged of Terminal's settings only where the background changed with it or was read where the session had fallen back (the same colour then too): for a background read, reading the file first and writing only where its text differs (a file another session of that kind wrote counts as differing, so the latest background wins); for a fallback, only where $.fs.exists says there is none; none under NO_COLOR or with no config folder; the user's theme setting is never set. A draw reads and writes no file: tests/theme.test.tsx reads the files back through the shared fixture's file write (tests/engine.tsx) and counts its reads and writes. Built (#385, better-tui 1.1.3; its vivid orange revised by #397, below): each key goes through correctKey (replacing correctAsWord), so in better-tui-light the orange family's keys take a vivid orange at the gamut's edge with each key's hue held, claude, briefLabelClaude and clawd_body at the lowest contrast at or above 4.5:1 (the palette's claude) and claudeShimmer at or above 7:1, a darker step so the logo's and spinner's shimmer shows (#913700 beside #c94200 on #f6f5f3); every other key, and the whole dark theme, as 1.1.2 wrote it. Revised (#397, better-tui 1.1.5, the owner's decisions of 2026-12-18, replacing #385's vivid rule): in better-tui-light the orange family's keys take the OKLCH hue and chroma of Anthropic's orange #d97757, no longer the gamut's edge, the chroma giving way only where sRGB cannot hold it: claude, briefLabelClaude and clawd_body at the lowest contrast at or above 4.5:1 (#b35536 on #f6f5f3, #b75839 on #FAFAFA), claudeShimmer at or above 7:1, still a darker step at least 0.07 from claude in OKLab (#913616 on #f6f5f3, 0.103 apart; #943919 on #FAFAFA); every other key, and the whole dark theme, as 1.1.4 wrote it (tests), but the five keys Claude Code 2.1.352 draws in new colours (#398: diffAdded, diffAddedWord, diffRemovedWord, bashMessageBackgroundColor and selectionBg), which both themes draw corrected from their new reference colours (#258827, #b24755 and #3c3c3c for diffAddedWord, diffRemovedWord and bashMessageBackgroundColor on #1e1e1e; #2f9130, #d86975 and #c9c9c9 on #f6f5f3; tests). Revised (#395, better-tui 1.1.5): the eight <colour>_FOR_SUBAGENTS_ONLY keys, the conversation's agent chips, are no longer corrected: each is the mod's own chip of that colour (the dark theme's value) in both themes on every background, so the conversation's chips and the agent rows' match and black reads on each at 5.7:1 or more (tests). Revised (#403, better-tui 1.1.6): in better-tui-light the changed-word fills diffAddedWord and diffRemovedWord, after colour correction, are lightened by OKLab lightness alone (hue held, chroma giving way only to sRGB) to the darkest at which the diff's text, #333333 (the light base's syntax colour, which no theme key sets; measured live on 2.1.352), reads on them at 4.5:1: #4eae4d and #e97884 on #f6f5f3, #4fae4e and #e87983 on #FAFAFA (#2f9130 and #d86975 before, at 3.14 and 3.73:1), each darker than its line fill; and (the owner's ruling of 2026-12-19) a line fill (diffAdded, diffRemoved) whose word fill is the darker is lightened by lightness alone, hue held, only as far as it takes to stand at least 0.07 from it in OKLab: diffRemoved on #f6f5f3 from #f1949c to #f3969d (0.0715 from #e97884, #333333 on it at 5.81:1), the rest on #f6f5f3 and #FAFAFA apart already (added 0.106 and 0.115, removed on #FAFAFA #f598a0 at 0.077); the dark theme unchanged (tests). Revised (#405, folded into better-tui 1.1.6 by the owner's decision of 2026-12-19): a line fill whose word fill is the lighter (colour correction leaves it so on a greyer light background) is lightened past it the same way, so on every light background each word fill is the darker of its pair and at least 0.07 from its line fill, and #333333 reads at 4.5:1 or more on all four fills: on #d0d0d0 the lines #79af77 and #f3969e (were #6ca26b and #d17780, under the words #4fae4d and #e97884), on #c8c8c8 #7bb179 and #f3969e, on #d5ccba #79ad76 and #f3969e, on #e0e0e0 #79af77 and #f3969d; #f6f5f3, #FAFAFA and #ffffff unchanged (tests)."
+does = "Writes two Claude Code themes, better-tui-dark and better-tui-light (shown in /theme as \"better-tui dark\" and \"better-tui light\"), in the config folder's themes folder, each the reference colours after colour correction for the latest terminal background of its kind (base dark or light, so syntax and markdown use Claude Code's table for that kind); a running session using one redraws when its file changes; each session that read its terminal background keeps its own kind's file current, written at session start and on a background change only when its text would differ; a session that fell back (no background read: a headless claude -p, an SDK run, a window outside Windows Terminal, an unreadable one; session-cards-terminal-background) writes the kind its fallback gives only where that file does not exist yet, so /theme lists it, and never overwrites one (the owner's Q243, revising #353's Q184); none under NO_COLOR; an optional extra since #415 (ADR 0006): the README and the manual recommend built-in auto, and a user who wants one picks it in /theme; better-tui never changes the setting. Built (#358, better-tui 1.1.0): mods/better-tui/hooks/theme.ts makes each theme's text (name \"better-tui dark\" or \"better-tui light\", base by kindOf, the palette's rule, and all 68 reference keys through correctKey (correctAsWord before #385), colour correction at the aim the palette gives a word in that colour, so a key the mod's own rows also draw is the rows' colour on every background, and on #0C0C0C the dark file holds the reference colours exactly), worked out once per background; its keepTheme writes `<config>/themes/better-tui-<kind>.json` ($.fs.write, folders made as needed) at session start for the background found, and on a FileChanged of Terminal's settings only where the background changed with it or was read where the session had fallen back (the same colour then too): for a background read, reading the file first and writing only where its text differs (a file another session of that kind wrote counts as differing, so the latest background wins); for a fallback, only where $.fs.exists says there is none; none under NO_COLOR or with no config folder; the user's theme setting is never set. A draw reads and writes no file: tests/theme.test.tsx reads the files back through the shared fixture's file write (tests/engine.tsx) and counts its reads and writes. Built (#385, better-tui 1.1.3; its vivid orange revised by #397, below): each key goes through correctKey (replacing correctAsWord), so in better-tui-light the orange family's keys take a vivid orange at the gamut's edge with each key's hue held, claude, briefLabelClaude and clawd_body at the lowest contrast at or above 4.5:1 (the palette's claude) and claudeShimmer at or above 7:1, a darker step so the logo's and spinner's shimmer shows (#913700 beside #c94200 on #f6f5f3); every other key, and the whole dark theme, as 1.1.2 wrote it. Revised (#397, better-tui 1.1.5, the owner's decisions of 2026-12-18, replacing #385's vivid rule): in better-tui-light the orange family's keys take the OKLCH hue and chroma of Anthropic's orange #d97757, no longer the gamut's edge, the chroma giving way only where sRGB cannot hold it: claude, briefLabelClaude and clawd_body at the lowest contrast at or above 4.5:1 (#b35536 on #f6f5f3, #b75839 on #FAFAFA), claudeShimmer at or above 7:1, still a darker step at least 0.07 from claude in OKLab (#913616 on #f6f5f3, 0.103 apart; #943919 on #FAFAFA); every other key, and the whole dark theme, as 1.1.4 wrote it (tests), but the five keys Claude Code 2.1.352 draws in new colours (#398: diffAdded, diffAddedWord, diffRemovedWord, bashMessageBackgroundColor and selectionBg), which both themes draw corrected from their new reference colours (#258827, #b24755 and #3c3c3c for diffAddedWord, diffRemovedWord and bashMessageBackgroundColor on #1e1e1e; #2f9130, #d86975 and #c9c9c9 on #f6f5f3; tests). Revised (#395, better-tui 1.1.5): the eight <colour>_FOR_SUBAGENTS_ONLY keys, the conversation's agent chips, are no longer corrected: each is the mod's own chip of that colour (the dark theme's value) in both themes on every background, so the conversation's chips and the agent rows' match and black reads on each at 5.7:1 or more (tests). Revised (#403, better-tui 1.1.6): in better-tui-light the changed-word fills diffAddedWord and diffRemovedWord, after colour correction, are lightened by OKLab lightness alone (hue held, chroma giving way only to sRGB) to the darkest at which the diff's text, #333333 (the light base's syntax colour, which no theme key sets; measured live on 2.1.352), reads on them at 4.5:1: #4eae4d and #e97884 on #f6f5f3, #4fae4e and #e87983 on #FAFAFA (#2f9130 and #d86975 before, at 3.14 and 3.73:1), each darker than its line fill; and (the owner's ruling of 2026-12-19) a line fill (diffAdded, diffRemoved) whose word fill is the darker is lightened by lightness alone, hue held, only as far as it takes to stand at least 0.07 from it in OKLab: diffRemoved on #f6f5f3 from #f1949c to #f3969d (0.0715 from #e97884, #333333 on it at 5.81:1), the rest on #f6f5f3 and #FAFAFA apart already (added 0.106 and 0.115, removed on #FAFAFA #f598a0 at 0.077); the dark theme unchanged (tests). Revised (#405, folded into better-tui 1.1.6 by the owner's decision of 2026-12-19): a line fill whose word fill is the lighter (colour correction leaves it so on a greyer light background) is lightened past it the same way, so on every light background each word fill is the darker of its pair and at least 0.07 from its line fill, and #333333 reads at 4.5:1 or more on all four fills: on #d0d0d0 the lines #79af77 and #f3969e (were #6ca26b and #d17780, under the words #4fae4d and #e97884), on #c8c8c8 #7bb179 and #f3969e, on #d5ccba #79ad76 and #f3969e, on #e0e0e0 #79af77 and #f3969d; #f6f5f3, #FAFAFA and #ffffff unchanged (tests)."
 needs = ["feature:better-tui-reference-colours", "feature:session-cards-computed-colours", "feature:session-cards-terminal-background", "Claude Code's custom theme files (name, base, overrides), which a running session reloads (2.1.348)", "the mod's file writer"]
-decided = "#353, #358 (the owner's Q243), #385 (its vivid orange revised by #397), #397, #395, #398, #403, #405"
+decided = "#353, #358 (the owner's Q243), #385 (its vivid orange revised by #397), #397, #395, #398, #403, #405, #409 (the owner's Q13 and Q16, 2026-12-19), #415"
 
 [feature.better-tui-marketplace]
 name = "better-tui marketplace"
@@ -157,20 +155,18 @@ needs = ["git on the PC", "the better-tui plugin in mods/better-tui"]
 decided = "#334"
 
 [feature.better-tui-orange-redraw]
-name = "better-tui spinner and welcome orange"
-status = "being built"
-spec = "#409"
+name = "better-tui welcome orange"
+status = "shipped"
 area = "mod-dev"
-does = "Redraws the Spinner and the Welcome block in Anthropic's orange corrected per background, the shimmer on the mod's own clock; where the Spinner's props lack anything the engine's spinner shows (word, elapsed time, tokens, effort), the spinner stays Claude Code's."
-needs = ["the Spinner and Welcome renders", "feature:session-cards-computed-colours"]
-decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
+does = "Redraws the Welcome block (#417) with its mascot in Claude orange corrected per background (on a light one Anthropic's orange, #d97757's hue and chroma, darkened only to 4.5:1, the 1.1.5 rule), its lines the props' text (version, model and plan, folder), cut to the width; in a session run as an agent the folder line starts `@<agent> · ` as Claude Code's does (the owner's Q43 on #417), and the agent's name in the prompt's border stays Claude Code's. With Remote Control on, Claude Code draws its `/rc` on a line of its own under the redrawn logo, in its own colours: Welcome's props carry no Remote Control state and that line is raised to no ui.render, so no mod can reach it (engine-scout, 2.1.353; the owner's Q7 of 2026-12-19 keeps the redraw). The spinner stays Claude Code's: its render props carry the word and suffix but not the elapsed time, tokens or effort it shows (d.ts 2.1.352, Spinner at 15575), so a redraw would lose them."
+needs = ["the Welcome render", "feature:session-cards-computed-colours"]
+decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, and Q7 of 2026-12-19 on #419, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
 
 [feature.better-tui-recolours]
 name = "better-tui tool result and notice recolours"
-status = "being built"
-spec = "#409"
+status = "shipped"
 area = "mod-dev"
-does = "Redraws the other tool results, notices and the folded tool line in corrected colours, keeping their content and layout."
+does = "Redraws the other tool results, notices and the folded tool line in corrected colours, keeping their content and layout. Built (#419, better-tui 1.2.0): mods/better-tui/hooks/results.tsx, drawn from the render props alone, as a mod cannot recolour Claude Code's own tree (`next(e)` resolves to an opaque engine node, d.ts 2.1.352), each shape matched to engine-scout's pictures of 2.1.353 (agent-wiki shared/notes/claude-code/2026-12-20-tool-result-pictures-2.1.353.md) and the results its demo stored. Only what Claude Code draws in its theme's colours takes the palette's: the `⎿` and the folded lines in the dim grey (the theme's inactive, #a8a8a8, 2.18:1 on a light terminal before), a row's bullet in the success or error mark; the words Claude Code draws in no colour (results, a tool's name and argument, bold counts) stay in the terminal's own foreground. In the full view (ctrl+o) of the fullscreen layout, where each call is a row of its own and its result its own ToolResult (d.ts 2.1.353 ToolGroup, 15518): a finished Bash, PowerShell, Grep or Glob call's row (ToolUse), `● Bash(python --version)`, `● Search(pattern: \"beta\")`, its name bold, only for a row the last group listing it drew folded (the mod keeps each group's `calls[].tool_use_id`, folded or expanded, the latest draw winning): a row an expanded group listed (--verbose, a group a hook unfolded: its rows draw their results inline with no ToolResult) and a row no group the mod saw listed (drawn before its group, or after a hot reload, as nothing says the group is drawn first: six pictures of agent-wiki shared/notes/claude-code/2026-12-20-q419-group-lines-verbose-webfetch-2.1.353.md, no reload or scroll tried) stay Claude Code's; and the result block under the row, `  ⎿  ` then the first line and the rest five cells in: a plain shell result's every line (all 21 of a picture, no fold; \\r\\n line ends counted as line ends, flags stored false as none), a whole text file's `Read 3 lines` (the count from the content, as a three-line file's stored `numLines` is 4), a content-mode Grep's `Found 2 lines` and a Glob's `Found 3 files` with what was found under them. In the folded view a WebFetch's `  ⎿  Received 577 bytes (200 OK)`, the size bold. The folded line (ToolGroup) of a finished run of calls alone, two cells in, its counts bold, in the dim grey: `Read 2 files` (reads each of a file of its own), `Ran 1 shell command` and `Ran 2 shell commands` (the d.ts example's plural), `Searched for 1 pattern` (one Glob or one Grep), `Searched for 1 pattern, read 1 file`. A notice under the logo (InfoNotice), its text then ` · /<command>`, in the dim grey. Each at 4.5:1 or more on dark and light, never faint. Claude Code's own, with the reason: a failed call's ` · 1 failed` and a refused one's `Did not run 1 call` block, or a mixed group's `1 action not run` row (a failed and a refused call give a ToolGroup identical props, `isErrored` true and `isCallsOnly` false, and differ only in their output's text, the engine's and hooks' own wording, observed in the note above; `isCallsOnly` false is also what the d.ts asks a hook drawing a group of its own to refuse); an errored result's text (the d.ts: an errored ToolResult draws the error text, not `output`, and no prop holds that text); the `PostToolUse hook ran` row (no render component carries it); a foreground subagent's result (no picture: the demo's ran in the background) and the Agent call's every result; a Read's row in the full view (its path a link whose address no picture shows), a WebFetch's, a running or stopped one, and every row an expanded group listed; a WebFetch's result in the full view (a reply is drawn under it, unindented, from no prop that says which component draws it); a shell result with standard error, no output (`(No output)` has no picture), an image, the background, a saved or structured output, an exit code's meaning, a git operation, changed files, a time-out or a cut run; one thing found (no picture of the singular), a part of a file, another Grep mode, a cut list; a line wider than its row; a row still running or stopped; the main screen's views (no picture), shell results in the folded view (they fold into the count line); a folded line holding any other call, count or order of calls, a running or stopped one or more than its calls, a live or unfolded one; Claude's replies, their markdown and code blocks, the spinner and the tool progress pill; every one off the terminal and under NO_COLOR (tests/tools.test.tsx)."
 needs = ["feature:session-cards-computed-colours"]
 decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
 
@@ -191,21 +187,19 @@ decided = "#334, #400"
 
 [feature.better-tui-symbol-icons]
 name = "better-tui Symbol icons"
-status = "being built"
-spec = "#409"
+status = "shipped"
 area = "mod-dev"
-does = "Where no Nerd Font is recognised (or BETTER_TUI_NERD_FONT=0), the status bar draws Symbol icons, ordinary Unicode symbols any font shows, each one cell with a space after it: repo ⚷ (U+26B7) in the text colour, model ✻, effort ↯, context ≡, 5-hour ◷, 7-day ▦, session time ◴, in their Nerd Font icons' colours; the branch is the word label `Branch → <name>`, and the repo falls back to `Repo →` where ⚷ cannot be drawn (Linux). Word labels use → in place of the colon. Nerd Font icons stay where a Nerd Font is recognised."
-needs = ["feature:session-cards-nerd-font-detection", "feature:session-cards-computed-colours"]
-decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
+does = "Where no Nerd Font is recognised (or BETTER_TUI_NERD_FONT=0), the status bar draws Symbol icons, ordinary Unicode symbols any font shows, each one cell with a space after it: repo ⚷ (U+26B7) in the text colour, model ✻, effort ↯, context ≡, 5-hour ◷, 7-day ▦, session time ◴, in their Nerd Font icons' colours; the branch is the word label `Branch → <name>`, and the repo falls back to `Repo →` where ⚷ cannot be drawn (Linux), the branch then joined after one arrow, `Repo → owner/name → main` (#437). Word labels use → in place of the colon. Nerd Font icons stay where a Nerd Font is recognised. Built (#414, better-tui 1.2.0): SYMBOLS in mods/better-tui/hooks/bar.ts, the same layout as the Nerd Font icons' (the plan meters keep their 5H and 7D names after ◷ and ▦), the bar's old words (ctx, 5H, 7D, Time :, the effort dot) gone; the repo's name keeps its violet or GitLab orange after ⚷, and `Repo →` is all in the text colour. ⚷ cannot be drawn where the engine's platform ($.session.info's, read at the session's start) is linux, as Linux's standard font (DejaVu Sans Mono) lacks it; under wsl, Windows Terminal draws it from Segoe UI Symbol. After a hot reload (no session start) the bar draws `Repo →` until the platform is read after the draw, then is drawn again."
+needs = ["feature:session-cards-nerd-font-detection", "feature:session-cards-computed-colours", "the engine's platform ($.session.info)"]
+decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md), #414, #437"
 
 [feature.better-tui-theme-mismatch-hint]
 name = "better-tui theme mismatch hint"
-status = "being built"
-spec = "#409"
+status = "shipped"
 area = "mod-dev"
-does = "At session start, when the drawn theme's kind (dark or light; a custom theme by its base) does not match the terminal background's kind, shows one line once per session suggesting Auto in /theme; auto never triggers it; it changes no setting."
+does = "At session start, when the drawn theme's kind (dark or light; a custom theme by its base) does not match the terminal background's kind, shows one line once per session suggesting Auto in /theme; auto never triggers it; it changes no setting. Built (#415): at session.start, after the background is found, mods/better-tui/hooks/register.tsx's hintTheme reads the theme setting ($.config.list's theme row; for a user's custom:<name> its file in the config folder's themes, for a plugin's custom:<plugin>:<name> themes/<name>.json under the root plugin.register named, which reaches the mod for every plugin with no hooks module of its own (a themes-only one) whatever its order, and not for one with a hooks module ordered before the mod, with no replay: 2.1.353, observed, agent-wiki shared/notes/claude-code/2026-12-20-plugin-register-themes-only-2.1.353.md) and hooks/background.ts's themeKind gives its kind: dark-prefixed dark (an unset theme reads as dark), light-prefixed light, a custom theme light for a light base and dark for any other or none (a base Claude Code does not know, auto among them, draws dark, 2.1.353); none for auto, a plugin's theme whose root the mod never learnt, an unread custom file or any other value. The terminal's kind is the palette's kindOf. On a mismatch it stores the hint, \"better-tui: This terminal is <kind> but your theme is <kind>: pick Auto in /theme\", in $.state (themeHint, with until when) and the status line draws it for 15 s as a row of its own above the bar, in the palette's text colour (4.5:1 or more), where maxRows spares a second row and no status line command prints; a timer ends it, and the draw also holds it against the bar's last gather, so a hot reload, which drops the timer, ends it by the next minute's. Not an engine toast: Claude Code draws a toast, its title and its bar line alike, in the theme's grey, unreadable in the very mismatch (live checks on 2.1.353: #a8a8a8 at 2.18:1 on #f6f5f3, #5f5f5f at 3.06:1 on #0c0c0c), and a toast takes no colour; none where the background fell back (not read), under NO_COLOR, or in a session no one sees (claude -p, the SDK); never on a FileChanged of Terminal's settings, as the drawn theme is fixed at startup. No $.config.set and no file write but the generated theme's (tests/background.test.tsx, tests/palette.test.tsx, tests/bar.test.tsx)."
 needs = ["feature:session-cards-terminal-background"]
-decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md)"
+decided = "#409 (the owner's Q1–Q31 of 2026-12-18 and 2026-12-19, wiki claude-setup/2026-12-18-better-tui-bundled-font.md), #415"
 
 [feature.builder-ticket-loop]
 name = "Builders' ticket loop"
@@ -258,7 +252,6 @@ decided = "#75, #79"
 [feature.docs-better-tui-readme]
 name = "better-tui README"
 status = "shipped"
-spec = "#409"
 area = "docs-writer"
 does = "mods/better-tui/README.md, a README in the plugin's folder for people who install it: the install command, turning on auto-update for the marketplace, the manual update, what the bar and cards show with pictures from docs/images, Nerd Font recognition and its override (a font change needs a restart; an editor built on VS Code that sets TERM_PROGRAM=vscode needs BETTER_TUI_NERD_FONT), TERMINAL_BACKGROUND, the status line step-aside, and that it is built and tested on Windows; the repo README links to it. Built (#343). Its Themes section (#359) covers the reference colours and colour correction, the two generated themes and which to pick, picking one once in /theme, the host-app line (--settings '{\"theme\":\"custom:better-tui-light\"}'), what the themes do not reach (syntax and markdown colours follow Claude Code's table for the kind of background; the task list's `● main`, bullets and connectors), that better-tui never changes the user's settings, NO_COLOR, and picking another theme before uninstalling (a missing theme file draws dark); the manual's better-tui lines match."
 needs = ["feature:better-tui-marketplace", "feature:docs-images", "feature:better-tui-generated-themes"]
@@ -275,7 +268,6 @@ decided = "#23, #68, #317"
 [feature.docs-manual]
 name = "The manual"
 status = "shipped"
-spec = "#409"
 area = "docs-writer"
 does = "docs/manual.md, the full manual: what you see (better-tui's bar and cards, each shown on a dark and a light background, with no themes and the font read from the terminal), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the clean slate, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
 needs = ["feature:docs-readme"]
@@ -300,7 +292,6 @@ decided = "#68, #80"
 [feature.docs-manual-install-guide]
 name = "Manual: setting up a machine"
 status = "shipped"
-spec = "#409"
 area = "docs-writer"
 does = "The manual's step-by-step setup of a new Windows PC (the plugin copies and the designer and lead commands included; the install is a clone or a pull, then `install.ps1` under pwsh, with no launchers), the clean slate, how to run the check (`lead` in the clone, then /setup:setup-check) and the same-screen-on-every-PC section, kept in line with what install.ps1 does."
 needs = ["feature:docs-manual", "feature:installer-check", "feature:installer-clean-slate"]
@@ -309,7 +300,6 @@ decided = "#68, #117"
 [feature.docs-manual-reference]
 name = "Manual: the reference"
 status = "shipped"
-spec = "#409"
 area = "docs-writer"
 does = "The manual's reference: what goes where (the plugin copies and the designer and lead commands included, better-tui installed from the marketplace), status bar details (the mod's bar, its palette and layout), user level against project level and lead agents, the connectors switch and the artifacts switch (four tool deny rules and the artifact-* skill trims) with what each turns off, the settings merge rules and the tool policy."
 needs = ["feature:docs-manual"]
@@ -342,11 +332,10 @@ replaced_by = "the wiki's dated pages (decisions, plans, findings) and the specs
 [feature.docs-terminal-readme]
 name = "Terminal profile note"
 status = "shipped"
-spec = "#409"
 area = "docs-writer"
-does = "terminal/README.md, four lines on the terminal/ files: profile.json, this PC's measured Windows Terminal font (the face and cell height), how install.ps1 writes it (-KeepFont and -SkipFont) with no colour scheme since #324, that better-tui draws icons only where it recognises a Nerd Font in the font setting, and vscode.json and vscode-retired.json (the VS Code font and contrast, and the Campbell colours an install takes back)."
-needs = ["feature:installer-terminal-font", "feature:session-cards-nerd-font-detection", "feature:installer-vscode-terminal"]
-decided = "#17, #317, #324, #334"
+does = "terminal/README.md, two lines on the terminal/ folder: vscode-retired.json, the Campbell colours earlier installs set in VS Code's terminal, which an install takes back; that no install sets a font, cell height, colour scheme or contrast ratio in Windows Terminal or VS Code since #418, one an earlier install set staying; and that better-tui, the user's own install, draws icons only where it recognises a Nerd Font in the font setting."
+needs = ["feature:session-cards-nerd-font-detection", "feature:installer-vscode-retired-colours"]
+decided = "#17, #317, #324, #334, #418"
 
 [feature.global-rule-devops-manifest]
 name = "Global rule: the DevOps manifest"
@@ -523,10 +512,9 @@ replaced_by = "nothing"
 [feature.installer-check]
 name = "Installer -Check and the Same experience table"
 status = "shipped"
-spec = "#409"
 area = "installer-dev"
-does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing, and takes no lock; every other run, -Project's included, runs itself again whole under the lead plugin's machine-wide lock (feature:lead-machine-lock), in the same engine with the same parameters and ending with that run's exit code, so a second install waits its turn, and a run already under the lock goes straight on (#374). Since #324 there is no status bar check, no colour scheme row, a `Claude Code theme` row that fails only a missing custom theme and (since #337) a retired theme (Get-RetiredThemes: the session-cards plugin's two and custom:clear, even with its themes\\clear.json there, the owner's Q162), and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row. Since #336 a `better-tui plugin` row, which fails while better-tui@rotemgrinhut is not installed and on at user scope with no error, replaces the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
-decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337, #374, #361"
+does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing, and takes no lock; every other run, -Project's included, runs itself again whole under the lead plugin's machine-wide lock (feature:lead-machine-lock), in the same engine with the same parameters and ending with that run's exit code, so a second install waits its turn, and a run already under the lock goes straight on (#374). Since #324 there is no status bar check, no colour scheme row, and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row, and #336 the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. Since #418 (spec #409) no row reads the font, the theme or better-tui: the `Nerd Font file`, `Terminal font face`, `Terminal cellHeight`, `Terminal profile overrides`, `VS Code terminal`, `Claude Code theme` and `better-tui plugin` rows are gone, so a PC whose only FAILs were those passes. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
+decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337, #374, #361, #418"
 
 [feature.installer-check-json]
 name = "Installer -Check -Json"
@@ -539,11 +527,10 @@ decided = "#47, #144"
 [feature.installer-clean-slate]
 name = "Installer clean slate"
 status = "shipped"
-spec = "#409"
 area = "installer-dev"
-does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin but Matt Pocock's, removes every marketplace but claude-plugins-official, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
+does = "Once per PC (cleanSlate 2026-11-28 in ~/.claude/claude-setup-state.json; after a failure only the failed steps repeat) uninstalls every user-scope plugin but Matt Pocock's and the user's own better-tui@rotemgrinhut (kept at every scope since #418), removes every marketplace but claude-plugins-official and better-tui's rotemgrinhut, deletes ~/.claude/agents/*, the old ~/.claude/CLAUDE.md, the underwater-photoshop, find-skills and codex skill folders and ~/.claude/photo-edit, removes the Kotlin language server and its user Path entry, drops claudeInChromeDefaultEnabled and every disabledMcpServers from ~/.claude.json under Claude Code's lock, and writes settings.json fresh from the template."
 needs = ["clean_slate.py", "the claude CLI's plugin list --json and plugin marketplace list --json"]
-decided = "#72, #73, #285 (C28)"
+decided = "#72, #73, #285 (C28), #418"
 
 [feature.installer-clear-theme]
 name = "Installer custom:clear theme"
@@ -556,10 +543,9 @@ replaced_by = "feature:installer-theme-mapping"
 [feature.installer-clone-plugin-dirs-cleanup]
 name = "Installer clone plugin dirs cleanup"
 status = "shipped"
-spec = "#409"
 area = "installer-dev"
-does = "Step 4's Remove-ClonePluginDirs drops each env.CLAUDE_CODE_PLUGIN_DIRS entry that is a folder in a mods folder of the clone's main checkout or a worktree under it, and each folder in a mods folder anywhere with the mod's retired folder name (an older clone's), keeping the PC's other entries and dropping the variable when none is left, so no stale folder copy wins over the better-tui the user installed."
-decided = "#336, #370; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
+does = "Step 4's Remove-ClonePluginDirs drops each env.CLAUDE_CODE_PLUGIN_DIRS entry that is a folder in a mods folder of the clone's main checkout or a worktree under it, and each folder in a mods folder anywhere with the mod's retired folder name (an older clone's), keeping the PC's other entries and dropping the variable when none is left, so no stale folder copy wins over the better-tui the user installed; since #418 the installer's only step on better-tui, which it neither installs nor updates."
+decided = "#336, #370, #418; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
 
 [feature.installer-designer-agents]
 name = "Installer designer agent files"
@@ -634,10 +620,9 @@ decided = "#75, #77"
 [feature.installer-keep-flags]
 name = "Installer keep flags"
 status = "shipped"
-spec = "#409"
 area = "installer-dev"
-does = "-KeepFont keeps the PC's own terminal font and -SkipFont skips the font install and change; their rows read kept, and the run records the flags and the clone's path in ~/.claude/claude-setup-state.json, so /setup:setup-check and shell_matrix.py pass them on. -KeepScheme is retired since #324 (no scheme is set): still taken, so an older command line runs, but it does nothing and is not recorded."
-decided = "#17, #47, #317, #324"
+does = "Every keep flag is retired: -KeepScheme since #324 (no scheme is set), -KeepFont and -SkipFont since #418 (no font is installed or set). Each is still taken, so an older command line runs, but does nothing and is not recorded: the run records the clone's path in ~/.claude/claude-setup-state.json and no `flags`, taking an older run's record out; shell_matrix.py passes no flag to its check, and /setup:setup-check's repair none to install.ps1 (#425)."
+decided = "#17, #47, #317, #324, #418, #425"
 
 [feature.installer-keybindings-sync]
 name = "Installer keybindings sync"
@@ -721,12 +706,12 @@ decided = "#143, #146"
 
 [feature.installer-mod-from-marketplace]
 name = "Installer installs better-tui from the marketplace"
-status = "being removed"
-spec = "#409"
+status = "removed"
 area = "installer-dev"
 does = "On every run installs better-tui@rotemgrinhut at user scope from the marketplace on GitHub when missing and updates it when present, and takes the clone's mod folder out of env.CLAUDE_CODE_PLUGIN_DIRS (a folder copy of the same name would win over the installed one), with a row that fails while it is not installed and on. Built (#336): step 10e runs Install-UserPlugin -Update in ~/.claude/plugins after the clean slate, adding Doofess/claude-setup when Claude Code lacks the rotemgrinhut marketplace, then `claude plugin install`; for an installed one `claude plugin marketplace update rotemgrinhut` then `claude plugin update`, a failed update failing the run and leaving the installed copy on; `claude plugin enable` when it is off; then each install of it at project scope is uninstalled as Matt Pocock's are (feature:installer-matt-plugin), a removed worktree's from its folder made again included (#370, kept for the mod by the owner's decision of 2026-12-17). Step 4's Remove-ClonePluginDirs drops each entry that is a folder in a mods folder of the clone's main checkout or a worktree under it, and each folder in a mods folder anywhere with the mod's retired folder name (an older clone's), keeping the PC's other entries and dropping the variable when none is left. The `better-tui plugin` row reads `claude plugin list --json` and enabledPlugins, as Matt Pocock's row does. The installer and its tests name the mod by its plugin id alone."
 needs = ["feature:better-tui-marketplace", "the claude CLI's plugin install and update"]
-decided = "#334, #336, #370"
+decided = "#334, #336, #370; removed by #409 (the owner's Q29, 2026-12-19), #418"
+replaced_by = "nothing: the user installs better-tui as any user does"
 
 [feature.installer-new-pc-rows]
 name = "Installer Claude Code and Python rows"
@@ -816,10 +801,9 @@ decided = "#98, #105"
 [feature.installer-retired-mod-settings-cleanup]
 name = "Installer retired mod settings cleanup"
 status = "shipped"
-spec = "#409"
 area = "installer-dev"
-does = "Removes the retired SESSION_CARDS_NO_NERD_FONT from the settings env in its exact case, whatever its value (a mis-cased Env left as it is), and backs up ~/.claude/themes/clear.json to the run's themes\\ and deletes it, on full installs only; settings.json written once, only on a change. It moves no theme."
-decided = "#337; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
+does = "Removes the retired SESSION_CARDS_NO_NERD_FONT from the settings env in its exact case, whatever its value (a mis-cased Env left as it is), and backs up ~/.claude/themes/clear.json to the run's themes\\ and deletes it, unless the theme setting is still custom:clear (key and value in their exact case), when the copy stays and the run's output says so, on full installs only; settings.json written once, only on a change. It moves no theme, and since #418 no other step does (Clear-RetiredModSettings writes no state file), and a failure fails the run."
+decided = "#337, #418; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
 
 [feature.installer-retired-skills]
 name = "Installer retired skill folders"
@@ -830,11 +814,11 @@ decided = "#199, #285 (#292, #298)"
 
 [feature.installer-retired-theme-migration]
 name = "Installer clears the retired mod settings"
-status = "being removed"
-spec = "#409"
+status = "removed"
 area = "installer-dev"
 does = "Moves a theme of custom:session-cards:clear to Claude Code's dark and custom:session-cards:clear-light to light, recording the value it replaced in the state file, and removes the retired SESSION_CARDS_NO_NERD_FONT from the settings env. Built (#337): Clear-RetiredModSettings in step 7, on full installs only, after the merge (-SkipFont and -KeepFont too): the older user-level custom:clear also moved to dark (a PC that never ran #324's install), from one list, Get-RetiredThemes, that the theme row reads too, the names case-sensitive, any other theme left alone (unset, dark and light need no move), replacedTheme {theme, with} in the state file, and ~/.claude/themes/clear.json backed up to the run's themes\\ and deleted, whatever the theme; the switch removed from env in its exact case whatever its value, a mis-cased Env left as it is; settings.json written once, only on a change. The `Claude Code theme` row fails each of the three retired themes until the next install moves them, custom:clear even with its file there (the owner's Q162)."
-decided = "#334, #337"
+decided = "#334, #337; removed by #409 (the owner's Q29 and Q32, 2026-12-19), #418"
+replaced_by = "nothing: the user installs better-tui as any user does"
 
 [feature.installer-retired-visual-cleanup]
 name = "Installer retired visual setup removal"
@@ -983,21 +967,21 @@ replaced_by = "feature:session-cards-terminal-background"
 
 [feature.installer-terminal-font]
 name = "Installer terminal font"
-status = "being removed"
-spec = "#409"
+status = "removed"
 area = "installer-dev"
 does = "Sets terminal/profile.json's font (JetBrainsMono Nerd Font, cellHeight 1.25) as Windows Terminal's default whenever it differs and drops a font face or cellHeight set on any profile, so every profile looks the same. The `Terminal font face`, `Terminal cellHeight` and `Terminal profile overrides` rows check it."
 needs = ["feature:installer-terminal-nerd-font"]
-decided = "#17, #47"
+decided = "#17, #47; removed by #409 (the owner's Q29, 2026-12-19), #418"
+replaced_by = "nothing: the user installs better-tui as any user does"
 
 [feature.installer-terminal-nerd-font]
 name = "Installer Nerd Font"
-status = "being removed"
-spec = "#409"
+status = "removed"
 area = "installer-dev"
 does = "Installs JetBrainsMono Nerd Font through winget when the PC has no Nerd Font, best effort; the `Nerd Font file` row checks a font file is there."
 needs = ["winget"]
-decided = "commit 12d0a89, #17"
+decided = "commit 12d0a89, #17; removed by #409 (the owner's Q29, 2026-12-19), #418"
+replaced_by = "nothing: the user installs better-tui as any user does"
 
 [feature.installer-terminal-start-folder]
 name = "Installer start folder"
@@ -1049,18 +1033,17 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13)"
 [feature.installer-vscode-retired-colours]
 name = "Installer VS Code retired colours cleanup"
 status = "shipped"
-spec = "#409"
 area = "installer-dev"
-does = "Takes back each Campbell terminal colour earlier installs set in VS Code's (and VS Code Insiders') user settings.json (terminal/vscode-retired.json) while it still holds that value, and drops workbench.colorCustomizations when that empties it, so a light VS Code theme's terminal stays light; every other key kept."
-decided = "#324; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
+does = "Takes back each Campbell terminal colour earlier installs set in VS Code's (and VS Code Insiders') user settings.json (terminal/vscode-retired.json) while it still holds that value, and drops workbench.colorCustomizations when that empties it, so a light VS Code theme's terminal stays light; every other key kept, the font and contrast an earlier install set included. Since #418 a step of its own (Remove-VsCodeRetiredColours, step 10, full installs only, no row), which writes the file only on a change and fails the run on a failure."
+decided = "#324, #418; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
 
 [feature.installer-vscode-terminal]
 name = "Installer VS Code terminal"
-status = "being removed"
-spec = "#409"
+status = "removed"
 area = "installer-dev"
 does = "Sets VS Code's integrated terminal (and VS Code Insiders') from terminal/vscode.json in its user settings.json: the Nerd Font and minimumContrastRatio 1, every other key kept. No colours since #324: each Campbell terminal colour earlier installs set (terminal/vscode-retired.json) is taken back while it still holds that value, and workbench.colorCustomizations goes when that empties it, so a light VS Code theme's terminal stays light; the `VS Code terminal` row fails while one is left, and reads kept without VS Code."
-decided = "#47, #317, #324"
+decided = "#47, #317, #324; removed by #409 (the owner's Q29, 2026-12-19), #418"
+replaced_by = "nothing: the user installs better-tui as any user does"
 
 [feature.installer-wiki-commit-identity]
 name = "Installer wiki commit identity"
@@ -1185,7 +1168,7 @@ decided = "#317, #331, #334, #348, #353, #358, #395"
 name = "Session cards agent model and effort"
 status = "shipped"
 area = "mod-dev"
-does = "Puts the subagent's model on its Agent row after a robot, each in the family's palette colour (Opus claude, Sonnet ide, Haiku planMode, Mythos text, Fable a red of its own, bold), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; no model's colour within 0.05 in OKLab of a level's or another model's; the mod's status bar draws the same colours but for Fable's gold and its xhigh and max as statusbar.py draws them. Where the mod recognises no Nerd Font (feature:session-cards-nerd-font-detection) no robot, and a dot for the bolt, in the text colour as the bar's, on every agent row, the transcript's and the task list's (#389, better-tui 1.1.4). Revised (#407, better-tui 1.1.7, the owner's of 2026-12-19, replacing #235's neon magenta #d546f2 and its pulse, feature:session-cards-fable-neon): Fable's model name and robot are one constant red, bold, running and finished alike, no timer: #ff0b00 on #0C0C0C (OKLCH chroma 0.256, hue 29.6, sRGB's red but for 11 of green), corrected as every colour, its word aiming at 4.5:1 on a light background as its mark, not 7:1, so the two are one red (#ff4736 on #1e1e1e, #e20800 on #f6f5f3, #e80800 on #FAFAFA). It reads at 4.5:1 or more on every terminal background the mod's tests name (tests/palette.test.tsx's own, every Windows Terminal scheme in tests/background.test.tsx, Dimidium #141414, Campbell Powershell #012456 and VSCode Dark Modern #1f1f1f among them, the backgrounds its settings files set, and tests/theme.test.tsx's; not #abcdef, only parsed there, with no row drawn on it), with more OKLCH chroma than high effort's error red there, and at least 0.07 OKLab from error's word and mark on all but the mid-greys (#808080, #636363, #646464, #767676: 0.012 to 0.023, as sRGB holds under 0.1 chroma at 4.5:1 there); the most saturated red that does so on the orange side of error's hue, as #ff0a00 and #ff0000 come within 0.0696 on #3a3a3a, and past error's hue those that clear it are pinks, from #ff008c (tests). The status bar's Fable gold is unchanged."
+does = "Puts the subagent's model on its Agent row after a robot, each in the family's palette colour (Opus claude, Sonnet ide, Haiku planMode, Mythos text, Fable a red of its own, bold), then a bolt and the effort level in the level's colour, xhigh and max held still as the /effort picker draws them; no model's colour within 0.05 in OKLab of a level's or another model's; the mod's status bar draws the same colours but for Fable's gold and its xhigh and max as statusbar.py draws them. Where the mod recognises no Nerd Font (feature:session-cards-nerd-font-detection) no robot, and a dot for the bolt, in the text colour as the bar's was until #414, on every agent row, the transcript's and the task list's (#389, better-tui 1.1.4). Revised (#407, better-tui 1.1.7, the owner's of 2026-12-19, replacing #235's neon magenta #d546f2 and its pulse, feature:session-cards-fable-neon): Fable's model name and robot are one constant red, bold, running and finished alike, no timer: #ff0b00 on #0C0C0C (OKLCH chroma 0.256, hue 29.6, sRGB's red but for 11 of green), corrected as every colour, its word aiming at 4.5:1 on a light background as its mark, not 7:1, so the two are one red (#ff4736 on #1e1e1e, #e20800 on #f6f5f3, #e80800 on #FAFAFA). It reads at 4.5:1 or more on every terminal background the mod's tests name (tests/palette.test.tsx's own, every Windows Terminal scheme in tests/background.test.tsx, Dimidium #141414, Campbell Powershell #012456 and VSCode Dark Modern #1f1f1f among them, the backgrounds its settings files set, and tests/theme.test.tsx's; not #abcdef, only parsed there, with no row drawn on it), with more OKLCH chroma than high effort's error red there, and at least 0.07 OKLab from error's word and mark on all but the mid-greys (#808080, #636363, #646464, #767676: 0.012 to 0.023, as sRGB holds under 0.1 chroma at 4.5:1 there); the most saturated red that does so on the orange side of error's hue, as #ff0a00 and #ff0000 come within 0.0696 on #3a3a3a, and past error's hue those that clear it are pinks, from #ff008c (tests). The status bar's Fable gold is unchanged."
 needs = ["feature:session-cards-agent-rows", "feature:session-cards-computed-colours", "the model from agent.spawn's result and the effort from each turn.step", "a Nerd Font for the robot and the bolt, or feature:session-cards-no-nerd-font"]
 decided = "#17, #27, #33, #35, #37, #231, #235, #317, #321, #322, #340, #389, #407"
 
@@ -1200,11 +1183,10 @@ decided = "#17, #21, #231, #234, #235, #317, #322, #340, #348, #356, #363, #369,
 [feature.session-cards-bar-branch]
 name = "Session cards status bar branch"
 status = "shipped"
-spec = "#409"
 area = "mod-dev"
-does = "Shows the git branch, or the first 7 characters of a detached commit, with its icon in the meters' yellow and the name in the text colour, from the engine's working copy (vcs.detect), in a linked worktree too; where the repo at its shortest still leaves the line too wide, the branch is cut with an ellipsis (statusbar.py left that line for the engine to cut). Built (#322): mods/better-tui/hooks/bar.ts."
+does = "Shows the git branch, or the first 7 characters of a detached commit, after the word label `Branch →` with any font (the word in the meters' yellow, the arrow and the name in the text colour; #414, better-tui 1.2.0, the owner's Q11 and Q17, where a Nerd Font icon in the meters' yellow stood until 1.1.7), from the engine's working copy (vcs.detect), in a linked worktree too; where the repo at its shortest still leaves the line too wide, the branch name is cut with an ellipsis, the label kept (statusbar.py left that line for the engine to cut). The label is 7 cells wider than the icon was, so the repo and the branch give up their cells 7 cells sooner; the branch is the last piece but the context to move to the hint line, whole (feature:session-cards-bar-width-fitting). With no icons at all (no Nerd Font, and no ⚷, as on Linux, where the repo reads `Repo →`), one arrow in the text colour after the repo stands for the label: `Repo → owner/name → main` (#437, better-tui 1.2.0, the owner's decisions of 2026-12-19); with a Nerd Font or ⚷, with no repo piece (no origin remote, or a narrow bar that has dropped the repo) and on a detached commit, the branch keeps `Branch →`. Narrower, the repo still shortens first, then the branch's end, both arrows kept. Built (#322): mods/better-tui/hooks/bar.ts."
 needs = ["feature:session-cards-computed-colours", "the engine's vcs.detect"]
-decided = "#317, #322"
+decided = "#317, #322, #414, #437"
 
 [feature.session-cards-bar-compact-window]
 name = "Session cards status bar auto-compact window"
@@ -1217,11 +1199,10 @@ decided = "#317, #322"
 [feature.session-cards-bar-context-meter]
 name = "Session cards status bar context meter"
 status = "shipped"
-spec = "#409"
 area = "mod-dev"
-does = "Draws the context meter with tokens used out of the auto-compact point (the window less 33k), 8 cells in the level's colour over its dark track, green through red by level; 100% means compaction is due. Built (#322): the fills and tracks are palette roles (meterLow, meterMid, claude, error; tracks())."
+does = "Draws the context meter with tokens used out of the auto-compact point (the window less 33k), 8 cells in the level's colour over its dark track, green through red by level; 100% means compaction is due; its icon in the level's colour, the Nerd Font database icon or, with no Nerd Font, the Symbol icon ≡ (#414, better-tui 1.2.0, where the word ctx stood). Built (#322): the fills and tracks are palette roles (meterLow, meterMid, claude, error; tracks())."
 needs = ["feature:session-cards-bar-compact-window", "feature:session-cards-computed-colours", "the session's usage (context tokens and window)"]
-decided = "#317, #322"
+decided = "#317, #322, #414"
 
 [feature.session-cards-bar-cost]
 name = "Session cards status bar cost"
@@ -1234,47 +1215,42 @@ decided = "#317, #322"
 [feature.session-cards-bar-effort]
 name = "Session cards status bar effort"
 status = "shipped"
-spec = "#409"
 area = "mod-dev"
-does = "Shows the effort level after the model, from the main session's turn.step (before the first step, CLAUDE_CODE_EFFORT_LEVEL or the settings files' effortLevel and the model's own), in the level's colour; a request with no effort clears it; /effort's result row (the main conversation's own row at the command door, not a response, tool result or subagent row quoting it) shows a new level at once, with no turn, and a gather running meanwhile does not undo it, as the bar's gathers run one at a time. It never drops, like the model. xhigh and max are statusbar.py's still frames of the /effort picker's animations (Q83): xhigh's middle letter in a lighter violet, max a red bolt and letters in orange, yellow and green; no timer. Built (#322)."
+does = "Shows the effort level after the model, from the main session's turn.step (before the first step, CLAUDE_CODE_EFFORT_LEVEL or the settings files' effortLevel and the model's own), in the level's colour; a request with no effort clears it; /effort's result row (the main conversation's own row at the command door, not a response, tool result or subagent row quoting it) shows a new level at once, with no turn, and a gather running meanwhile does not undo it, as the bar's gathers run one at a time. It never drops, like the model. xhigh and max are statusbar.py's still frames of the /effort picker's animations (Q83): xhigh's middle letter in a lighter violet, max a red bolt and letters in orange, yellow and green; no timer. The bolt is the Nerd Font one or, with no Nerd Font, the Symbol icon ↯ in the same colour (#414, better-tui 1.2.0, where a dot in the text colour stood). Built (#322)."
 needs = ["feature:session-cards-bar-model", "the main loop's turn.step effort", "session.append's local-command-stdout row for /effort"]
-decided = "#317, #322, #328"
+decided = "#317, #322, #328, #414"
 
 [feature.session-cards-bar-model]
 name = "Session cards status bar model"
 status = "shipped"
-spec = "#409"
 area = "mod-dev"
-does = "Shows the model by the engine's display name in bold, in its family's colour, with a matching robot icon; Fable's name is statusbar.py's gold gradient in five palette stops, held still (Q83), the robot in its first letter's colour; a model switch (/model's result row, PostModelSwitch) shows at once. Built (#322)."
+does = "Shows the model by the engine's display name in bold, in its family's colour, with a matching robot icon, or with no Nerd Font the Symbol icon ✻ in the same colour (#414, better-tui 1.2.0, where no icon stood); Fable's name is statusbar.py's gold gradient in five palette stops, held still (Q83), the icon in its first letter's colour; a model switch (/model's result row, PostModelSwitch) shows at once. Built (#322)."
 needs = ["feature:session-cards-computed-colours", "the engine's model label (the usage summary breakdown's modelLabel)", "session.append's local-command-stdout row for /model, and the PostModelSwitch event"]
-decided = "#317, #322"
+decided = "#317, #322, #414"
 
 [feature.session-cards-bar-plan-meters]
 name = "Session cards status bar plan meters"
 status = "shipped"
-spec = "#409"
 area = "mod-dev"
-does = "Draws the 5-hour and 7-day plan meters with the time until each resets, keeping each window's last reported value until its reset time; past it with no report a meter shows 0% with no reset time, and after a restart it is blank until reported. Built (#322)."
+does = "Draws the 5-hour and 7-day plan meters with the time until each resets, keeping each window's last reported value until its reset time; past it with no report a meter shows 0% with no reset time, and after a restart it is blank until reported. Each is headed by its icon and its window's name (5H, 7D) in the level's colour: the Nerd Font clock and calendar or, with no Nerd Font, the Symbol icons ◷ and ▦ (#414, better-tui 1.2.0, where the names stood alone). Built (#322)."
 needs = ["feature:session-cards-computed-colours", "usage rate limits"]
-decided = "#317, #322"
+decided = "#317, #322, #414"
 
 [feature.session-cards-bar-repo]
 name = "Session cards status bar repo"
 status = "shipped"
-spec = "#409"
 area = "mod-dev"
-does = "Opens the mod's status bar with the repo as owner/name, with the GitHub or GitLab icon or the plain git glyph by the origin remote's host, in the permission violet or GitLab's orange; it never drops and shortens when the line is too wide. Built (#322): from the engine's working copy's remote, so a folder with no remote shows no repo."
+does = "Opens the mod's status bar with the repo as owner/name, with the GitHub or GitLab icon or the plain git glyph by the origin remote's host, in the permission violet or GitLab's orange; with no Nerd Font, the one Symbol icon ⚷ in the text colour before the name in its colour, or on Linux, whose standard font lacks ⚷, the word label `Repo →` in the text colour (#414, better-tui 1.2.0, where the name stood alone), the branch then joined after one arrow, `Repo → owner/name → main` (#437, feature:session-cards-bar-branch); it never drops and shortens when the line is too wide. Built (#322): from the engine's working copy's remote, so a folder with no remote shows no repo."
 needs = ["feature:session-cards-computed-colours", "the engine's vcs.detect"]
-decided = "#317, #322"
+decided = "#317, #322, #414, #437"
 
 [feature.session-cards-bar-session-time]
 name = "Session cards status bar session time"
 status = "shipped"
-spec = "#409"
 area = "mod-dev"
-does = "Shows how long the session has run (12m, 1h33m, 1d2h) with a clock icon, both in the permission colour, or where the mod recognises no Nerd Font after Time : (Time in the permission colour, the colon and the time in the text colour, as the task list's Subagent →; #389, better-tui 1.1.4), the first piece to drop, redrawn by one minute timer, the only timer the bar runs while idle, which after a hot reload (no session start) starts at the bar's next gather where the session's surfaces say it is drawn. Built (#322)."
+does = "Shows how long the session has run (12m, 1h33m, 1d2h) with a clock icon, both in the permission colour, the Nerd Font clock or, where the mod recognises no Nerd Font, the Symbol icon ◴ (#414, better-tui 1.2.0; from #389, better-tui 1.1.4, until then the words Time :, Time in the permission colour, the colon and the time in the text colour), the first piece to drop, redrawn by one minute timer, the only timer the bar runs while idle, which after a hot reload (no session start) starts at the bar's next gather where the session's surfaces say it is drawn. Built (#322)."
 needs = ["feature:session-cards-computed-colours", "the session's usage (startedAt)"]
-decided = "#317, #322, #328, #389"
+decided = "#317, #322, #328, #389, #414"
 
 [feature.session-cards-bar-step-aside]
 name = "Session cards status bar steps aside"
@@ -1288,9 +1264,9 @@ decided = "#317, #322"
 name = "Session cards status bar width fitting"
 status = "shipped"
 area = "mod-dev"
-does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout. Where the repo and the branch at one letter each still leave the line too wide, the repo goes and the branch takes back its room (the owner's Q89: the repo does not change in a session, the branch tells worktrees and PRs apart), so the model, its effort and the context stay whole. Built (#322): the figures are one $.state value, and the status line and the hint line draw one layout derived from them and the background, at the status line's own width (layout in mods/better-tui/hooks/bar.ts)."
+does = "Fits the bar to the status area's width by the same drop order as before (session time, cost, reset times, meters), puts back what still fits, and hands the dropped pieces to the hint line through the shared in-memory layout. Where the repo and the branch at one letter each still leave the line too wide, the repo goes and the branch takes back its room (the owner's Q89: the repo does not change in a session, the branch tells worktrees and PRs apart), so the model, its effort and the context stay whole. Narrower still, the effort, then the model, then the branch move whole to the hint line, the branch taking back the room each leaves and no piece that drops sooner coming back, so the engine never cuts a figure at the row's edge; the context always stays, cut by the engine only where even it alone is too wide (the owner's Q40, #414, better-tui 1.2.0; with c60.png's figures the effort moves below a 62-column window, the model below 55, the branch below 42). Built (#322): the figures are one $.state value, and the status line and the hint line draw one layout derived from them and the background, at the status line's own width (layout in mods/better-tui/hooks/bar.ts)."
 needs = ["the shared in-memory layout the hint line reads"]
-decided = "#317, #322"
+decided = "#317, #322, #414"
 
 [feature.session-cards-command-card]
 name = "Session cards command output card"
@@ -1344,20 +1320,18 @@ decided = "#34, #317, #321, #322, #340"
 [feature.session-cards-nerd-font-detection]
 name = "Session cards Nerd Font recognition"
 status = "shipped"
-spec = "#409"
 area = "mod-dev"
-does = "Draws Nerd Font icons only when it recognises a Nerd Font in the terminal's font setting (the Windows Terminal profile's font face or the defaults'; VS Code's terminal font family), a name with \"Nerd Font\", NF, NFM or NFP; words otherwise, or where it cannot read the font; BETTER_TUI_NERD_FONT set to 1 or 0 overrides. Built (#340): hooks/font.ts, read at the session's start. In a Terminal window (WT_PROFILE_ID, TERM_PROGRAM unset) the face (`font.face`, or the older `fontFace`) in Terminal's layering, found as the background is (background.ts's profileValue): the profile's entry in Stable's, Preview's or the unpackaged build's settings file, profiles.defaults, a fragment's `updates` and own profile (the fragment folders under %LOCALAPPDATA% and %ProgramData%), else Terminal's default Cascadia Mono (a profile no file lists, as a tab opened for a bare command line runs as, the defaults' face); words where two files give the profile different faces, or a fragment's profile has no face but in a fragment file not found; in VS Code's terminal (TERM_PROGRAM vscode) `terminal.integrated.fontFamily` in %APPDATA%\\Code\\User\\settings.json, else `editor.fontFamily`; any other terminal words. Either setting is a font list, read as Terminal 1.21+ reads `font.face` (commas split, `\"` or `'` quote a name, a backslash escapes, an unclosed quote drops the last name), and counts when any name in it is a Nerd Font, as a glyph the first font lacks falls through to the next; a name is matched in any case, NF, NFM or NFP as the last word; TERMINAL_BACKGROUND does not stop the Terminal read; any override value but 1 or 0 is none. Since #358 no draw reads the font setting: after a hot reload (no session start) the rows draw words, or what the override says, until the font is read once the draw is over, and are then drawn again."
+does = "Draws Nerd Font icons only when it recognises a Nerd Font in the terminal's font setting (the Windows Terminal profile's font face or the defaults'; VS Code's terminal font family), a name with \"Nerd Font\", NF, NFM or NFP; otherwise, or where it cannot read the font, the Symbol icons on the status bar (feature:better-tui-symbol-icons, #414) and words on the cards; BETTER_TUI_NERD_FONT set to 1 or 0 overrides. Built (#340): hooks/font.ts, read at the session's start. In a Terminal window (WT_PROFILE_ID, TERM_PROGRAM unset) the face (`font.face`, or the older `fontFace`) in Terminal's layering, found as the background is (background.ts's profileValue): the profile's entry in Stable's, Preview's or the unpackaged build's settings file, profiles.defaults, a fragment's `updates` and own profile (the fragment folders under %LOCALAPPDATA% and %ProgramData%), else Terminal's default Cascadia Mono (a profile no file lists, as a tab opened for a bare command line runs as, the defaults' face); words where two files give the profile different faces, or a fragment's profile has no face but in a fragment file not found; in VS Code's terminal (TERM_PROGRAM vscode) `terminal.integrated.fontFamily` in %APPDATA%\\Code\\User\\settings.json, else `editor.fontFamily`; any other terminal words. Either setting is a font list, read as Terminal 1.21+ reads `font.face` (commas split, `\"` or `'` quote a name, a backslash escapes, an unclosed quote drops the last name), and counts when any name in it is a Nerd Font, as a glyph the first font lacks falls through to the next; a name is matched in any case, NF, NFM or NFP as the last word; TERMINAL_BACKGROUND does not stop the Terminal read; any override value but 1 or 0 is none. Since #358 no draw reads the font setting: after a hot reload (no session start) the rows draw words (the bar its Symbol icons), or what the override says, until the font is read once the draw is over, and are then drawn again."
 needs = ["Windows Terminal settings.json", "VS Code settings.json", "the WT_PROFILE_ID, TERM_PROGRAM, LOCALAPPDATA and APPDATA env values, read with $.env"]
-decided = "#334, #340, #353, #358"
+decided = "#334, #340, #353, #358, #414"
 
 [feature.session-cards-no-nerd-font]
 name = "Session cards words without a Nerd Font"
 status = "shipped"
-spec = "#409"
 area = "mod-dev"
-does = "Where it recognises no Nerd Font (feature:session-cards-nerd-font-detection; the switch SESSION_CARDS_NO_NERD_FONT before #339, BETTER_TUI_NO_NERD_FONT until #340), or with BETTER_TUI_NERD_FONT set to 0, draws short words instead of Nerd Font glyphs. Built (#322): on the bar, ctx, 5H and 7D for the meters' icons, Time : for the clock's (session until #389) and a dot for the effort bolt, the repo, branch and model icons left out; on the cards the icons are left out before their words (tool, prompt, command and agent rows, the robot), the bolt a dot, and the hint line has no shield."
+does = "Where it recognises no Nerd Font (feature:session-cards-nerd-font-detection; the switch SESSION_CARDS_NO_NERD_FONT before #339, BETTER_TUI_NO_NERD_FONT until #340), or with BETTER_TUI_NERD_FONT set to 0, draws short words instead of Nerd Font glyphs on the cards: the icons are left out before their words (tool, prompt, command and agent rows, the robot), the bolt a dot, and the hint line has no shield. Built (#322). The status bar's words (ctx, 5H and 7D for the meters' icons, Time : for the clock's, a dot for the effort bolt, the repo, branch and model icons left out; #322, #389) gave way to the Symbol icons in better-tui 1.2.0 (#414, feature:better-tui-symbol-icons)."
 needs = ["feature:session-cards-nerd-font-detection"]
-decided = "#317, #322, #340, #389"
+decided = "#317, #322, #340, #389, #414"
 
 [feature.session-cards-pr-badge]
 name = "Session cards PR badge"
@@ -1395,7 +1369,7 @@ decided = "#24, #54, #231, #317, #321"
 name = "Session cards terminal background"
 status = "shipped"
 area = "mod-dev"
-does = "Finds the terminal background at session start: TERMINAL_BACKGROUND, then Windows Terminal's profile or scheme background (skipped when TERM_PROGRAM is set), then a fallback from Claude Code's theme; watches Terminal's settings and keeps the last palette when it is unreadable. Built (#323): mods/better-tui/hooks/background.ts; TERMINAL_BACKGROUND as #rrggbb or rrggbb in any case; WT_PROFILE_ID's profile in the Stable, Preview and unpackaged settings.json (JSONC, a leading UTF-8 BOM dropped; where two files give the profile different colours, as a generated profile's GUID is the same in Stable and Preview, neither is trusted and the fallback stands), in Terminal's own layering (v1.25.3131.0's source, #340): the profile's entry, profiles.defaults, then for a fragment's profile the fragments' `updates` and its own profile (the fragment folders under %LOCALAPPDATA% and %ProgramData%), the first layer's background over any scheme, else the first layer's scheme (the settings file's, a fragment's or the 16 Terminal 1.25 bundles; a name matching none moves on), then Campbell; a fragment's profile whose fragment file is not found and whose entry and defaults set no background, or a light/dark scheme pair, passes to the fallback; a profile no file lists (a tab opened for a bare command line, Terminal's Defaults profile) takes profiles.defaults' colours; the Nerd Font recognition finds its font through the same lookup (#340); the fallback #f6f5f3 for a light-prefixed theme or a user's custom theme whose file says a light base, #0C0C0C otherwise, a plugin's theme included, as the mod ships none (#339) and reads no other plugin's. The background is one $.state value every draw reads, so a FileChanged on a watched settings file redraws the bar and the cards in the new palette; an unreadable file leaves it."
+does = "Finds the terminal background at session start: TERMINAL_BACKGROUND, then Windows Terminal's profile or scheme background (skipped when TERM_PROGRAM is set), then a fallback from Claude Code's theme; watches Terminal's settings and keeps the last palette when it is unreadable. Built (#323): mods/better-tui/hooks/background.ts; TERMINAL_BACKGROUND as #rrggbb or rrggbb in any case; WT_PROFILE_ID's profile in the Stable, Preview and unpackaged settings.json (JSONC, a leading UTF-8 BOM dropped; where two files give the profile different colours, as a generated profile's GUID is the same in Stable and Preview, neither is trusted and the fallback stands), in Terminal's own layering (v1.25.3131.0's source, #340): the profile's entry, profiles.defaults, then for a fragment's profile the fragments' `updates` and its own profile (the fragment folders under %LOCALAPPDATA% and %ProgramData%), the first layer's background over any scheme, else the first layer's scheme (the settings file's, a fragment's or the 16 Terminal 1.25 bundles; a name matching none moves on), then Campbell; a fragment's profile whose fragment file is not found and whose entry and defaults set no background, or a light/dark scheme pair, passes to the fallback; a profile no file lists (a tab opened for a bare command line, Terminal's Defaults profile) takes profiles.defaults' colours; the Nerd Font recognition finds its font through the same lookup (#340); the fallback #f6f5f3 for a light-prefixed theme or a custom theme whose file says a light base (a user's, or a plugin's under the root plugin.register named: every plugin with no hooks module, and one with a module ordered after the mod; agent-wiki shared/notes/claude-code/2026-12-20-plugin-register-themes-only-2.1.353.md), #0C0C0C otherwise, a plugin's theme whose root the mod never learnt included (the mod ships none, #339). The background is one $.state value every draw reads, so a FileChanged on a watched settings file redraws the bar and the cards in the new palette; an unreadable file leaves it."
 needs = ["the mod's file and env readers", "SessionStart's watchPaths and the FileChanged event"]
 decided = "#317, #323, #328, #340"
 
@@ -1412,7 +1386,7 @@ replaced_by = "the mod's own prompt card, which draws no grey bar under Claude C
 name = "Session cards tool rows"
 status = "shipped"
 area = "mod-dev"
-does = "Shrinks each tool call to one row: an icon and a verb (Running/Ran, Editing/Edited, Calling for an MCP tool) in the palette's permission violet and a short detail in its text colour, a red ✗ on failure, (stopped) when interrupted; a foreground call whose output has come reads in the past tense, an Agent row's too, whatever Claude Code's running flag says (2.1.353 leaves it set where a plugin hooks session.append; #443, better-tui 1.1.10), while a background agent's row reads Running Subagent until its own end (feature:session-cards-agent-rows); expanded rows, tasks and Claude Code's folded summary lines stay its own."
+does = "Shrinks each tool call to one row: an icon and a verb (Running/Ran, Editing/Edited, Calling for an MCP tool) in the palette's permission violet and a short detail in its text colour, a red ✗ on failure, (stopped) when interrupted; expanded rows, tasks and Claude Code's folded summary lines stay its own, but for the full view's rows and the folded lines the mod redraws in Claude Code's words (feature:better-tui-recolours); a foreground call whose output has come reads in the past tense, an Agent row's too, whatever Claude Code's running flag says (2.1.353 leaves it set where a plugin hooks session.append; #443, better-tui 1.1.10), while a background agent's row reads Running Subagent until its own end (feature:session-cards-agent-rows)."
 needs = ["feature:session-cards-computed-colours", "the ToolUse render component", "a Nerd Font for the icons"]
 decided = "#17, #231, #317, #321, #443"
 
@@ -1667,9 +1641,9 @@ decided = "#334, #342"
 name = "setup-check skill"
 status = "shipped"
 area = "skill-writer"
-does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one run of the clone's install.ps1 under PowerShell 7 carrying the PC's kept flags (no launcher since #341), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
-needs = ["feature:shell-matrix", "feature:installer-keep-flags", "feature:project-plugin"]
-decided = "#47, #67, #84, #145, #205, #210, #341"
+does = "/setup:setup-check, in claude-setup's project plugin, run through `lead` in the clone: from the main checkout recorded in ~/.claude/claude-setup-state.json, offers a pull when main is behind, runs shell_matrix.py, repairs any FAIL with one plain run of the clone's install.ps1 under PowerShell 7 (no launcher since #341, no flag since #425, as every keep flag is retired), reads the clone's own `Lead settings` row through install.ps1 -Check -Project, allows the installed better-tui@rotemgrinhut at user scope, and hands the user the command for each row the installer cannot fix, another app's kept settings among them."
+needs = ["feature:shell-matrix", "feature:project-plugin"]
+decided = "#47, #67, #84, #145, #205, #210, #341, #425"
 
 [feature.skill-underwater-photoshop]
 name = "underwater-photoshop skill"

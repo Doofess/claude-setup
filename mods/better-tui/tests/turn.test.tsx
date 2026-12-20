@@ -1,7 +1,8 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import { capMap, fmtElapsed, palette, REFERENCE, turnLine } from '../hooks/register'
-import { ICONS } from './engine'
+import { ANTHROPIC_ORANGE, contrast, hasAnthropicChroma, hueGap, hueOf } from './colours'
+import { engine, ICONS, start } from './engine'
 
 type Raise = Parameters<TestBody>[0]
 type On = Parameters<TestBody>[1]
@@ -30,9 +31,9 @@ const NOTE = (requestId: string, id: string) =>
     props: { text: 'done', origin: { kind: 'task-notification' }, isExpanded: false, task: { id, status: 'completed' } },
   }) as const
 
-// Nothing sits beneath the plugin: these hooks stand for the engine.
+// Nothing sits beneath the plugin: these hooks stand for the engine (the shared fixture's `engine` reads files too).
 // A call whose tool_use_id starts with `b` went to the background and answers with that id as the task id, unless `bash` says otherwise.
-const engine = (on: On, bash?: object) => {
+const turnEngine = (on: On, bash?: object) => {
   mock.env(on, ICONS)
   on('turn.complete', () => ({ text: '' }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
@@ -70,7 +71,7 @@ const line = async (ui: Parameters<typeof runs>[0]) => (await ui.findAll({ type:
 
 test('a finished turn is coloured', async ($, on) => {
   mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   await finish($, 1_016_000)
 
   const ui = await $.ui.mount(ROW('r1'))
@@ -93,7 +94,7 @@ test('a finished turn is coloured', async ($, on) => {
 
 test('a turn that ended with a shell running is coloured and says so until the shell ends', async ($, on) => {
   mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   await background($, 'b1')
   await finish($, 5_000)
 
@@ -113,7 +114,7 @@ test('a turn that ended with a shell running is coloured and says so until the s
 
 test("a notification that names no running shell changes nothing", async ($, on) => {
   mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   await background($, 'b1')
   await finish($, 5_000)
   await notify($, 'a7')
@@ -126,7 +127,7 @@ test("a notification that names no running shell changes nothing", async ($, on)
 test("a turn that ended while a background agent ran is the engine's line", async ($, on) => {
   // The engine draws `Waiting for 1 background agent to finish` there, and leaves waitingFor out when its counts differ.
   mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: 'a1' }))
   await $.agent.spawn({ prompt: 'p', description: 'd', subagentType: 'worker', tool_use_id: 'tu-a', background: true } as never)
   await finish($, 5_000)
@@ -144,7 +145,7 @@ test("a turn that ended while a background agent ran is the engine's line", asyn
 
 test('no record falls back', async ($, on) => {
   mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
 
   const ui = await $.ui.mount(ROW('r1'))
   expect((await runs(ui)).map(t => t.text)).toEqual(['engine'])
@@ -153,7 +154,7 @@ test('no record falls back', async ($, on) => {
 
 test('expanded and waiting fall back', async ($, on) => {
   mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   await finish($, 1_016_000)
 
   const expanded = await $.ui.mount(ROW('r1', { isExpanded: true }))
@@ -172,7 +173,7 @@ test('expanded and waiting fall back', async ($, on) => {
 
 test("a subagent's end stores nothing", async ($, on) => {
   mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   await finish($, 1_016_000, 'a1')
 
   const ui = await $.ui.mount(ROW('r1'))
@@ -188,7 +189,7 @@ test("a subagent's end stores nothing", async ($, on) => {
 
 test('equal durations pair in order', async ($, on) => {
   const time = mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   await finish($, 3000)
   await time.advance(60 * 60 * 1000)
   await finish($, 3000)
@@ -214,7 +215,7 @@ test('equal durations pair in order', async ($, on) => {
 
 test('a shell that ends inside its turn is not counted, then or later', async ($, on) => {
   mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   await background($, 'b1')
 
   // The shell's notification is drawn while the turn still runs.
@@ -233,7 +234,7 @@ test('a shell that ends inside its turn is not counted, then or later', async ($
 
 test('stopping a shell ends it', async ($, on) => {
   mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   await background($, 'b1')
   await $.tool.call({ tool: 'TaskStop', tool_use_id: 'tu-s', task_id: 'b1' } as never)
   await finish($, 4000)
@@ -245,7 +246,7 @@ test('stopping a shell ends it', async ($, on) => {
 
 test("a shell whose notification never came ends when the turn's end no longer lists it", async ($, on) => {
   mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   on('classic.Stop', () => ({}))
   await background($, 'b1')
   await background($, 'b2')
@@ -274,7 +275,7 @@ test("a shell whose notification never came ends when the turn's end no longer l
 
 test("a refused agent list at the turn's end still ends the shells the turn's end no longer lists", async ($, on) => {
   const time = mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   on('classic.Stop', () => ({}))
   // A background agent that runs, spawned after the turn ended (so its line is the mod's): d.ts 2.1.346
   // AgentSpawnResult's `model` and `agentId`.
@@ -298,7 +299,7 @@ test("a refused agent list at the turn's end still ends the shells the turn's en
 
 test('a call that did not go to the background is not a running shell', async ($, on) => {
   mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
   await $.tool.call({ tool: 'Bash', tool_use_id: 'tu-f', command: 'ls' } as never)
   await finish($, 4000)
 
@@ -309,7 +310,7 @@ test('a call that did not go to the background is not a running shell', async ($
 
 test('a call that went to the background by ctrl+b is a running shell', async ($, on) => {
   mock.clock(on, { now: AT })
-  engine(on, { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b9', backgroundedByUser: true })
+  turnEngine(on, { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b9', backgroundedByUser: true })
   await $.tool.call({ tool: 'Bash', tool_use_id: 'tu-c', command: 'sleep 120' } as never)
   await finish($, 4000)
 
@@ -320,7 +321,7 @@ test('a call that went to the background by ctrl+b is a running shell', async ($
 
 test('only the last 200 records are kept, and a row keeps its record when the oldest drop', async ($, on) => {
   const time = mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
 
   for (let i = 0; i < 205; i++) {
     await finish($, 1000 + i)
@@ -350,7 +351,7 @@ test('only the last 200 records are kept, and a row keeps its record when the ol
 
 test("a row whose record dropped out stays the engine's, and never takes a newer record of the same length", async ($, on) => {
   const time = mock.clock(on, { now: AT })
-  engine(on)
+  turnEngine(on)
 
   await finish($, 5000)
   const old = await $.ui.mount(ROW('old', { durationMs: 5000 }))
@@ -390,6 +391,116 @@ test('capMap drops the oldest entries past the cap, but never one it is told is 
   const marks = new Set(['a', 'b', 'c'])
   expect(capMap(marks, 1)).toEqual(['a', 'b'])
   expect([...marks]).toEqual(['c'])
+})
+
+/**
+ * The welcome logo as the engine asks for it: d.ts 2.1.352 `Welcome` (15707 to 15735), its props the text the logo
+ * shows, `requestId` "site:welcome" in the session's own header. The figures are in the shape a probe logged them on
+ * 2.1.346, `model` with its effort and `plan` the plan's name (agent-wiki
+ * shared/notes/claude-code/2026-12-14-mod-statusline-redraw-text-chain-2.1.346.md: `"model":"Haiku 5.5 with low
+ * effort","plan":"Claude Ultra"`), for this session's model and version.
+ */
+const WELCOME = (props: object = {}, extra: object = {}) =>
+  ({
+    plugin: 'better-tui',
+    surface: 'terminal',
+    component: 'Welcome',
+    requestId: 'site:welcome',
+    props: { version: '2.1.353', model: 'Opus 5.5 with high effort', plan: 'Claude Ultra', cwd: 'C:\\dev\\p1', agent: null, isLive: true, ...props },
+    ...extra,
+  }) as const
+
+/**
+ * The mascot's three rows as 2.1.353 holds them, one string joined by newlines (UTF-16 in the binary, at byte offset
+ * 109241768 of versions/2.1.353): 9 cells wide, its eyes the cut quadrants.
+ */
+const MASCOT = [' \u2590\u259B\u2588\u2588\u2588\u259B\u2588', '\u259D\u259C\u2588\u2588\u2588\u2588\u2588\u2588\u2580', ' \u259D\u259D   \u259D\u259D ']
+
+/** Each Text's own runs: a line's text, and the colour, weight and fill it is drawn in. */
+const welcomeRuns = async (ui: { findAll: (q: { type: 'Text' }) => Promise<{ text: string; props: Record<string, unknown> }[]> }) =>
+  (await ui.findAll({ type: 'Text' })).map(t => ({ text: t.text, color: t.props.color, bold: t.props.bold === true, fill: t.props.backgroundColor }))
+
+test('the welcome logo is drawn in Claude orange on the dark reference, every line it shows kept', async ($, on) => {
+  turnEngine(on)
+
+  const ui = await $.ui.mount(WELCOME())
+  const drawn = await welcomeRuns(ui)
+
+  // The mascot in the dark theme's clawd_body (#d77757, measured on 2.1.352: colour.ts REFERENCE_COLOURS), no fill.
+  for (const row of MASCOT) {
+    expect(drawn.find(r => r.text === row)).toEqual({ text: row, color: '#d77757', bold: false, fill: undefined })
+  }
+
+  // The words: the version, model and folder dim, as the engine draws them in the theme's `inactive` (2.1.348: agent-wiki
+  // shared/notes/claude-code/2026-12-16-light-bg-grey-text-2.1.348.md, section 3); the name bold in the text colour, as
+  // #417's live check of 2026-12-19 passed it (agent-wiki claude-setup/2026-12-18-better-tui-bundled-font.md).
+  expect(drawn.find(r => r.text === 'Claude Code')).toEqual({ text: 'Claude Code', color: INK.text, bold: true, fill: undefined })
+  expect(drawn.find(r => r.text === ' v2.1.353')?.color).toBe(INK.dim)
+  expect(drawn.find(r => r.text === 'Opus 5.5 with high effort · Claude Ultra')?.color).toBe(INK.dim)
+  expect(drawn.find(r => r.text === 'C:\\dev\\p1')?.color).toBe(INK.dim)
+  expect(drawn.map(r => r.fill).filter(f => f !== undefined)).toEqual([])
+  await ui.unmount()
+})
+
+test("on a light terminal the mascot takes Anthropic's orange, darkened only as far as 4.5:1 needs", async ($, on) => {
+  // The shared world beneath the plugin, its terminal One Half Light's #f6f5f3 as TERMINAL_BACKGROUND gives it.
+  engine(on, { env: { TERMINAL_BACKGROUND: '#F6F5F3' } })
+  await start($)
+
+  const ui = await $.ui.mount(WELCOME())
+  const body = (await welcomeRuns(ui)).find(r => r.text === MASCOT[0])?.color as string
+
+  // As the light generated theme draws clawd_body on #f6f5f3 (measured live on 2.1.353: agent-wiki
+  // shared/notes/claude-code/2026-12-19-colours-without-custom-theme.md, section D.2), where built-in light draws #d77757.
+  expect(body).toBe('#b35536')
+  expect(contrast(body, '#f6f5f3')).toBeGreaterThanOrEqual(4.5)
+  expect(contrast(body, '#f6f5f3')).toBeLessThan(4.6)
+  expect(hueGap(hueOf(body), hueOf(ANTHROPIC_ORANGE))).toBeLessThan(1)
+  expect(hasAnthropicChroma(body)).toBe(true)
+  await ui.unmount()
+})
+
+test("in a session run as an agent, the logo's folder line starts with the agent's name", async ($, on) => {
+  // d.ts 2.1.352 `Welcome.agent` (15726): "The name of the agent the session runs as, or null when it has none". The
+  // engine's logo writes it before the folder, `@<agent> · <path>` (2.1.353, live check of 2026-12-19, the owner's Q43
+  // on #417); the name in the prompt's border stays the engine's, no Welcome prop.
+  turnEngine(on)
+
+  const ui = await $.ui.mount(WELCOME({ agent: 'claude-setup' }))
+  const drawn = await welcomeRuns(ui)
+  expect(drawn.find(r => r.text === '@claude-setup · C:\\dev\\p1')?.color).toBe(INK.dim)
+  expect(drawn.find(r => r.text === MASCOT[0])?.color).toBe('#d77757')
+  await ui.unmount()
+})
+
+test("a logo drawn off the terminal is the engine's", async ($, on) => {
+  turnEngine(on)
+
+  const desktop = await $.ui.mount(WELCOME({}, { surface: 'desktop' }))
+  expect(await line(desktop)).toBe('engine')
+  await desktop.unmount()
+})
+
+test('at start-up, before the model is known, the logo shows the plan alone', async ($, on) => {
+  // d.ts `Welcome.model`: "Empty at start-up until the session's model is known".
+  turnEngine(on)
+
+  const ui = await $.ui.mount(WELCOME({ model: '' }))
+  expect((await welcomeRuns(ui)).map(r => r.text)).toContain('Claude Ultra')
+  expect(await line(ui)).not.toContain('·')
+  await ui.unmount()
+})
+
+test("the spinner is the engine's: its props lack the elapsed time, tokens and effort it shows", async ($, on) => {
+  // d.ts 2.1.352 `Spinner` (15575 to 15610): it "reads `word` (or `message`), `suffix`, then what the surface keeps and
+  // no prop carries: elapsed time, tokens, effort", and a tree "in place of all of it" would lose those (#417).
+  turnEngine(on)
+
+  for (const mode of ['requesting', 'responding', 'thinking', 'tool-input', 'tool-use'] as const) {
+    const ui = await $.ui.mount({ plugin: 'better-tui', surface: 'terminal', component: 'Spinner', requestId: 's1', props: { word: 'Sauteing', message: null, suffix: '…', mode } })
+    expect(await line(ui)).toBe('engine')
+    await ui.unmount()
+  }
 })
 
 test('turnLine holds the words', () => {

@@ -1577,7 +1577,7 @@ for (const background of [REFERENCE, '#f6f5f3']) {
 }
 
 test("in words under NO_COLOR the dot between the model and its effort has no colour, on the transcript's row and the task list's", async ($, on) => {
-  // #389: the dot as the `Time :` words on the bar under NO_COLOR, drawn with no colour.
+  // #389: the dot as the bar's `Time :` words were under NO_COLOR (until #414), drawn with no colour.
   const time = mock.clock(on)
   engine(on, {}, { status: 'completed' }, 'claude-sonnet-5-5', { BETTER_TUI_NERD_FONT: '0', NO_COLOR: '1' })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
