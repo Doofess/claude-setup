@@ -1,6 +1,6 @@
 """The whole Python suite in parallel: the tests `python -m unittest discover -s tests` finds, in slices of each test
 class shared out to a pool of worker processes, a progress line on stderr at most every 15 s, and unittest's own report
-and exit code at the end.
+and exit code at the end, its counts line followed by a line naming each test that failed the run.
 
     python tests/run.py            the suite, from the repo root
     python tests/run.py -j 8       with 8 workers (default: 3/8 of the CPU count, at least 1)
@@ -18,6 +18,7 @@ import contextlib
 import errno
 import multiprocessing
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,7 @@ import unittest
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from fractions import Fraction
+from typing import NamedTuple
 
 if sys.platform == "win32":
     import msvcrt
@@ -88,11 +90,13 @@ def cases(suite):
             yield test
 
 
-class Stand:
-    """A finished test as the parent prints it: unittest's report reads only str() and shortDescription()."""
+class Stand(NamedTuple):
+    """A finished test as the parent prints it, sent from a worker as a plain tuple: unittest's report reads only str()
+    and shortDescription(); the run's last lines name it by `dotted` (see dotted_name), or by `name` when that is None."""
 
-    def __init__(self, name, doc):
-        self.name, self.doc = name, doc
+    name: str
+    doc: str | None
+    dotted: str | None = None
 
     def __str__(self):
         return self.name
@@ -101,8 +105,29 @@ class Stand:
         return self.doc
 
 
+# Why each looked up with a default: they are unittest's private classes, so a later Python may rename one; a test it
+# no longer matches is still named, by its id() or as unittest's report prints it.
+SUBTEST = getattr(unittest.case, "_SubTest", ())
+FIXTURE_ERROR = getattr(unittest.suite, "_ErrorHolder", ())
+IMPORT_ERROR = getattr(unittest.loader, "_FailedTest", ())
+
+
+def dotted_name(test):
+    """The name `python -m unittest` reruns a test by from the start folder: a subtest's own test, the class or module of
+    a fixture's error, the module of a module that cannot import; None for a record it cannot tell one for."""
+    if isinstance(test, SUBTEST):
+        test = getattr(test, "test_case", test)
+    if isinstance(test, FIXTURE_ERROR):
+        parent = re.fullmatch(r"\w+ \(([\w.]+)\)", getattr(test, "description", ""))  # "setUpClass (module.Class)"
+        return parent and parent.group(1)
+    if isinstance(test, IMPORT_ERROR) and getattr(test, "_testMethodName", None):
+        return test._testMethodName
+    ident = getattr(test, "id", None)
+    return ident() if callable(ident) else None
+
+
 def stand(test):
-    return str(test), test.shortDescription()
+    return Stand(str(test), test.shortDescription(), dotted_name(test))
 
 
 def start(folder, pattern, marks):
@@ -132,7 +157,7 @@ def work(index):
         "errors": [(*stand(t), text) for t, text in result.errors],
         "skipped": [(*stand(t), text) for t, text in result.skipped],
         "expectedFailures": [(*stand(t), text) for t, text in result.expectedFailures],
-        "unexpectedSuccesses": [stand(t) for t in result.unexpectedSuccesses],
+        "unexpectedSuccesses": [tuple(stand(t)) for t in result.unexpectedSuccesses],
         # A class or module fixture's error or skip names no test: each slice of the class meets the same one.
         "fixtures": [str(t) for t, _ in result.errors + result.skipped if not isinstance(t, unittest.TestCase)],
     }
@@ -153,7 +178,7 @@ def not_run(units, error):
     text = "%s: %d tests not run: %d pools in a row broke before a worker started any of them (a worker died on " \
            "loading the tests, or between two). `python -m unittest discover` runs them in one process.\n" \
            % (type(error).__name__, len(tests), RETRIES)
-    return {"run": len(tests), "failures": [], "errors": [("tests not run", None, text)],
+    return {"run": len(tests), "failures": [], "errors": [(*Stand("%d tests not run" % len(tests), None), text)],
             "skipped": [(*stand(t), "not run") for t in tests], "expectedFailures": [], "unexpectedSuccesses": [],
             "fixtures": []}
 
@@ -283,8 +308,8 @@ def suite(args, clock):
                 part[key] = [e for e in part[key] if e[0] not in fixtures]
             fixtures.update(part["fixtures"])
             for key in ("failures", "errors", "skipped", "expectedFailures"):
-                getattr(result, key).extend((Stand(name, doc), text) for name, doc, text in part[key])
-            result.unexpectedSuccesses.extend(Stand(name, doc) for name, doc in part["unexpectedSuccesses"])
+                getattr(result, key).extend((Stand(*test), text) for *test, text in part[key])
+            result.unexpectedSuccesses.extend(Stand(*test) for test in part["unexpectedSuccesses"])
             done += finished
             # Why a flushed progress line: the report comes only at the end, so a run the engine moved to the
             # background showed an empty output file until it ended (#281). stderr, unittest's own stream, so every
@@ -338,9 +363,25 @@ def suite(args, clock):
             getattr(result, key).sort(key=lambda pair: str(pair[0]))
 
     result = unittest.TextTestRunner(verbosity=0).run(merge)
+    # Why each failed test's name after the counts line: unittest names them only above it, so a run cut to its last
+    # lines (`| tail -15`) lost a one-off failure's name twice (#461, wiki SIM 0052). stderr, after the report on it.
+    for line in failed_lines(result, os.path.basename(folder)):
+        print(line, file=sys.stderr, flush=True)
     if result.testsRun == 0 and not result.skipped:
         return 5  # unittest's exit code for a run that found no tests
     return 0 if result.wasSuccessful() else 1
+
+
+def failed_lines(result, folder_name):
+    """A line for each test that fails the run (a failure, an error, an unexpected success), by the name it reruns by
+    from the start folder's parent, `folder_name` then its dotted name, or by unittest's own name for it when it has
+    none (the stand-in "N tests not run" among them); one per test, sorted, and none for a green run."""
+    kinds = {}
+    for kind, tests in (("failed", [t for t, _ in result.failures]), ("error", [t for t, _ in result.errors]),
+                        ("unexpected success", result.unexpectedSuccesses)):
+        for test in tests:
+            kinds.setdefault(test.name if test.dotted is None else "%s.%s" % (folder_name, test.dotted), kind)
+    return ["%s: %s" % (kinds[name], name) for name in sorted(kinds)]
 
 
 if __name__ == "__main__":
