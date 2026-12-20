@@ -3035,6 +3035,36 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertEqual(cfg["env"], {"TERMINAL_BACKGROUND": "f6f5f3", "NO_COLOR": "1"}, out)
         self.assertIn(' --colorScheme "One Half Light" ', line)
 
+    # A -Tools demo whose turn may start an agent (#463): -ForegroundAgents needs one.
+    AGENT_TURN = ("-Prompt", "hello", "-Tools", *LEAD, "-Project", "lc-agents")
+
+    def test_foreground_agents_turn_fork_mode_off_in_the_demos_settings_env(self):
+        # #463 (wiki SIM 0062, attempt 3): fork mode, on by default, runs every Agent call in the background; the
+        # tool shell's CLAUDE_CODE_* never reaches the demo, so the switch sets it in the demo's own settings env.
+        scratch = {"FAKE_SCRATCH": "1"}
+        cfg, line, out = self.kept_settings(*self.AGENT_TURN, "-ForegroundAgents", env=scratch)
+        self.assertEqual(cfg["env"]["CLAUDE_CODE_FORK_SUBAGENT"], "0", out)
+        cfg, line, out = self.kept_settings(*self.AGENT_TURN, env=scratch)  # without it, as the owner's sessions run
+        self.assertNotIn("CLAUDE_CODE_FORK_SUBAGENT", cfg.get("env", {}), out)
+
+    def test_foreground_agents_reach_the_demo_past_a_launchers_env(self):
+        # #463: a launcher's settings join under the demo's own keys, so its env, fork mode on in it too, gives way.
+        home = self.plugin_home()
+        write(os.path.join(home, ".claude"), "designer-settings.json", json.dumps(
+            {"env": {"CLAUDE_CODE_FORK_SUBAGENT": "1", "X": "1"}}))
+        env = {"USERPROFILE": home, "FAKE_SCRATCH": "1"}
+        cfg, line, out = self.kept_settings("-Launcher", "designer", *self.AGENT_TURN, "-ForegroundAgents", env=env)
+        self.assertEqual(cfg["env"]["CLAUDE_CODE_FORK_SUBAGENT"], "0", out)
+        cfg, line, out = self.kept_settings("-Worktree", "'%s'" % ROOT, *self.AGENT_TURN, "-ForegroundAgents",
+                                            env={"FAKE_SCRATCH": "1"})
+        self.assertEqual(cfg["env"]["CLAUDE_CODE_FORK_SUBAGENT"], "0", out)
+        self.assertIn("better-tui", cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"])  # the worktree's mod still loads
+
+    def test_foreground_agents_need_a_tools_demo(self):
+        # #463: only a -Tools turn may start an agent (any other turn denies Agent), so elsewhere it changes nothing.
+        for args in ((), ("-Prompt", "hello"), ("-Agent", "designer")):
+            self.assert_refused_before_a_window(*args, "-ForegroundAgents")
+
     def test_a_demo_never_registers_with_remote_control(self):
         # #448 (wiki SIM 0066): under the owner's remoteControlAtStartup true every demo registered as a Remote Control
         # peer; a --settings false outranks user settings (2.1.353, probed 2026-12-20), and a launcher's true too.
