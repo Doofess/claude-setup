@@ -1609,9 +1609,9 @@ decided = "#65, #126, #148, #252, #342, #334 (the owner's decisions of 2026-12-1
 name = "Pre-merge gate"
 status = "shipped"
 area = "skill-writer"
-does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor: the lead plugin's own hook (plugins/lead/hooks/hooks.json), and the user-level copy's in a project's .claude/settings.json, as this repo's still is: refuses a merge (through gh pr, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds the PR's head, reviewed or with --fixes-of as fixes of a reviewed ancestor whose record comment is on the PR (record --pending posts that comment with no gate record when fixes are to come), and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where the plugin, gate.py or python is missing."
+does = "gate.py check, a PreToolUse hook on Bash, PowerShell and Monitor: the lead plugin's own hook (plugins/lead/hooks/hooks.json), and the user-level copy's in a project's .claude/settings.json, as this repo's still is: refuses a merge (through gh pr, gh's -R/--repo and --hostname before the group included and a repo there taken as the merge's, the REST endpoint or a GraphQL merge, auto-merge or enqueue) until gate.py record holds the PR's head, reviewed or with --fixes-of as fixes of a reviewed ancestor whose record comment is on the PR (record --pending posts that comment with no gate record when fixes are to come), and the merge pins it, and a push while the branch's PR has auto-merge on; it lets every command run where the plugin, gate.py or python is missing."
 needs = ["feature:plugin-lead", "feature:installer-skills", "python on PATH", "gh signed in"]
-decided = "#65, #95, #98, #99, #334 (Q125)"
+decided = "#65, #95, #98, #99, #334 (Q125), #469"
 
 [feature.skill-pre-merge-review-one-round]
 name = "Pre-merge review in one round"

@@ -185,6 +185,16 @@ class MergeTest(GateCase):
         reason = self.denial("gh pr merge 7 --squash --delete-branch")
         self.assertIn("bbbbbbb", reason)
 
+    def test_gh_level_repo_flag_before_pr(self):
+        # #469: gh takes its repo flag before the command group too, so these merge as `gh pr merge` does
+        cmds = ("gh -R o/r pr merge 7 --squash", "gh --repo o/r pr merge 7", "gh --repo=o/r pr merge 7")
+        for cmd in cmds:
+            self.assertIn("no pre-merge review", self.denial(cmd), cmd)
+        self.record()
+        for cmd in cmds:
+            self.assertIsNone(self.check(cmd + PIN), cmd)
+            self.assertIn("is missing", self.denial(cmd), cmd)
+
     def test_the_record_belongs_to_one_pr(self):
         self.record()
         self.set_state([pr(), pr(number=8, current=False)])
@@ -225,6 +235,16 @@ class MergeTest(GateCase):
             ("gh pr -Ro/r merge 8", "8", "o/r"),
             ("gh pr --repo o/r merge 8", "8", "o/r"),
             ("gh pr --repo=o/r merge 8", "8", "o/r"),
+            # gh's own flags before `pr` (#469); a later -R wins, as in gh
+            ("gh -R o/r pr merge 8", "8", "o/r"),
+            ("gh -Ro/r pr merge 8", "8", "o/r"),
+            ("gh --repo o/r pr merge 8", "8", "o/r"),
+            ("gh --repo=o/r pr merge 8", "8", "o/r"),
+            ("gh --hostname github.com pr merge 8", "8", None),
+            ("gh --hostname=github.com -R o/r pr merge 8", "8", "o/r"),
+            ("gh -R a/b pr -R o/r merge 8", "8", "o/r"),
+            ('"C:\\Program Files\\GitHub CLI\\gh.exe" -R o/r pr merge 8', "8", "o/r"),
+            ('bash -c "gh -R o/r pr merge 8"', "8", "o/r"),
             ('gh "pr" merge 8', "8", None),
             ("gh pr 'merge' 8", "8", None),
             # a redirect's & does not end the arguments; an escaped quote does not end a quoted command
@@ -492,6 +512,17 @@ class RestMergeTest(GateCase):
                     REST + " -f commit_message=$(" + API + "repos/o/r/commits -f sha=" + SHA_A,
                     "echo sha=%s; curl -X PUT https://api.github.com/repos/o/r/pulls/7/merge" % SHA_A):
             self.assertIn("is missing", self.denial(cmd), cmd)
+
+    def test_gh_level_flags_before_api_keep_the_sha_field(self):
+        # #469: gh takes --hostname before `api` too (and refuses -R there, which the gate reads alike)
+        for flags in ("--hostname github.com", "--hostname=github.com", "-R o/r"):
+            cmd = "gh %s api -X PUT repos/o/r/pulls/7/merge" % flags
+            self.assertIn("no pre-merge review", self.denial(cmd + " -f sha=" + SHA_A), flags)
+        self.record()
+        for flags in ("--hostname github.com", "--hostname=github.com", "-R o/r"):
+            cmd = "gh %s api -X PUT repos/o/r/pulls/7/merge" % flags
+            self.assertIsNone(self.check(cmd + " -f sha=" + SHA_A), flags)
+            self.assertIn("is missing", self.denial(cmd), flags)
 
     def test_a_command_substitution_in_an_earlier_field_keeps_the_sha_field(self):
         self.record()
@@ -1275,6 +1306,9 @@ class PatternTimeTest(unittest.TestCase):
                  (" -c a=b", " -C 'x'", ' -c "a b"', " -C x", " --git-dir --x", " --a=b", " -p", " -P")]
         cases += [(gate.MERGE_RE, "gh pr" + opt * n, " merge 3") for opt in
                   (' -R "x"', " -R x", " -Rx", " --repo x", " --repo=x", " -r 'x'")]
+        gh_flags = (' -R "x"', " -R x", " -Rx", " --repo x", " --repo=x", " --hostname x", " --hostname=x")
+        cases += [(gate.MERGE_RE, "gh" + opt * n, " pr merge 3") for opt in gh_flags]
+        cases += [(gate.GH_API_RE, "gh" + opt * n, " api x") for opt in gh_flags]
         for regex, head, tail in cases:
             with self.subTest(text=head[:24]):
                 for text, found in ((head + " commit", False), (head + tail, True)):
