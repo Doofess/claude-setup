@@ -52,7 +52,7 @@ The line along the bottom, read left to right: the repo and branch, the model an
 
 It works out its colours from the terminal's background, so it reads on a light window too (a One Half Light window, `#FAFAFA`):
 
-![The bar in a One Half Light window, in colours worked out for the light background: the model name in orange, `Branch → main` with no PR badge and the bypass permissions on label](../../docs/images/statusbar-light.png)
+![The bar in a One Half Light window, in colours worked out for the light background: the model name in orange, `Branch → main` with no PR badge and the permission mode (bypass permissions on) on the hint line](../../docs/images/statusbar-light.png)
 
 On a narrow window the least important pieces drop first (session time, cost, reset times, plan meters), then the repo, then the effort, the model and the branch, and the context always stays, so no figure is cut at the edge. Dropped pieces move onto Claude Code's hint line, beside the permissions text, so nothing is lost while it fits:
 
@@ -77,7 +77,7 @@ If you have a status line command that prints something, the bar steps aside: yo
 
 On a light background (One Half Light, `#FAFAFA`):
 
-![The same session on a light background: the prompt card, the `Ran Subagent →` agent row with the researcher's name in black on its blue chip, the replies and the status bar, each colour worked out for it](../../docs/images/session-cards-light.png)
+![A session like it on a light background: the prompt card, the `Ran Subagent →` agent row with the researcher's name in black on its blue chip, the replies and the status bar, each colour worked out for it](../../docs/images/session-cards-light.png)
 
 ### Themes
 
