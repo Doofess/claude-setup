@@ -4234,6 +4234,24 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys escape in claude\.exe \d+.*saved ")
         self.assertNotIn("agent is held", out)
 
+    def test_keys_after_an_agents_initial_prompt_that_waits_to_stop_its_held_agent_follow_its_stop_hook(self):
+        # #447: an -Agent's initialPrompt runs the first turn, so one that names a wait file stops its held agent later,
+        # as such a -Prompt does. The agent is a user agent, in the demo's config folder.
+        env, folder = self.fake_engine()
+        config = tempfile.mkdtemp(prefix="capture agents ")
+        self.addCleanup(shutil.rmtree, config, True)
+        os.mkdir(os.path.join(config, "agents"))
+        write(os.path.join(config, "agents"), "probe.md", "---\nname: probe\ndescription: reads a wait file\n"
+              "initialPrompt: |\n  read livecheck-wait-60.txt now\n---\nYou are a probe.\n")
+        env["CLAUDE_CONFIG_DIR"] = config
+        self.first_turn(env, folder, 'start "" /b cmd /d /c call "%s"' % os.path.join(folder, "hold.cmd"),
+                        "ping -n 4 127.0.0.1 >nul", 'call "%s"' % os.path.join(folder, "stop.cmd"))
+        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Agent", "probe",
+                                                "-Keys", "escape", *self.GIVE_UP, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys escape in claude\.exe \d+.*saved ")
+        self.assertNotIn("agent is held", out)
+
     def wait_verdicts(self, name):
         """Whether hold.py waits on a Read of name, and whether a capture whose -Then names it follows the turn's Stop
         past its agent's hold: the same wait file, told apart in two languages (PR #422 review)."""
