@@ -4,6 +4,7 @@ param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, 
       [ValidateSet('lead', 'designer')][string]$Launcher = '',
       [string]$Background = '', [string]$Profile = '', [string]$Font = '', [int]$FontSize = 0, [string]$Theme = '',
       [switch]$NoStatusLine,
+      [switch]$ForegroundAgents,
       [switch]$NoColor, [switch]$Tools, [switch]$Shell, [switch]$Keep, [int]$Frames = 1, [int]$Interval = 200,
       [int]$BurstAfter = 0, [string]$Keys = '', [string]$Flags = '')
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
@@ -453,6 +454,12 @@ if ($Shell -and -not $Tools) {
   Write-Output 'refused: -Shell adds a narrow shell and one fetch to a -Tools demo: pass -Tools with it.'
   exit 1
 }
+# Why -ForegroundAgents needs -Tools (#463): only a -Tools turn may start an agent (any other turn denies Agent), so
+# elsewhere it would change nothing the picture shows.
+if ($ForegroundAgents -and -not $Tools) {
+  Write-Output 'refused: -ForegroundAgents runs the agents a -Tools demo starts in the foreground: pass -Tools with it.'
+  exit 1
+}
 $projectDir = if ($Project) { 'C:\dev\livecheck-scratch\' + $Lead + '\' + $Project } else { '' }
 # Why a project folder (#236): the tools' file rules reach that fresh scratch folder alone, never a checkout's files.
 if ($Tools -and -not $Project) {
@@ -712,6 +719,14 @@ if ($Background) {
 if ($NoColor) {
   if (-not $cfg.Contains('env')) { $cfg['env'] = [ordered]@{} }
   $cfg['env']['NO_COLOR'] = '1'
+}
+# Why fork mode off for -ForegroundAgents (#463): on by default, it runs every Agent call of an interactive session in
+# the background, past an agent file's background: false; 0 in the demo's settings env runs them in the foreground
+# (2.1.353, observed: the wiki's shared/notes/claude-code/2026-12-20-agent-call-background-fork-mode.md). Not the
+# process env, which the strip above empties, nor a launcher's, which goes once the demo's own env is there.
+if ($ForegroundAgents) {
+  if (-not $cfg.Contains('env')) { $cfg['env'] = [ordered]@{} }
+  $cfg['env']['CLAUDE_CODE_FORK_SUBAGENT'] = '0'
 }
 # Why the demo's settings file (#357): a --settings file's theme wins over the user's for that session alone (2.1.348,
 # observed), so the demo draws a generated theme and the user's settings stay as they are.
