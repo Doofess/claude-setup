@@ -75,7 +75,9 @@ WAIT_LINE = 60  # seconds between the lines a waiting run prints
 # another; a run exports the one it uses, so a run nested in it uses that one too.
 TEMP_PARENT = os.path.join(tempfile.gettempdir(), "claude", "claude-setup-tests")
 TEMP_VARS = ("TEMP", "TMP", "TMPDIR")  # Windows reads TMP then TEMP, Python and POSIX tools TMPDIR first
-RUN_FOLDER = re.compile(r"run-[a-z0-9_]{8}")  # mkdtemp's names with the "run-" prefix: the only folders a sweep removes
+# The only folders a sweep removes: mkdtemp's names with the "run-" prefix. Why: RUN_PY_TEMP can name any parent, so a
+# sweep must never delete a folder another tool made there.
+RUN_FOLDER = re.compile(r"run-[a-z0-9_]{8}")
 RUN_LOCK = "run.lock"  # in each run folder, locked while its run lives
 STALE = 24 * 3600  # seconds: a run folder older than this whose lock is free is a killed run's
 _units = []
@@ -262,14 +264,26 @@ def held(folder):
         os.close(fd)
 
 
+def linked(path):
+    """Whether path is a symlink or a junction (any reparse point on Windows), as lstat sees it."""
+    st = os.lstat(path)
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def remove(path):
     """Remove a folder tree, its read-only files too, leaving what a process still holds open."""
     # Why the retry with the read-only bit cleared: git makes its object files read-only, and on Windows rmtree cannot
     # delete one, so the run folder of a run whose tests made a repository stayed whole (#476).
+    # Why only these are retried: rmtree also reports os.open, os.lstat and os.scandir, which take other arguments or
+    # remove nothing (PR #479 review).
     def writable(function, name, _):
         try:
-            os.chmod(name, stat.S_IWRITE)
-            function(name)
+            # Why never through a link: chmod follows one on POSIX, so it would change a file outside the tree.
+            if linked(name):
+                return
+            os.chmod(name, stat.S_IRWXU if os.path.isdir(name) else stat.S_IWRITE)  # a folder keeps its r and x
+            if function in (os.unlink, os.rmdir, os.remove):
+                function(name)
         except OSError:
             pass
 
@@ -283,10 +297,11 @@ def sweep(parent, now):
     """Remove the run folders in `parent` a killed run left: named as a run folder, older than a day, its lock free."""
     for name in os.listdir(parent):
         path = os.path.join(parent, name)
-        if not RUN_FOLDER.fullmatch(name) or not os.path.isdir(path):
+        if not RUN_FOLDER.fullmatch(name):
             continue
         try:
-            if now - os.stat(path).st_mtime < STALE:
+            # Why a link is left: a run makes a folder, and what a link points at is outside the parent (PR #479 review).
+            if linked(path) or not os.path.isdir(path) or now - os.lstat(path).st_mtime < STALE:
                 continue
         except OSError:
             continue
@@ -308,7 +323,10 @@ def run_temp():
         # is as live. An OS lock, so a run that is killed frees it.
         fd = os.open(os.path.join(folder, RUN_LOCK), os.O_RDWR | os.O_CREAT, 0o666)
         try:
-            take(fd)
+            # Why a run stops without its lock: a sweep would take its folder for a killed run's (PR #479 review).
+            if not take(fd):
+                raise RuntimeError("run.py: another process holds this run folder's lock, %s, so the run stops"
+                                   % os.path.join(folder, RUN_LOCK))
             before = tempfile.tempdir
             # Why RUN_PY_LOCK too: a run nested in this one would find its default lock in its temp folder, a worker's,
             # so it would neither see that its ancestor holds the PC's lock nor wait on another holder of it.

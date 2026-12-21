@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -778,6 +779,30 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(p.returncode == 0, ok, p.stderr)
                 self.assertEqual(os.listdir(self.env["RUN_PY_TEMP"]), [], p.stderr)
 
+    def test_a_run_whose_test_leaves_a_folder_with_no_permissions_still_ends_with_its_report(self):
+        # PR #479 review: on POSIX rmtree reports a folder it cannot open as os.open's error, and retrying that call with
+        # the path alone raised TypeError, which ended the run past its report. On Windows mode 0 is a read-only folder,
+        # which the retry removes.
+        write(self.folder, "test_locked_out.py", """
+            import os, tempfile, unittest
+
+            class LockedOutTest(unittest.TestCase):
+                def test_leaves_a_folder_no_one_may_read(self):
+                    folder = tempfile.mkdtemp()
+                    open(os.path.join(folder, "inside"), "w").close()
+                    os.chmod(folder, 0)
+        """)
+        p = run(RUNNER, "-s", self.folder, env=self.env, timeout=120)
+        self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        if sys.platform == "win32":
+            self.assertEqual(os.listdir(self.env["RUN_PY_TEMP"]), [], p.stderr)
+        else:  # what the folder holds stays until a sweep, which the chmod lets list it
+            for at, dirs, _ in os.walk(self.env["RUN_PY_TEMP"]):
+                for name in dirs:
+                    os.chmod(os.path.join(at, name), stat.S_IRWXU)
+
     def killed_run(self):
         """The run folder a whole run leaves when its own test ends it (TerminateProcess on Windows: none of its cleanup
         runs), as a killed run leaves it."""
@@ -826,6 +851,54 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(runs)), sorted(os.path.basename(path)
                                                           for path in [new_dead, live, *foreign]))
         self.assertEqual(tree(live), live_files, "the live run's folder kept every file")
+
+    def test_a_run_leaves_a_link_named_as_a_run_folder_and_what_it_points_at(self):
+        # PR #479 review: the sweep followed a link named as a run folder, and its read-only retry cleared the read-only
+        # bit of the folder it pointed at, outside the parent RUN_PY_TEMP names. A junction on Windows, whose chmod
+        # does not follow one (Python 3.13, probed 2026-12-21), so there only POSIX's symlink shows the old harm.
+        runs = self.env["RUN_PY_TEMP"]
+        os.makedirs(runs)
+        outside = os.path.join(self.folder, "outside")
+        os.mkdir(outside)
+        with open(os.path.join(outside, "kept"), "w") as f:
+            f.write("kept")
+        two_days_ago = time.time() - 2 * 24 * 3600
+        os.utime(outside, (two_days_ago, two_days_ago))
+        os.chmod(outside, stat.S_IREAD | stat.S_IEXEC)
+        self.addCleanup(os.chmod, outside, stat.S_IRWXU)
+        link = os.path.join(runs, "run-linked00")
+        if sys.platform == "win32":
+            made = subprocess.run(["cmd", "/c", "mklink", "/J", link, outside], capture_output=True, text=True)
+            self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+            unlink = os.rmdir
+        else:
+            os.symlink(outside, link)
+            unlink = os.unlink
+        # Why the link goes first: the cleanup then never walks into what it points at.
+        self.addCleanup(lambda: os.path.lexists(link) and unlink(link))
+        write_fixture(self.folder, ["test_green.py"])
+        p = run(RUNNER, "-s", self.folder, "-p", "test_green.py", env=self.env, timeout=120)
+        self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
+        self.assertTrue(os.path.lexists(link), "the link stays")
+        self.assertEqual(os.listdir(outside), ["kept"])
+        self.assertFalse(os.stat(outside).st_mode & stat.S_IWRITE, "the folder it points at is still read-only")
+
+    def test_a_run_that_cannot_lock_its_run_folder_says_so_and_runs_nothing(self):
+        # PR #479 review: a run that went on without its folder's lock would look dead to the next run's sweep, which
+        # would remove its files under it. Here every lock is refused, as when another process already holds it.
+        refused = textwrap.dedent("""
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            import run
+            run.take = lambda fd: False
+            sys.exit(run.main(sys.argv[2:]))
+        """)
+        write_fixture(self.folder, ["test_green.py"])
+        p = run("-c", refused, TESTS, "-s", self.folder, "-p", "test_green.py", env=self.env, timeout=120)
+        self.assertNotEqual(p.returncode, 0, p.stderr)
+        self.assertIsNone(summary(p.stderr)[0], p.stderr)
+        self.assertIn("run.lock", p.stderr)
+        self.assertEqual(os.listdir(self.env["RUN_PY_TEMP"]), [], p.stderr)
 
     def compare_with_discover(self, names, *args):
         write_fixture(self.folder, names)
