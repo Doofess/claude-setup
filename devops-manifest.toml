@@ -56,6 +56,7 @@ decided = "#75, #78, #317, #326, #345, #341, #455"
 [feature.agent-lead]
 name = "claude-setup's lead agent"
 status = "shipped"
+spec = "#480"
 area = "skill-writer"
 does = "claude-setup's own team lead as a lead agent: .claude/agents/claude-setup.md (main session only, started by `lead`, outside the 10-agent roster, the one agent file with the Agent tool, no guard) and .claude/claude-setup-settings.json, which `lead` passes as --settings and which holds what .claude/settings.json held but for user level's keys (the worktree base at head, the project trims), with the user-level pre-merge-review off while it overlaps the lead plugin's; the gate is the lead plugin's own hook. .claude/settings.json is deleted, so a plain session here loads user level alone."
 needs = ["feature:installer-lead-launcher", "feature:plugin-lead", "feature:project-plugin"]
@@ -116,6 +117,7 @@ decided = "#75, #78, #103, #345"
 [feature.agent-statusbar-dev]
 name = "statusbar-dev builder"
 status = "removed"
+spec = "#480"
 area = "skill-writer"
 does = "The roster's Sonnet high builder for statusbar.py and its tests, in a worktree of its own per ticket; it preloaded Matt's tdd. Retired with statusbar.py (#326): .claude/agents/statusbar-dev.md is deleted and the roster stands at 10."
 decided = "#75, #78, #317, #326"
@@ -246,6 +248,7 @@ decided = "#75, #124, #129, #276, #361, #390, #432"
 [feature.claude-md-ticket-routing]
 name = "Ticket routing"
 status = "shipped"
+spec = "#480"
 area = "skill-writer"
 does = "Each ticket stays inside one builder's area, its title starting with that area; a slice that crosses areas becomes one ticket per area joined by Blocked by edges, the last carrying the end-to-end check; a file no builder owns routes by NO_BUILDER in tests/test_roster.py; research is no ticket."
 needs = ["feature:claude-md-agent-skills-block"]
@@ -254,6 +257,7 @@ decided = "#120, #122"
 [feature.devops-manifest]
 name = "claude-setup's DevOps manifest"
 status = "shipped"
+spec = "#480"
 area = "skill-writer"
 does = "This repo's own DevOps manifest:devops-manifest.toml at the root, one [feature.<id>] table per feature of every builder's area, checked against devops-manifest.schema.json by tests/test_devops_manifest.py with the standard library only, and named in CLAUDE.md, so the global rule binds here."
 needs = ["feature:global-rule-devops-manifest", "Python 3.11 or later for its test (tomllib)"]
@@ -339,6 +343,7 @@ decided = "#23, #68, #317, #334, #343"
 [feature.docs-readme-roster]
 name = "README: the lead and the roster"
 status = "shipped"
+spec = "#480"
 area = "docs-writer"
 does = "The README's section on the lead agent's toolset and the 10-agent roster table (job, model and effort, what each loads, project plugin skills by their `setup:` names), with the per-project recipe (agent file, lead settings file, project plugin), kept in line with the agent files and CLAUDE.md's roster."
 needs = ["feature:docs-readme", "feature:agent-docs-writer"]
@@ -570,6 +575,7 @@ replaced_by = "feature:installer-theme-mapping"
 [feature.installer-clone-plugin-dirs-cleanup]
 name = "Installer clone plugin dirs cleanup"
 status = "shipped"
+spec = "#480"
 area = "installer-dev"
 does = "Step 4's Remove-ClonePluginDirs drops each env.CLAUDE_CODE_PLUGIN_DIRS entry that is a folder in a mods folder of the clone's main checkout or a worktree under it, and each folder in a mods folder anywhere with the mod's retired folder name (an older clone's), keeping the PC's other entries and dropping the variable when none is left, so no stale folder copy wins over the better-tui the user installed; since #418 the installer's only step on better-tui, which it neither installs nor updates."
 decided = "#336, #370, #418; split out by #409 (the owner's Q32, 2026-12-19: the installer keeps its cleanups of what older installs left, which change nothing a user chose)"
@@ -752,6 +758,7 @@ decided = "#17, #92, #250, #317, #324, #470"
 [feature.installer-no-nerd-font]
 name = "Installer no-Nerd-Font switch"
 status = "removed"
+spec = "#480"
 area = "installer-dev"
 does = "Writes SESSION_CARDS_NO_NERD_FONT=1 into the settings env while the PC has no Nerd Font and removes it once one is installed, with a check row. Built (#324): Set-NoNerdFontEnv in step 6b, after the font step and under -SkipFont too (it overwrites another value with 1, and removes the key whatever its value), and Get-NoNerdFontRow's `No-Nerd-Font switch` row (1 with no Nerd Font, unset with one; env read in its exact case)."
 needs = ["feature:installer-terminal-nerd-font"]
@@ -990,6 +997,7 @@ decided = "#62, #75, #285 (the user's decision of 2026-12-13)"
 [feature.installer-terminal-colour-scheme]
 name = "Installer terminal colour scheme"
 status = "removed"
+spec = "#480"
 area = "installer-dev"
 does = "Sets Windows Terminal's default colour scheme to terminal/profile.json's Campbell and drops a colorScheme set on any profile, editing the JSONC so comments survive; -KeepScheme keeps the PC's. The `Terminal colour scheme` and `Terminal profile overrides` rows check it."
 decided = "#12, #17, #47, #317"
@@ -1633,7 +1641,8 @@ decided = "#45, #75"
 
 [feature.skill-live-check-frozen-copy]
 name = "Live checks on a frozen copy"
-status = "planned"
+status = "being removed"
+spec = "#480"
 area = "skill-writer"
 does = "A live check loads a frozen copy of the commit the builder reported (a detached worktree at that commit, or a copy of the mod in a scratch folder), through capture.ps1 and a --settings file for the owner's own window, so the builder's later edits never reload the mod under check. The copy, loaded by folder, replaces the installed better-tui in that window alone (#341)."
 needs = ["feature:skill-live-check-capture"]
