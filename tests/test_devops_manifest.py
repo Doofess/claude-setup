@@ -20,6 +20,10 @@ MANIFEST = os.path.join(ROOT, "devops-manifest.toml")
 SCHEMA = os.path.join(ROOT, "devops-manifest.schema.json")
 DIRECTIVE = "#:schema ./devops-manifest.schema.json"  # Taplo checks the file against the schema it names here
 HEADER = re.compile(r"^\[feature\.[a-z0-9-]+\]$")
+# Why: #487 took the mod's builder off the roster and so off the schema's areas, and #491 deletes the mod's entries,
+# still in that area until then (spec #480). The real manifest's check lets only their area through, and fails once no
+# entry is left in it, so #491 deletes this allowance with them.
+LEAVING_AREA = re.compile(r"^\$\.feature\.[a-z0-9-]+\.area: 'mod-dev' is not one of ")
 
 
 # The JSON Schema 2020-12 keywords the checker implements. Why a schema using any other fails: a keyword the checker
@@ -182,7 +186,10 @@ class DevopsManifestTest(unittest.TestCase):
         self.assertTrue(any(expected in p for p in found), "no %r in %r" % (expected, found))
 
     def test_the_manifest_keeps_the_format(self):
-        self.assertEqual(problems(MANIFEST), [])
+        found = problems(MANIFEST)
+        leaving = [p for p in found if LEAVING_AREA.match(p)]
+        self.assertTrue(leaving, "no entry is left in the leaving area: delete LEAVING_AREA and this allowance (#491)")
+        self.assertEqual([p for p in found if p not in leaving], [])
 
     def test_claude_md_names_the_manifests_path(self):
         # Why: the global rules' `## DevOps manifest` binds a session only where the project's CLAUDE.md names the path.
@@ -200,7 +207,8 @@ class DevopsManifestTest(unittest.TestCase):
         # #250 decisions 1 and 2, each broken in GOOD in one way.
         for old, new, expected in (
             ('status = "shipped"', 'status = "done"', "$.feature.beta.status: 'done' is not one of"),
-            ('area = "mod-dev"', 'area = "merger"', "$.feature.delta.area: 'merger' is not one of"),
+            ('area = "installer-dev"\ndoes = "Does delta."', 'area = "merger"\ndoes = "Does delta."',
+             "$.feature.delta.area: 'merger' is not one of"),
             ("[feature.gamma]", "[feature.Gamma]", "$.feature key 'Gamma': 'Gamma' does not match"),
             ('does = "Will do gamma."', 'does = "Will do gamma."\nowner = "x"', "$.feature.gamma.owner: not allowed"),
             ('spec = "#261"\n', "", "$.feature.alpha: missing required 'spec'"),  # being built
@@ -306,7 +314,7 @@ replaced_by = "feature:beta"
 name = "Delta"
 status = "being removed"
 spec = "#262"
-area = "mod-dev"
+area = "installer-dev"
 does = "Does delta."
 decided = "#2"
 

@@ -171,19 +171,4 @@ When a capture shows the folder-trust prompt, the folder is not trusted yet. Sto
 
 `.claude/plugin/skills/live-check/engine.ps1 [-Pattern <regex>] [-Types]`
 
-Prints the running version (`claude --version`), the binary path and the matching `claude-code.d.ts`. `-Pattern` searches the binary (ripgrep if present, else .NET regex; 80 characters of context, 20 matches); `-Types` prints the d.ts. Check `RenderComponent` in the current d.ts before telling the user a surface cannot be replaced; answers change between builds.
-
-## Engine surfaces a mod cannot change (2.1.310)
-
-The agent list under the prompt is no longer among them: on 2.1.310 it was not a `ui.render` surface, and on 2.1.332 it is, as `AgentRow` (read from the d.ts on 2026-11-30, not yet drawn by a probe mod).
-
-- Typed slash commands: the engine draws its own grey echo row whatever the hook returns.
-- `PromptHint`'s `hint` omits the mode label drawn before it on the same row (`bypass permissions on` and so on; widths: default 0, acceptEdits 21, auto 18, bypass 27, dontAsk 18, plan 17). The mode is on no event; a mod reads it live with `$.state.get({ plugin: 'engine', key: 'mode' })` while it draws, which redraws the line on Shift+Tab (2.1.346).
-- "1 shell still running" on the turn-end line is the engine's live count of background tasks, read from its store, not a `TurnDuration` prop. The mod draws its own copy: a shell's end reaches it as `prompt.submit` with origin `task-notification` and `<task-id>` in the text.
-- `PromptHint` pills (`1 shell`, monitors, agents) are clickable only while the hook keeps the engine's line: return `next(e)` with `tail` set. A rewritten `hint` or a tree of the hook's own turns them into plain text; a hook's own `Button` running `$.command.run({ command: 'tasks' })` opens the same list at once when idle, but mid-turn the run is queued (`Prompt from the <mod> plugin › /tasks`) until the turn ends. The engine's pill is `inverse` only while hovered or selected. The engine puts its own ` · ` in front of `tail` and collapses its spaces. Pills are drawn in the theme's `background` colour.
-- `CommandOutput` fires only for a system `local_command` row with `commandRun` and non-empty text (`local` commands, and `local-jsx` ones that finish with `display: "system"`). Never for:
-  - the other `local-jsx` commands (`/model`, `/effort`, `/mcp`, `/plugin`, `/theme`, `/login`, `/advisor`), which keep their result as a user row `<local-command-stdout>…` that raises neither `CommandOutput` nor `UserMessage` (probed with a logging mod on a resumed transcript);
-  - `/clear` (empty output);
-  - skills (no output row);
-  - a fullscreen dialog closed with Esc, whose "… dismissed" result leaves no row.
-- To sort commands, read the transcripts: a result stored as `type: system` with `commandRun` gets a card, one stored as `type: user` does not.
+Prints the running version (`claude --version`), the binary path and the matching `claude-code.d.ts`. `-Pattern` searches the binary (ripgrep if present, else .NET regex; 80 characters of context, 20 matches); `-Types` prints the d.ts. Answers change between builds.
