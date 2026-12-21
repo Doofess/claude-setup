@@ -71,7 +71,7 @@ Claude Code itself, as the program this setup builds on and probes.
 _Avoid_: harness, client
 
 **Engine fact**:
-A claim about how the engine behaves, settled from its installed binary or its mod API types, and tied to the version it was found in.
+A claim about how the engine behaves, settled from its installed binary or the plugin-authoring types its bundled skills carry (`claude-code.d.ts`), and tied to the version it was found in.
 
 **Marketplace**:
 Where Claude Code plugins come from: a catalogue a plugin is added from and installed through, as Matt's plugin comes from the official marketplace, `claude-plugins-official`.
