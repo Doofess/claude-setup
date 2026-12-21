@@ -73,6 +73,18 @@ _Avoid_: harness, client
 **Engine fact**:
 A claim about how the engine behaves, settled from its installed binary or its mod API types, and tied to the version it was found in.
 
+**Marketplace**:
+Where Claude Code plugins come from: a catalogue a plugin is added from and installed through, as Matt's plugin comes from the official marketplace, `claude-plugins-official`.
+_Avoid_: store, registry
+
+**Release**:
+What the lead plugin's release check counts: a plugin whose files changed in a pull request gets its `version` raised, since users get a change only through a new version.
+_Avoid_: build, deploy
+
+**Mod**:
+A plugin that changes Claude Code's own interface through its mod API; better-tui, the owner's, lives in its own repository, Doofess/better-tui.
+_Avoid_: plugin (a mod is loaded as one, but most plugins change no interface)
+
 ### The global layer
 
 **Global layer**:
