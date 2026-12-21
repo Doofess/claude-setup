@@ -305,21 +305,6 @@ class InstallerTest(unittest.TestCase):
         for fn in ("Remove-DroppedSkillOverrides", "Save-SkillOverrides"):
             self.assertNotIn(fn, tail)
 
-    def test_nothing_in_the_installer_or_its_tests_names_the_mods_folder(self):
-        # #336: they name the mod by its plugin id alone, never by the folder it is built in, which a rename
-        # changes. Each folder in mods/ is looked for as a path in any spelling, so this test names none either. The
-        # mod's retired folder name, held bare as data for its retirement (RETIRED_MOD, Remove-ClonePluginDirs), is no
-        # path and passes. #489 (spec #480): the mod moved to Doofess/better-tui, so mods/ may hold no folder, or be gone.
-        mods = os.path.join(ROOT, "mods")
-        names = [n for n in os.listdir(mods) if os.path.isdir(os.path.join(mods, n))] if os.path.isdir(mods) else []
-        files =["install.ps1", "shell_matrix.py"] + [
-            os.path.join("tests", "test_%s.py" % m) for m in ("install", "template", "shell_matrix", "launchers")]
-        for name in names:
-            folder = re.compile(r"""mods(?:[\\/]+|["'],\s*["'])%s\b""" % re.escape(name), re.IGNORECASE)
-            for path in files:
-                if os.path.exists(os.path.join(ROOT, path)):
-                    self.assertEqual(folder.findall(read(path)), [], path)
-
     def test_the_settings_step_takes_the_clones_mod_folders_out_of_the_plugin_dirs(self):
         # #336: after the merge, before settings.json is written (ClonePluginDirsTest); -Check never calls it.
         text = read("install.ps1")
@@ -8184,8 +8169,9 @@ class ModBarInstallStaticTest(unittest.TestCase):
 
 
 # The bare name of the folder the mod was loaded from before it became better-tui@rotemgrinhut: data for its
-# retirement (Remove-ClonePluginDirs), not the mod's folder now, so the folder-name guard
-# (test_nothing_in_the_installer_or_its_tests_names_the_mods_folder) passes it as a bare name.
+# retirement (Remove-ClonePluginDirs). #489 (spec #480) deleted the guard that no installer file or test named the
+# clone's mods/ folders: the mod moved to Doofess/better-tui with them, so there is no folder left to rename, and the
+# tests below prove the cleanup takes any folder in a mods folder (any-mod, other-mod), never one it names.
 RETIRED_MOD = "session-cards"
 
 
@@ -8193,8 +8179,8 @@ class ClonePluginDirsBase:
     """#336 (spec #334): better-tui loads from its marketplace install, and a folder of the same plugin name in
     env.CLAUDE_CODE_PLUGIN_DIRS would win over that copy (2.1.347), so the install takes the clone's mod folder, and each
     worktree's, out of the variable, from the clone or a worktree alike, and an older clone's folder of the mod's retired
-    name (RETIRED_MOD). The PC's other entries stay. No test names the mod's own folder: any folder in the clone's mods/
-    is one."""
+    name (RETIRED_MOD). The PC's other entries stay. Any folder in the clone's mods/ is one, so no test names the mod's
+    own folder."""
 
     @classmethod
     def setUpClass(cls):
