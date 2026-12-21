@@ -18,6 +18,8 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(ROOT, "tests")
 RUNNER = os.path.join(TESTS, "run.py")
+# The checkout's own copy of the lead plugin's lock command, which a test names in place of the installed one.
+MACHINE_LOCK = os.path.join(ROOT, "plugins", "lead", "scripts", "machine_lock.py")
 # The runner as a module, for its constants: loaded by path, as this file runs both as tests.test_runner and as
 # discover's test_runner.
 _spec = importlib.util.spec_from_file_location("suite_runner", RUNNER)
@@ -220,8 +222,10 @@ def progress_lines(err):
 
 def private(folder):
     """An environment whose whole runs take a lock in `folder`, so a test never waits on a real whole run on this PC
-    (#282), and whose runs keep their run folders in `folder`'s `runs`, so a test never sweeps the real ones (#476)."""
-    return dict(os.environ, RUN_PY_LOCK=os.path.join(folder, "suite.lock"), RUN_PY_TEMP=os.path.join(folder, "runs"))
+    (#282), and the lead plugin's machine-wide lock there too, so it never waits on a real merge or install (#487), and
+    whose runs keep their run folders in `folder`'s `runs`, so a test never sweeps the real ones (#476)."""
+    return dict(os.environ, RUN_PY_LOCK=os.path.join(folder, "suite.lock"), RUN_PY_TEMP=os.path.join(folder, "runs"),
+                LEAD_MACHINE_LOCK=os.path.join(folder, "machine.lock"))
 
 
 def run(*args, cwd=ROOT, env=None, timeout=300):
@@ -492,6 +496,93 @@ class RunnerTest(unittest.TestCase):
         p = run(RUNNER, "-s", outer, "-p", "test_nests.py", env=env, timeout=180)
         self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
         self.assertEqual(holder.wait(timeout=120), 0)
+
+    def hold_the_machine_lock(self, env):
+        """The lead plugin's lock command, the checkout's copy, holding its lock (env's LEAD_MACHINE_LOCK) until `go` is
+        written beside the command it runs; the command's process and `go`."""
+        folder = os.path.join(self.folder, "machine")
+        started, go = os.path.join(folder, "started"), os.path.join(folder, "go")
+        write(folder, "hold.py", """
+            import os, time
+
+            open(%r, "w").close()
+            for _ in range(1200):
+                if os.path.exists(%r):
+                    break
+                time.sleep(0.1)
+        """ % (started, go))
+        holder = subprocess.Popen([sys.executable, "-I", "-S", MACHINE_LOCK, sys.executable, os.path.join(folder, "hold.py")],
+                                  env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def release():
+            open(go, "w").close()
+            holder.wait(timeout=120)
+
+        self.addCleanup(release)
+        for _ in range(600):
+            if os.path.exists(started):
+                return holder, go
+            if holder.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.fail("the lock command never started its command")
+
+    def test_a_whole_run_waits_for_the_lead_plugins_machine_lock_and_says_who_holds_it(self):
+        # #487 (the owner, 2026-12-21; spec #480 story 34): Doofess/better-tui's `npm test` runs under the lead plugin's
+        # machine-wide lock, as a merge to main and an install do, so a whole run here takes it too and the two suites
+        # never overlap on one PC. The second run's test passes only if it runs after the holder was released.
+        env = dict(self.env, RUN_PY_MACHINE_LOCK_SCRIPT=MACHINE_LOCK)
+        holder, go = self.hold_the_machine_lock(env)
+        second = os.path.join(self.folder, "second")
+        write(second, "test_after.py", """
+            import os, unittest
+
+            class AfterTest(unittest.TestCase):
+                def test_runs_after_the_machine_lock_was_released(self):
+                    self.assertTrue(os.path.exists(%r))
+        """ % go)
+        p = subprocess.Popen([sys.executable, RUNNER, "-s", second, "-j", "1"], cwd=ROOT, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            said = p.stderr.readline()
+            self.assertIsNone(p.poll(), said)
+            open(go, "w").close()
+            out, err = p.communicate(timeout=120)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+        self.assertIn("waiting", said)
+        self.assertIn("machine-wide lock", said)
+        self.assertIn("pid %d" % holder.pid, said)
+        self.assertEqual(summary(out + err), ("1", "OK"), said + err)
+
+    def test_a_whole_run_under_the_machine_lock_goes_on(self):
+        # #487: a gated merge or an install holds the lock and may run the suite inside it, which would otherwise wait
+        # forever on its own caller; the lock command names its lock in LEAD_MACHINE_LOCK_HELD for its command.
+        env = dict(self.env, RUN_PY_MACHINE_LOCK_SCRIPT=MACHINE_LOCK)
+        write_fixture(self.folder, ["test_green.py"])
+        try:
+            p = run("-I", "-S", MACHINE_LOCK, sys.executable, RUNNER, "-s", self.folder, env=env, timeout=120)
+        except subprocess.TimeoutExpired:
+            self.fail("the run waited on the lock its own caller holds")
+        self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
+
+    def test_a_one_file_run_and_a_run_without_the_lead_plugins_copy_go_on_while_the_machine_lock_is_held(self):
+        # #487: a -p run takes no whole-run lock, so no machine lock either; and where the lead plugin's copy is absent
+        # (a PC with no install), a whole run takes only its own lock, as before.
+        holder, go = self.hold_the_machine_lock(self.env)
+        write_fixture(self.folder, ["test_green.py"])
+        absent = os.path.join(self.folder, "no install", "machine_lock.py")
+        for args, script in ((["-p", "test_green.py"], MACHINE_LOCK), ([], absent)):
+            with self.subTest(args=args, script=script):
+                env = dict(self.env, RUN_PY_MACHINE_LOCK_SCRIPT=script)
+                try:
+                    p = run(RUNNER, "-s", self.folder, *args, env=env, timeout=60)
+                except subprocess.TimeoutExpired:
+                    self.fail("the run waited on the machine lock")
+                self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
+                self.assertNotIn("waiting", p.stderr)
+        self.assertIsNone(holder.poll(), "the holder let go of the lock early")
 
     def test_the_default_worker_count_is_three_eighths_of_the_cpus_and_j_overrides_it(self):
         # #345, the owner's Q149: a whole run with one worker per CPU drove this 32-CPU PC to 100%; #449: so did the CPU

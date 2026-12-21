@@ -8,8 +8,9 @@ and exit code at the end, its counts line followed by a line naming each test th
     python tests/run.py -p test_install.py   one file's tests (a glob, as discover's -p)
     python tests/run.py --list     the test ids, one per line, without running them
 
-A run without -p or --list is a whole run: before it finds the tests it takes this PC's
-whole-run lock, a file in the temp folder (RUN_PY_LOCK names another), and while another whole run holds it, it waits,
+A run without -p or --list is a whole run: before it finds the tests it takes the lead plugin's machine-wide lock,
+where the installed lead plugin has its lock command (RUN_PY_MACHINE_LOCK_SCRIPT names another copy), then this PC's
+whole-run lock, a file in the temp folder (RUN_PY_LOCK names another), and while another holds either, it waits,
 saying so each minute.
 
 Every run keeps its temp files in a run folder of its own under %TEMP%\\claude\\claude-setup-tests (RUN_PY_TEMP names
@@ -19,6 +20,7 @@ the run folders there that killed runs left, once a day old.
 import argparse
 import contextlib
 import errno
+import importlib.util
 import multiprocessing
 import os
 import re
@@ -63,6 +65,12 @@ LOCK = os.path.join(tempfile.gettempdir(), "claude-setup-run-py.lock")
 HOLDER = 1024
 HELD = "RUN_PY_LOCK_HELD"  # the lock a run's ancestor holds
 WAIT_LINE = 60  # seconds between the lines a waiting run prints
+# Why a whole run takes the lead plugin's machine-wide lock too: Doofess/better-tui's `npm test` runs under it, as a
+# merge to main and an install do, so the two repositories' suites never overlap on one PC (#487, the owner's decision
+# of 2026-12-21; spec #480 story 34). Its lock command is the one source of its file, its holder byte and its HELD
+# variable, so the run loads it by path; a PC with no lead plugin installed runs with the whole-run lock alone.
+MACHINE_LOCK_SCRIPT = os.path.join(os.path.expanduser("~"), ".claude", "claude-setup-plugins", "lead", "scripts",
+                                   "machine_lock.py")
 # Why a run keeps its temp files under this parent: random-named test folders directly under %TEMP% were 70% of
 # Defender's scan time on the dev PC, and %TEMP% had grown to 69 GB (#476, wiki desktop-health-2026-12). Temp\claude is
 # Claude Code's own temp folder, which that PC's Defender skips; under the temp folder it is the same profile-relative
@@ -340,49 +348,85 @@ def run_temp():
         remove(folder)
 
 
+class Lock(NamedTuple):
+    """A PC-wide lock as a whole run holds it: its file, the variable naming it for the holder's children, the text
+    before the locked byte, the take and release of that byte, and what a waiting run calls its holder."""
+
+    path: str
+    held: str
+    holder_bytes: int
+    take: object
+    release: object
+    what: str
+
+
+def machine_lock():
+    """The lead plugin's machine-wide lock as its lock command defines it, or None where that command is absent."""
+    script = os.path.abspath(os.environ.get("RUN_PY_MACHINE_LOCK_SCRIPT") or MACHINE_LOCK_SCRIPT)
+    if not os.path.isfile(script):
+        return None
+    spec = importlib.util.spec_from_file_location("lead_machine_lock", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    # The lock command's own choice of file: LEAD_MACHINE_LOCK, else its default in the temp folder this run started in.
+    path = os.path.abspath(os.environ.get("LEAD_MACHINE_LOCK") or module.LOCK)
+    return Lock(path, module.HELD, module.HOLDER_BYTES, module.take, module.unlock,
+                "the command that holds this PC's machine-wide lock")
+
+
 @contextlib.contextmanager
-def whole_run(folder, clock):
-    """Hold this PC's whole-run lock for the block. A run that has to wait says so on stderr, and for whom, then again
-    each minute with the time waited."""
-    path = lock_path()
-    # Why: a test that runs the runner runs inside a whole run, so it would wait forever on its parent's lock. The
-    # holder names its lock in its environment, which its workers and their subprocesses inherit.
-    if os.environ.get(HELD) == path:
+def holding(lock, folder, clock):
+    """Hold `lock` for the block. A run that has to wait says so on stderr, and for whom, then again each minute with
+    the time waited."""
+    # Why: a test that runs the runner runs inside a whole run, so it would wait forever on its parent's lock, and a
+    # merge or install under the machine lock may run the suite. The holder names its lock in its environment, which
+    # its children inherit.
+    if os.environ.get(lock.held) == lock.path:
         yield
         return
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    fd = os.open(lock.path, os.O_RDWR | os.O_CREAT, 0o666)
     try:
         start = said = None
-        while not take(fd):
+        while not lock.take(fd):
             now = clock()
             # Why said again each minute, with no give-up: a whole run takes minutes and a queue of them more, so only
             # the agent can tell a hung holder, and the repeated line is what it sees (PR #283 review).
             if said is None or now - said >= WAIT_LINE:
                 os.lseek(fd, 0, os.SEEK_SET)
-                who = os.read(fd, HOLDER).decode("utf-8", "replace").strip() or "a run that has not said who it is"
+                who = os.read(fd, lock.holder_bytes).decode("utf-8", "replace").strip() or "one that has not said who it is"
                 if said is None:
                     start, wait = now, "waiting"
                 else:
                     wait = "still waiting, %d min so far," % ((now - start) // 60)
-                print("run.py: %s for the whole run that holds this PC's lock to end: %s (lock: %s)" % (wait, who, path),
+                print("run.py: %s for %s to end: %s (lock: %s)" % (wait, lock.what, who, lock.path),
                       file=sys.stderr, flush=True)
                 said = now
             time.sleep(0.5)
         holder = "pid %d, %s, since %s" % (os.getpid(), folder, time.strftime("%H:%M"))
         os.lseek(fd, 0, os.SEEK_SET)
-        os.write(fd, holder.encode("utf-8")[:HOLDER].ljust(HOLDER))
-        before = os.environ.get(HELD)
-        os.environ[HELD] = path
+        os.write(fd, holder.encode("utf-8")[:lock.holder_bytes].ljust(lock.holder_bytes))
+        before = os.environ.get(lock.held)
+        os.environ[lock.held] = lock.path
         try:
             yield
         finally:
             if before is None:
-                del os.environ[HELD]
+                del os.environ[lock.held]
             else:
-                os.environ[HELD] = before
-            release(fd)
+                os.environ[lock.held] = before
+            lock.release(fd)
     finally:
         os.close(fd)
+
+
+@contextlib.contextmanager
+def whole_run(folder, clock):
+    """Hold the lead plugin's machine-wide lock, where it is installed, then this PC's whole-run lock, for the block."""
+    # Why the machine lock first: every holder of both takes them in this order, so two runs never wait on each other.
+    machine = machine_lock()
+    own = Lock(lock_path(), HELD, HOLDER, take, release, "the whole run that holds this PC's lock")
+    with holding(machine, folder, clock) if machine else contextlib.nullcontext(), holding(own, folder, clock):
+        yield
 
 
 def main(argv=None, clock=time.monotonic):
