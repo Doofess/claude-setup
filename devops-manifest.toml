@@ -361,9 +361,9 @@ name = "Terminal profile note"
 status = "shipped"
 spec = "#480"
 area = "docs-writer"
-does = "terminal/README.md, two lines on the terminal/ folder: vscode-retired.json, the Campbell colours earlier installs set in VS Code's terminal, which an install takes back; that no install sets a font, cell height, colour scheme or contrast ratio in Windows Terminal or VS Code since #418, one an earlier install set staying; and that better-tui, the user's own install (its own repository, Doofess/better-tui, since #480), draws icons only where it recognises a Nerd Font in the font setting."
-needs = ["feature:session-cards-nerd-font-detection", "feature:installer-vscode-retired-colours"]
-decided = "#17, #317, #324, #334, #418"
+does = "terminal/README.md, two lines on the terminal/ folder: vscode-retired.json, the Campbell colours earlier installs set in VS Code's terminal, which an install takes back; that no install sets a font, cell height, colour scheme or contrast ratio in Windows Terminal or VS Code since #418, one an earlier install set staying; and that better-tui, the user's own install, lives in its own repository, Doofess/better-tui (since #480)."
+needs = ["feature:installer-vscode-retired-colours"]
+decided = "#17, #317, #324, #334, #418, #490"
 
 [feature.global-rule-devops-manifest]
 name = "Global rule: the DevOps manifest"
