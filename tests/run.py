@@ -7,9 +7,8 @@ and exit code at the end, its counts line followed by a line naming each test th
     python tests/run.py -s <dir>   another folder's tests
     python tests/run.py -p test_install.py   one file's tests (a glob, as discover's -p)
     python tests/run.py --list     the test ids, one per line, without running them
-    python tests/run.py --mod      the mod suite: `claude plugin test` on each mod in mods/, its own report last
 
-A run without -p or --list is a whole run, and so is a --mod run: before it finds the tests it takes this PC's
+A run without -p or --list is a whole run: before it finds the tests it takes this PC's
 whole-run lock, a file in the temp folder (RUN_PY_LOCK names another), and while another whole run holds it, it waits,
 saying so each minute.
 
@@ -25,7 +24,6 @@ import os
 import re
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 import time
@@ -41,8 +39,6 @@ else:
     import fcntl
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Each folder here with a plugin manifest is a mod, so a renamed or added mod needs no change here.
-MODS = os.path.join(os.path.dirname(HERE), "mods")
 # Why: ProcessPoolExecutor refuses more than 61 workers on Windows (a WaitForMultipleObjects limit).
 WINDOWS_MAX_WORKERS = 61 if sys.platform == "win32" else 1 << 16
 # Why: one class of a few slow tests (the installer's, each a PowerShell run) set the floor of a whole run, so a class
@@ -61,8 +57,7 @@ RETRIES = 3
 # one every 15 s still shows a backgrounded run's output file moving (#281).
 PROGRESS = 15
 # Why one whole run at a time on a PC: four or five agents' whole runs at once failed timing tests that passed alone
-# (#282, wiki SIM 0031), and the mod suite timed out beside them (#345), so its run takes the same lock. An OS file
-# lock, so a holder that crashes or is ended frees it; the file itself stays.
+# (#282, wiki SIM 0031). An OS file lock, so a holder that crashes or is ended frees it; the file itself stays.
 LOCK = os.path.join(tempfile.gettempdir(), "claude-setup-run-py.lock")
 # The holder's pid and folder sit before the locked byte, where a waiting run can read them.
 HOLDER = 1024
@@ -397,38 +392,13 @@ def main(argv=None, clock=time.monotonic):
                         help="worker processes (default: %s of the CPU count, rounded down, at least 1)" % SHARE)
     parser.add_argument("-p", "--pattern", help="the files to run, as discover's -p (default: test*.py, a whole run)")
     parser.add_argument("--list", action="store_true", help="print the test ids and run nothing")
-    parser.add_argument("--mod", action="store_true",
-                        help="the mod suite instead: `claude plugin test` on each mod in mods/, under the whole-run lock")
     args = parser.parse_args(argv)
-    if args.mod:
-        if args.start or args.pattern or args.list:
-            parser.error("--mod runs the mod suite alone: it takes no -s, -p or --list")
-        return mod_suite(clock)
     args.start = args.start or HERE
     # Why the lock comes before discovery: the workers find the tests again once the wait ends, so tests found before
     # a long wait could differ from theirs, and each unit's index would name another unit (PR #283 review).
     whole = args.pattern is None and not args.list
     with whole_run(os.path.abspath(args.start), clock) if whole else contextlib.nullcontext(), run_temp() as temp:
         return suite(args, clock, temp)
-
-
-def mod_suite(clock):
-    """`claude plugin test` on each mod under the whole-run lock, its output straight through, so its own counts line
-    ends the run; the first failing exit code, else 0."""
-    # Why shutil.which: it reads PATH in order with PATHEXT, as a shell does; CreateProcess alone finds only an .exe.
-    claude = shutil.which("claude")
-    if claude is None:
-        print("run.py: no claude on PATH, so the mod suite did not run", file=sys.stderr)
-        return 1
-    code = 0
-    # Why in a run folder: `claude plugin test` makes its claude-plugin-test-* folders in the temp folder TEMP names, and
-    # a killed one leaves them (#476).
-    with whole_run("the mod suite in " + MODS, clock), run_temp():
-        for mod in sorted(os.listdir(MODS)):
-            if os.path.isfile(os.path.join(MODS, mod, ".claude-plugin", "plugin.json")):
-                ended = subprocess.run([claude, "plugin", "test", os.path.join(MODS, mod)]).returncode
-                code = code or ended
-    return code
 
 
 def suite(args, clock, temp):

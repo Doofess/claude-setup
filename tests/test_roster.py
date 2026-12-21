@@ -1,5 +1,6 @@
-"""The roster contract: the 10 agent files in .claude/agents, as the user approved them on 2026-11-29 (ticket #78), less
-statusbar-dev, retired with statusbar.py (#326, spec #317).
+"""The roster contract: the 9 agent files in .claude/agents, as the user approved them on 2026-11-29 (ticket #78), less
+statusbar-dev, retired with statusbar.py (#326, spec #317), and less the mod's builder, which left with better-tui for
+its own repository (#487, spec #480).
 
 It pins promises, not wording: a name, a model, an allowlist, a preloaded skill that resolves, a guard that is wired
 and carries its reason. What each lever does on the engine was proven by live probes; this test keeps the files from
@@ -17,7 +18,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTS = os.path.join(ROOT, ".claude", "agents")
 HOOKS = os.path.join(ROOT, ".claude", "hooks")
 
-BUILDER_TOOLS = "Read, Edit, Write, Grep, Glob, Bash, Skill"
 SCOUT_TOOLS = "Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write"
 CHECK_EDIT = ("PostToolUse", "Edit|Write", "check_edit.py")
 BUILDER_GUARD = ("PreToolUse", "Bash|PowerShell", "git_guard.py builder")
@@ -41,8 +41,6 @@ LEAD_LAUNCH = "--agent %s --settings .claude/%s-settings.json --plugin-dir .clau
 # name: (model, effort, tools, preloaded skills, hooks as (event, matcher, script and arguments))
 # #286 (the owner, 2026-12-13): demo_guard.py is gone; a demo's stop through stop-demo.ps1 is an instruction now.
 ROSTER = {
-    # mod-dev hands live checks to the live-checker and engine questions to engine-scout (the user, 2026-11-30, #94).
-    "mod-dev": ("opus", "high", BUILDER_TOOLS, [TDD, "plugin-authoring"], [CHECK_EDIT, BUILDER_GUARD]),
     "installer-dev": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell", [TDD], [CHECK_EDIT, BUILDER_GUARD]),
     "skill-writer": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill",
                      [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD]),
@@ -58,15 +56,19 @@ ROSTER = {
     "merger": ("sonnet", "medium", "Read, Edit, Grep, Glob, Bash", [],
                [CHECK_EDIT, ("PreToolUse", "Bash|PowerShell", "git_guard.py merger")]),
 }
-# #326 (spec #317, "Roster"): statusbar-dev retired with statusbar.py; the bar's code is mod-dev's area.
-BUILDERS = ("mod-dev", "installer-dev", "skill-writer", "docs-writer")
-CODE_BUILDERS = BUILDERS[:3]
+# #326 (spec #317, "Roster"): statusbar-dev retired with statusbar.py. #487 (spec #480): the mod's builder left with
+# better-tui, which Doofess/better-tui builds now.
+BUILDERS = ("installer-dev", "skill-writer", "docs-writer")
+CODE_BUILDERS = BUILDERS[:2]
 SCOUTS = ("engine-scout", "platform-scout")
-# The agents that can run a live-check demo: two preload live-check, and two hold the Skill tool, which loads it as it
+# The agents that can run a live-check demo: two preload live-check, and one holds the Skill tool, which loads it as it
 # is model-invocable (#286, PR #288 review round 3).
-DEMO_RUNNERS = ("live-checker", "engine-scout", "skill-writer", "mod-dev")
+DEMO_RUNNERS = ("live-checker", "engine-scout", "skill-writer")
 # Tracked top-level entries no builder owns, each with why.
 NO_BUILDER = {
+    # #487 (spec #480): better-tui moved to Doofess/better-tui; #491 deletes both folders and, with them, these two lines.
+    "mods/": "the better-tui mod's old copy, which Doofess/better-tui builds now; #491 deletes it",
+    ".claude-plugin/": "the rotemgrinhut marketplace's old copy, which Doofess/better-tui serves now; #491 deletes it",
     "tests/": "a test goes with the code it tests (the runner itself is skill-writer's, in OWNED_FILES)",
     "GLOSSARY.md": "Matt's domain-modeling writes it, in the lead's grilling with the user (docs/agents/domain.md)",
     "LICENSE": "the user's own choice of licence",
@@ -80,18 +82,18 @@ OWNED_FILES = {
     "skill-writer": ("tests/run.py", "tests/test_runner.py"),
     "installer-dev": ("package.json", "package-lock.json", "biome.json", "ruff.toml"),
 }
-SKILL_TOOL = ("mod-dev", "skill-writer")
+SKILL_TOOL = ("skill-writer",)
 OMIT_CLAUDE_MD =("test-runner", "merger", "live-checker", "machine-checker")
 MAX_TURNS = {"live-checker": "60", "machine-checker": "40", "test-runner": "15", "merger": "40"}
 # Skills that live outside this repo: Claude Code's built-in one, and Matt Pocock's plugin under its qualified names.
-OUTSIDE_SKILLS = {"plugin-authoring", TDD, "mattpocock-skills:writing-for-agents"}
+OUTSIDE_SKILLS = {TDD, "mattpocock-skills:writing-for-agents"}
 # Every key a roster file may use. permissionMode, background and initialPrompt do nothing for a subagent here
 # (2.1.332); memory would hand a scout Write and Edit and keep a second memory beside the wiki.
 KEYS = {"name", "description", "model", "effort", "tools", "disallowedTools", "skills", "mcpServers", "hooks",
         "isolation", "maxTurns", "omitClaudeMd", "color"}
 # Each agent's colour, by role (the owner's decisions Q79 and Q81 on #326, 2026-12-14): the mod draws an agent row's name
 # in it (#331). Red stays unused, as the mod draws errors in red.
-COLOURS = {"mod-dev": "purple", "installer-dev": "orange", "skill-writer": "blue", "docs-writer": "green",
+COLOURS = {"installer-dev": "orange", "skill-writer": "blue", "docs-writer": "green",
            "engine-scout": "cyan", "platform-scout": "cyan", "live-checker": "yellow", "machine-checker": "yellow",
            "test-runner": "yellow", "merger": "pink"}
 # The eight values the engine takes (read from the docs and the 2.1.346 binary, wiki note of 2026-12-14); a typo fails
@@ -107,9 +109,6 @@ PLAYWRIGHT_TOOLS = {"browser_" + t for t in (
 BROWSER_JOB_TOOLS = {"browser_" + t for t in ("navigate", "resize", "wait_for", "snapshot", "take_screenshot", "close")}
 HOOK_COMMAND ='python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
 SUITE = "python tests/run.py"  # the whole Python suite, test classes in parallel (#91)
-# The mod suite's whole run, under the same lock as a whole Python run (#345), and mod-dev's quick unlocked run.
-MOD_SUITE = SUITE + " --mod"
-MOD_CYCLE = "claude plugin test mods/"
 # Each plugin claude-setup ships, by its folder (#289); `|| exit 1` stops at the first that fails.
 # #296: and the project plugin, .claude/plugin, validated beside them. #341 (spec #334): and the repo root first, which
 # validates the marketplace, .claude-plugin/marketplace.json.
@@ -212,8 +211,8 @@ class RosterTest(unittest.TestCase):
     def section(self, name, heading):
         return self.agents[name][1].split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
 
-    def test_the_roster_is_exactly_these_10_files(self):
-        self.assertEqual(len(ROSTER), 10)
+    def test_the_roster_is_exactly_these_9_files(self):
+        self.assertEqual(len(ROSTER), 9)
         self.assertEqual(sorted(os.listdir(AGENTS)), sorted(name + ".md" for name in (*ROSTER, LEAD)))
 
     def test_the_lead_agent_is_the_main_session_lead_starts_outside_the_roster(self):
@@ -522,8 +521,7 @@ class RosterTest(unittest.TestCase):
                     timeouts = [int(n) for n in re.findall(r"\btimeout\D{0,20}?(\d+)", line)]
                     self.assertTrue(timeouts, "%s names no timeout: %s" % (name, line))
                     self.assertGreaterEqual(min(timeouts), 600000, "%s: %s" % (name, line))
-                    # #345: the mod suite's whole run waits on the same lock, so it is timed as a whole run is.
-                    if "`%s`" % SUITE in line or "`%s`" % MOD_SUITE in line:
+                    if "`%s`" % SUITE in line:
                         runs += 1
                         continue
                     files += 1
@@ -531,7 +529,7 @@ class RosterTest(unittest.TestCase):
                     self.assertTrue(seconds, "%s states no measured time: %s" % (name, line))
                     if max(seconds) >= SUBAGENT_FOREGROUND_CAP_S:
                         self.assertIn("run_in_background", line, name)
-        self.assertGreaterEqual(runs, 6)  # the four builders, the test-runner and the merger
+        self.assertGreaterEqual(runs, 5)  # the three builders, the test-runner and the merger
         self.assertGreaterEqual(files, 2)
 
     def test_every_whole_suite_run_says_what_the_foreground_cap_does_in_one_shared_note(self):
@@ -547,7 +545,6 @@ class RosterTest(unittest.TestCase):
         for promise in ("counts line", "`Ran N tests`", "empty output", "one whole run of yours", "say so in the report"):
             self.assertIn(promise, note)
         self.assertRegex(note, r"`Ran N tests` [^:;]*`OK` or `FAILED`", "a failing run is a result too")
-        self.assertRegex(note, r"pass or fail count of `claude plugin test`", "a failing mod run is a result too")
 
     def suite_note(self):
         """The parenthetical note beside every whole-suite run, the same in each file that runs it."""
@@ -557,7 +554,7 @@ class RosterTest(unittest.TestCase):
                 note = re.search(r"`%s` \(([^)]*)\)" % re.escape(SUITE), line)
                 self.assertTrue(note, "%s: %s" % (name, line))
                 notes[name] = note.group(1)
-        self.assertGreaterEqual(len(notes), 6, notes)
+        self.assertGreaterEqual(len(notes), 5, notes)
         self.assertEqual(len(set(notes.values())), 1, notes)
         return next(iter(notes.values()))
 
@@ -675,18 +672,9 @@ class RosterTest(unittest.TestCase):
             self.assertEqual(self.agents[name][0].get("omitClaudeMd"), "true" if name in OMIT_CLAUDE_MD else None, name)
 
     def test_the_code_builders_share_one_ticket_loop(self):
-        # #239: mod-dev alone adds one indented line under its test step, the engine-event rule that
-        # test_mod_dev_fakes_an_engine_event_in_a_shape_it_cites pins; every other line is shared word for word.
-        def loop(name):
-            return self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
-
-        extra = re.search(r"\n4\. \*\*Red, then green\.\*\*[^\n]*(\n   [^\n]+)", loop("mod-dev"))
-        self.assertIsNotNone(extra, "mod-dev's engine-event line, indented 3 spaces under step 4, is missing")
-        self.assertTrue(extra.group(1).startswith("\n   A test that fakes an engine event "), extra.group(1))
-        shared = loop("mod-dev").replace(extra.group(1), "", 1)
-        for name in CODE_BUILDERS:
-            if name != "mod-dev":
-                self.assertEqual(loop(name), shared, name)
+        # #239: every line of the loop is shared word for word.
+        loops = {name: self.agents[name][1].split("\n## Ticket loop\n", 1)[1] for name in CODE_BUILDERS}
+        self.assertEqual(len(set(loops.values())), 1, list(loops))
 
     def test_every_builders_step_one_is_the_tracker_docs_read_with_comments_and_authors(self):
         # Why (#101, SIM 0006): a bare `gh issue view` in a shell with no TTY prints the body and no comments, so a
@@ -798,12 +786,7 @@ class RosterTest(unittest.TestCase):
             self.assertIn("worktree", report, name)
             self.assertEqual(body.count("needs a live check"), 1, name)
             self.assertNotIn("real window", report, name)  # the term's meaning lives in GLOSSARY.md (PR #125 review 2)
-        # #127 item 3 (the user, 2026-11-30): a change to how the bar or the mod looks gets the mark, a criterion or not,
-        # and the lead's Flow rule takes whatever carries it. The bar is the mod's since #326.
-        pitfalls = self.section("mod-dev", "Pitfalls")
-        mark = lines_with_text(pitfalls, "(step 9)")
-        self.assertEqual(len(mark), 1)
-        self.assertIn("a criterion or not", mark[0])
+        # #127 item 3 (the user, 2026-11-30): the lead's Flow rule takes whatever carries the mark, a criterion or not.
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             rule = lines_with_text(f.read(), '"needs a live check":')
         self.assertEqual(len(rule), 1)
@@ -850,21 +833,18 @@ class RosterTest(unittest.TestCase):
 
     def test_each_area_names_its_commands(self):
         suite = SUITE
-        validate = "claude plugin validate --strict mods/better-tui"  # #107: --strict fails on a type error
-        # #289: every folder under plugins/ (the lead plugin, the designer's), validated as the mod is, so a plugin
-        # added later needs no new command.
+        # #289: every folder under plugins/ (the lead plugin, the designer's), validated with --strict, which fails on a
+        # type error (#107), so a plugin added later needs no new command.
         plugins = PLUGINS_VALIDATE
         for name, commands in {
-            # #341: and the marketplace it owns, by the repo root.
-            "mod-dev": [suite, MOD_CYCLE, MOD_SUITE, validate, "`claude plugin validate --strict .`"],
             # #104: each cycle runs one class; a slow seam's whole file runs through the runner's pool.
             "installer-dev": [suite, "tests.test_install.ParseTest_powershell", "install.ps1 -Check",
                               "python -m unittest tests.test_install.<Class> -q", suite + " -p test_install.py"],
             "skill-writer": [suite, "python -m unittest tests.test_agent_hooks.<Class> -q",
                              suite + " -p test_agent_hooks.py", plugins],
             "docs-writer": [suite],
-            "test-runner": [suite, MOD_SUITE, validate, plugins],
-            "merger": [suite, MOD_SUITE, validate, plugins],  # #103 item 8: the merge commit's mod is type-checked too
+            "test-runner": [suite, plugins],
+            "merger": [suite, plugins],  # #103 item 8: the merge commit's plugins are type-checked too
             "live-checker": ["capture.ps1", "-NoStatusLine"],  # a docs picture is a demo window of the mod's bar (#326)
             "engine-scout": [".claude/plugin/skills/live-check/engine.ps1"],
             "machine-checker": ["install.ps1 -Check -Json"],
@@ -889,42 +869,6 @@ class RosterTest(unittest.TestCase):
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read()
             self.assertEqual([n for n in gone if n in text], [], os.path.relpath(path, ROOT))
-
-    def test_the_tests_rules_hold_better_tuis_release_rule(self):
-        # #341 (spec #334, Q103): users get a change only through a version bump, so the rule every builder reads names
-        # the file the version lives in, which resolves and holds one, and the bump for a fix and for a feature.
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            tests = f.read().split("\n## Tests\n", 1)[1].split("\n## ", 1)[0]
-        manifest = "mods/better-tui/.claude-plugin/plugin.json"
-        rule = lines_with_text(tests, "`%s`" % manifest)
-        self.assertEqual(len(rule), 1, tests)
-        for token in ("`version`", "patch for a fix", "minor for a feature", "`mods/better-tui/`", "ADR 0003"):
-            self.assertIn(token, rule[0])
-        with open(os.path.join(ROOT, manifest), encoding="utf-8") as f:
-            plugin = json.load(f)
-        self.assertRegex(plugin["version"], r"^\d+\.\d+\.\d+$")
-        # #400: Anthropic's plugin directory refuses a plugin with no licence in its own folder, so the manifest
-        # carries the repo's own, MIT.
-        self.assertEqual(plugin.get("license"), "MIT")
-        adr = [n for n in os.listdir(os.path.join(ROOT, "docs", "adr")) if n.startswith("0003-")]
-        self.assertEqual(len(adr), 1)
-
-    def test_every_whole_mod_suite_run_is_the_locked_one(self):
-        # #345 (wiki SIM 0031 attempt 3): the merger's mod suite timed out three runs in a row beside builders' whole
-        # Python runs, so a whole-suite step runs it under the runner's lock. Only mod-dev's per-cycle run stays plain,
-        # as a -p run does for Python.
-        for name in ROSTER:
-            for line in lines_with_text(self.agents[name][1], MOD_CYCLE):
-                self.assertEqual(name, "mod-dev", line)
-                self.assertIn("each cycle", line.lower())
-                self.assertNotIn(MOD_SUITE, line)
-        for name in ("mod-dev", "merger", "test-runner", "installer-dev", "skill-writer", "docs-writer"):
-            self.assertIn("`%s`" % MOD_SUITE, self.agents[name][1], name)
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            tests = f.read().split("\n## Tests\n", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("`%s`" % MOD_SUITE, tests)
-        for line in lines_with_text(tests, MOD_CYCLE):
-            self.assertIn("each cycle", line.lower())
 
     def test_every_claude_session_an_agent_starts_runs_outside_bypass(self):
         # #113 (SIM 0009 attempt 3): a `claude -p` from an agent's shell takes the user's bypass default and none of the
@@ -1036,29 +980,6 @@ class RosterTest(unittest.TestCase):
         self.assertIn("`plugins/designer/`", rows["skill-writer"])
         self.assertIn("`plugins/designer/`", global_layer)
 
-    def test_mod_dev_reads_the_surfaces_a_mod_cannot_change_before_it_builds(self):
-        # #98 item 7: #94 dropped mod-dev's live-check preload and with it the list of engine behaviours the d.ts cannot
-        # show, so a ticket for one got built around instead of reported. The pointer names a section that resolves.
-        line = next(line for line in self.section("mod-dev", "Pitfalls").splitlines() if "`.claude/plugin/skills/live-check/SKILL.md`" in line)
-        section = re.search(r'"([^"]+)"', line).group(1)
-        headings = [h for h in read_skill(LIVE_CHECK).splitlines() if h.startswith("## ")]
-        self.assertEqual(len([h for h in headings if h[3:].startswith(section)]), 1, section)
-        self.assertIn("report", line)
-
-    def test_mod_dev_fakes_an_engine_event_in_a_shape_it_cites(self):
-        # #239 (SIM 0040): a resume test faked a SendMessage resume as more turn.steps, but engine 2.1.337 raises
-        # agent.spawn again, so the test passed while the window failed. The rule sits at the step that writes the test
-        # and points at the d.ts, the binary and engine-scout, through a CLAUDE.md heading that resolves.
-        loop = self.agents["mod-dev"][1].split("\n## Ticket loop\n", 1)[1]
-        step = loop[loop.index("**Red, then green.**"):loop.index("**Docs.**")]
-        # Only `rg -a -b` prints the byte offset the citation needs; with no shape to cite, the builder stops (as at step 3).
-        for token in ("d.ts", "`rg -a -b`", "stop and report it as a question for engine-scout", "`## Engine facts`"):
-            self.assertIn(token, step, token)
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            facts = f.read().split("\n## Engine facts\n", 1)[1].split("\n## ", 1)[0]
-        for token in ("claude-code.d.ts", "`rg -a -b`"):
-            self.assertIn(token, facts, token)
-
     def test_every_test_module_is_a_code_builders_seam(self):
         # #103 (SIM 0006): #96 gave workflows/ to skill-writer but not tests/test_workflows.py, so a workflow ticket stopped
         # at step 3 to agree a seam that existed. A module named in a builder's seams or commands is one it may test at.
@@ -1068,7 +989,7 @@ class RosterTest(unittest.TestCase):
                 self.assertTrue(re.search(r"\b%s\b" % module[:-3], named), module)
 
     def test_a_code_builder_lists_its_own_agreed_new_test_module_under_its_standing_seams(self):
-        # #314 (SIM 0060): #238's mod-dev added tests/test_mod_glyphs.py and stopped at step 6, red on the pin above,
+        # #314 (SIM 0060): #238's builder added a test module and stopped at step 6, red on the pin above,
         # since .claude/agents/ is skill-writer's area. The seam line now stays in the ticket that adds the module
         # (decision 1), only for a module the brief or ticket names or the lead agreed (2), in the shared step 3 (3).
         for name in CODE_BUILDERS:

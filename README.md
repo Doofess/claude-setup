@@ -38,21 +38,20 @@ Setting up a new PC in full and daily use: [docs/manual.md](docs/manual.md).
 
 **claude-setup's own lead agent**, in this repo and installed nowhere else. Run `lead` in the clone (the main checkout) to start it:
 
-- The lead agent `.claude/agents/claude-setup.md` and its settings file `.claude/claude-setup-settings.json`: agent worktrees that start at the lead's HEAD, three project trims (`built-in-browser`, `chrome-browser`, `claude-api`), and the user-level `pre-merge-review` off while it overlaps the lead plugin's. It sits outside the 10-agent roster, and no `.claude/settings.json` is left, since none of it is a protection every session needs.
+- The lead agent `.claude/agents/claude-setup.md` and its settings file `.claude/claude-setup-settings.json`: agent worktrees that start at the lead's HEAD, three project trims (`built-in-browser`, `chrome-browser`, `claude-api`), and the user-level `pre-merge-review` off while it overlaps the lead plugin's. It sits outside the 9-agent roster, and no `.claude/settings.json` is left, since none of it is a protection every session needs.
 - The project plugin `setup` in `.claude/plugin/`: `setup:live-check` and `setup:setup-check`, which only the lead and its subagents load. Its name is `setup`, not `claude-setup`, because `claude plugin validate` reserves names that start with `claude-`.
 - Matt Pocock's per-repo setup (his plugin itself is on at user level): GitHub Issues as the tracker, the five default triage labels, and single-context domain docs (`docs/agents/`, `GLOSSARY.md`).
-- A 10-agent roster in `.claude/agents/`: four builders, two scouts, three verifiers and a merger. CLAUDE.md says when the lead uses each. Each has only the tools its job needs, and guards with their reasons: builders cannot push, the merger cannot touch main, a scout's Write tool reaches only its notes folder, and its git and gh calls are read-only outside a probe's scratch repo in the temp folder. A guard that cannot run refuses the call.
+- A 9-agent roster in `.claude/agents/`: three builders, two scouts, three verifiers and a merger. CLAUDE.md says when the lead uses each. Each has only the tools its job needs, and guards with their reasons: builders cannot push, the merger cannot touch main, a scout's Write tool reaches only its notes folder, and its git and gh calls are read-only outside a probe's scratch repo in the temp folder. A guard that cannot run refuses the call.
 - The pre-merge gate, from the lead plugin, and a Playwright browser that only the live checker starts.
 
 ## The lead and the roster
 
 A project's lead agent is its team lead. Its toolset is its project's own, chosen to make it that project's chief of staff: it grills, plans with Matt Pocock's skills, briefs and relays, and leaves the building to others. In claude-setup that toolset is the settings file's worktree base and three skill trims, the project plugin's two skills and the lead plugin's `pre-merge-review` with its gate. It deliberately has no browser and no Microsoft Learn: those belong to agents.
 
-The roster is the 10 agents in `.claude/agents/`, each made for a job that recurs in this repo's history. Each loads only what its own file declares (tools, model and effort, preloaded skills, its own MCP server, its own guards), and none of it reaches the lead or the other agents.
+The roster is the 9 agents in `.claude/agents/`, each made for a job that recurs in this repo's history. Each loads only what its own file declares (tools, model and effort, preloaded skills, its own MCP server, its own guards), and none of it reaches the lead or the other agents.
 
 | Agent | Job | Model, effort | Loads with it |
 |---|---|---|---|
-| `mod-dev` | builds a better-tui ticket, the status bar included | Opus, high | `tdd`, `plugin-authoring`, edit check, builder guard |
 | `installer-dev` | builds an installer ticket | Opus, high | `tdd`, edit check, builder guard |
 | `skill-writer` | builds a skill, agent file, hook or rules ticket | Opus, high | `tdd`, `writing-for-agents`, edit check, builder guard |
 | `docs-writer` | builds a docs ticket | Sonnet, medium | builder guard |
@@ -95,12 +94,10 @@ better-tui draws the bar in Claude Code's status line from the figures the engin
 
 ## Testing
 
-Python `unittest` files under `tests/`, and the mod's own test files. `unittest` reports more tests than there are methods, because the installer-helper tests (and the 5.1 parse check) run once under each PowerShell engine. The installer tests check its functions and source text; two opt-in tests run `-Check` on the real machine. The designer's Photoshop tests start Photoshop, which takes focus, so they run only with `DESIGNER_PHOTOSHOP_TESTS=1` set (`python -m unittest tests.test_designer_scripts.PhotoshopTest`). The background-removal test runs only when rembg's 928 MB `birefnet-general` model is already downloaded, so the suite never fetches it. There is no CI. `tests/run.py` runs the tests `python -m unittest discover -s tests` finds, in slices of each test class shared out to worker processes, by default 3/8 of the CPU count, rounded down and at least one, each with `OMP_NUM_THREADS=2` unless that is set and not empty, which on the 32-CPU dev PC leaves about six CPUs free, judged at a run's 95th percentile (#449; `-j` sets the count), and reports as unittest does, then names each test that failed the run after the counts line. Each run, the mod suite's too, keeps its temp files in a run folder under `%TEMP%\claude\claude-setup-tests` (a folder the dev PC's Defender skips), removes it when it ends, and first removes any a killed run left there over a day ago.
+Python `unittest` files under `tests/`, and the mod's own test files. `unittest` reports more tests than there are methods, because the installer-helper tests (and the 5.1 parse check) run once under each PowerShell engine. The installer tests check its functions and source text; two opt-in tests run `-Check` on the real machine. The designer's Photoshop tests start Photoshop, which takes focus, so they run only with `DESIGNER_PHOTOSHOP_TESTS=1` set (`python -m unittest tests.test_designer_scripts.PhotoshopTest`). The background-removal test runs only when rembg's 928 MB `birefnet-general` model is already downloaded, so the suite never fetches it. There is no CI. `tests/run.py` runs the tests `python -m unittest discover -s tests` finds, in slices of each test class shared out to worker processes, by default 3/8 of the CPU count, rounded down and at least one, each with `OMP_NUM_THREADS=2` unless that is set and not empty, which on the 32-CPU dev PC leaves about six CPUs free, judged at a run's 95th percentile (#449; `-j` sets the count), and reports as unittest does, then names each test that failed the run after the counts line. Each run keeps its temp files in a run folder under `%TEMP%\claude\claude-setup-tests` (a folder the dev PC's Defender skips), removes it when it ends, and first removes any a killed run left there over a day ago.
 
 ```powershell
 python tests/run.py
-python tests/run.py --mod
-claude plugin validate --strict mods/better-tui
 claude plugin validate --strict .
 foreach ($p in (Get-ChildItem plugins -Directory) + (Get-Item .claude/plugin)) { claude plugin validate --strict $p.FullName }
 ```

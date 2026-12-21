@@ -571,7 +571,7 @@ clone's main checkout to start it, and its toolset is:
 
 - **The lead agent**, `.claude/agents/claude-setup.md`, with its settings file `.claude/claude-setup-settings.json` and
   the project plugin `setup` in `.claude/plugin/` (`setup:live-check` and `setup:setup-check`). The lead agent is the one
-  agent file with the Agent tool and sits outside the 10-agent roster. There is no `.claude/settings.json`.
+  agent file with the Agent tool and sits outside the 9-agent roster. There is no `.claude/settings.json`.
 - **Matt Pocock's per-repo setup.** His plugin, `mattpocock-skills@claude-plugins-official`, is on in every CLI session
   at user scope (the installer's run, below). His per-repo setup is done as his `setup-matt-pocock-skills`
   would do it, and CLAUDE.md's `## Agent skills` block points at its three files:
@@ -587,7 +587,7 @@ clone's main checkout to start it, and its toolset is:
   With them, `/mattpocock-skills:to-spec`, `to-tickets` and `triage` work here.
 - **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the settings merge, the status bar's second
   row, the gate, a live check, the roster and the rest), so agents and you use the same words.
-- **The roster.** Ten agents in `.claude/agents/`, sized from the repo's merged pull requests: four builders, two
+- **The roster.** Nine agents in `.claude/agents/`, sized from the repo's merged pull requests: three builders, two
   scouts, three verifiers and a merger. CLAUDE.md's Agents section says what each does and when the lead uses it.
   Claude Code's built-in agents (Explore, Plan, general-purpose) stay. [The roster](#the-roster) below has each agent's
   toolset.
@@ -624,7 +624,6 @@ a brief only names the ticket, the integration branch and pointers.
 
 | Agent | Tools | Skills it preloads | MCP server | Guards (`.claude/hooks/`) |
 |---|---|---|---|---|
-| `mod-dev` (Opus, high), the status bar's builder too | Read, Edit, Write, Grep, Glob, Bash, Skill | `tdd`, `plugin-authoring` | none | edit check, builder git guard |
 | `installer-dev` (Opus, high) | Read, Edit, Write, Grep, Glob, Bash, PowerShell | `tdd` | none | edit check, builder git guard |
 | `skill-writer` (Opus, high) | `installer-dev`'s plus Skill | `tdd`, `writing-for-agents` | none | edit check, builder git guard |
 | `docs-writer` (Sonnet, medium) | Read, Edit, Write, Grep, Glob, Bash | none | none | builder git guard |
@@ -635,9 +634,9 @@ a brief only names the ticket, the integration branch and pointers.
 | `test-runner` (Haiku, low) | Bash, Read | none | none | scout git guard |
 | `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | edit check, merger git guard |
 
-The builders (the first four rows) run in a worktree of their own, fresh per ticket. The three verifiers and the merger
+The builders (the first three rows) run in a worktree of their own, fresh per ticket. The three verifiers and the merger
 skip both CLAUDE.md files and the auto-memory index (`omitClaudeMd`): their own file and preloads carry their job, so
-they spend nothing on the lead's rules. Only mod-dev and skill-writer hold the Skill tool, which brings the whole skill
+they spend nothing on the lead's rules. Only skill-writer holds the Skill tool, which brings the whole skill
 listing into a spawn; installer-dev gets its preloaded `tdd` without it. The three verifiers and the merger
 have a turn limit (`maxTurns`), the scouts and builders none.
 
