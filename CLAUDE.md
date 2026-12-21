@@ -77,7 +77,7 @@ The roster: 9 agents in `.claude/agents/`, each made for a job that recurs in th
 
 | Agent | Model, effort | The lead uses it |
 |---|---|---|
-| `installer-dev` | Opus, high | for a ticket on `install.ps1`, the template (`settings.json`), `terminal/`, `shell_matrix.py` or the lint and package pins (`package.json`, `package-lock.json`, `biome.json`, `ruff.toml`) |
+| `installer-dev` | Opus, high | for a ticket on `install.ps1`, the template (`settings.json`), `terminal/`, `shell_matrix.py` or the lint config (`ruff.toml`) |
 | `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), a plugin (`plugins/`: the lead plugin `plugins/lead/`, the designer plugin `plugins/designer/`), a hook script, a saved workflow (`workflows/`), the suite runner (`tests/run.py`, `tests/test_runner.py`), `global/CLAUDE.md` or this file (`CLAUDE.md`) |
 | `docs-writer` | Sonnet, medium | when the docs are the ticket (`README.md`, `docs/`: a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
 | `engine-scout` | Sonnet, medium | before a design leans on something Claude Code does, after an engine update, or when an agent lever misbehaves |

@@ -391,7 +391,7 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
    The native installer puts `claude` in `~/.local/bin`, keeps each version under `~/.local/share/claude/versions` (where
    the engine notes search the binary) and updates itself, so the template's `autoUpdatesChannel: latest` works. A
    winget or npm install does none of that, and `-Check`'s `Claude Code version` row fails on it. The installer adds
-   the two linters itself: ruff and the repo's pinned Biome (below). It adds the designer's local tools too: Python
+   the linter itself: ruff (below). It adds the designer's local tools too: Python
    3.13 (kept off PATH, so `python` stays the 3.14 above), rembg, Playwright with Chromium, resvg, ImageMagick 7,
    Inkscape, pastel, svgo and the vtracer CLI. Photoshop is the one it leaves to you.
 
@@ -475,10 +475,8 @@ also:
 - gives the wiki clone a commit identity: each of `user.name` and `user.email` it has no value for, in any git config,
   is copied from the claude-setup clone's effective config into the wiki's own `.git/config`, so the lead's wiki
   commits work too. A value either clone already has is never overwritten;
-- installs the two linters, when they are missing: ruff, which the builders' check hook runs on every edit
-  (`winget install --id astral-sh.ruff -e`), and Biome, the version `package.json` pins (`npm ci` in the clone, which
-  puts it in `node_modules`, so Node must be installed; a worktree has no `node_modules` of its own, so it uses the
-  main checkout's, and its `npm ci` runs there). A run that finds both changes nothing;
+- installs the linter, when it is missing: ruff, which the builders' check hook runs on every edit
+  (`winget install --id astral-sh.ruff -e`). A run that finds it changes nothing;
 - installs the designer's local tools for background removal and HTML capture, each when it is missing. Python 3.13
   comes for this user only, through `winget install -e --id Python.Python.3.13 --scope user` with
   `--override "/quiet InstallAllUsers=0 PrependPath=0"`. Its own installer would put it first on PATH, and `python`
@@ -718,9 +716,7 @@ with its version in `~/.local/share/claude/versions`), Python 3.11+ (the test su
 (RemoteSigned or looser; a group-policy pin that is stricter is a FAIL and named) and `PowerShell profiles` (the
 claude-setup block in both profile files). These rows only read, so they run under `-Check` too. VS Code's terminal
 has no row since #418: a full install still takes back the Campbell terminal colours earlier installs set there.
-Two rows cover the linters: `ruff` (found, with its version) and `Biome` (the Biome in the
-clone's `node_modules` or, in a worktree, the main checkout's, is the version that folder's `package.json` pins; the
-row names the folder, and another version is a FAIL until the next install's `npm ci` there).
+One row covers the linter: `ruff` (found, with its version).
 Ten rows cover the designer's local tools. Six are its command-line tools, `resvg`, `ImageMagick 7`, `Inkscape`,
 `pastel`, `svgo` and `vtracer` (the path each was found at; `not found` is a FAIL). Three more are each a FAIL while it
 is missing: `Python 3.13` (the version `py -3.13` runs), `rembg` (the version `py -3.13 -m pip show rembg` shows;
@@ -838,7 +834,6 @@ git -C C:/dev/claude-setup pull && pwsh -NoProfile -File C:/dev/claude-setup/ins
 | `.claude/agents/claude-setup.md`, `.claude/claude-setup-settings.json`, `.claude/plugin/` | not copied; claude-setup's own lead agent, which `lead` starts in the clone from these files (the roster in `.claude/agents/` and its hooks in `.claude/hooks/` stay in the repo too) |
 | none (better-tui, which lives in [its own repository](https://github.com/Doofess/better-tui)) | `install.ps1` neither installs nor updates it since #418, and takes the mod folders an earlier install set (the clone's, each worktree's and an older clone's) out of `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, where a folder of the same plugin name would win over an installed copy. It moves no theme; it deletes the retired `~/.claude/themes/clear.json` an older install copied, unless the theme is still `custom:clear` |
 | `terminal/vscode-retired.json` | not copied; each of its Campbell terminal colours that an older install set in VS Code's user `settings.json` is taken back while it still holds that value. No font is set in Windows Terminal or VS Code since #418 (see [`terminal/README.md`](../terminal/README.md)) |
-| `package.json`, `package-lock.json` | not copied; `npm ci` installs the pinned Biome into the clone's `node_modules/` (a worktree's main checkout's) when it is missing or another version |
 | none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing, and ImageMagick 7 upgraded in place when winget has a newer one |
 
 Not versioned on purpose: `~/.claude.json` (login state, which the installer only backs up), `.credentials.json`,
