@@ -25,7 +25,7 @@ spec = "#480"
 area = "skill-writer"
 does = "The roster's Sonnet medium builder for docs-led tickets (README.md, docs/, terminal/README.md, docs/images), in a worktree of its own per ticket; a code ticket's own doc lines stay with its builder."
 needs = ["feature:builder-ticket-loop", "feature:guard-git-builder"]
-decided = "#75, #78, #345"
+decided = "#75, #78, #345, #487"
 
 [feature.agent-engine-scout]
 name = "engine-scout"
@@ -51,7 +51,7 @@ spec = "#480"
 area = "skill-writer"
 does = "The roster's Opus high builder for installer tickets (install.ps1, the template, terminal/, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams. No launchers since #341 (#338 removed them)."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #317, #326, #345, #341, #455"
+decided = "#75, #78, #317, #326, #345, #341, #455, #487"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
@@ -112,7 +112,7 @@ spec = "#480"
 area = "skill-writer"
 does = "The roster's Opus high builder for what agents read and run (skills/ and their scripts, .claude/, the designer plugin plugins/designer/, workflows/, the suite runner, global/CLAUDE.md, CLAUDE.md), in a worktree of its own per ticket; it preloads Matt's tdd and writing-for-agents."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #103, #345"
+decided = "#75, #78, #103, #345, #487"
 
 [feature.agent-statusbar-dev]
 name = "statusbar-dev builder"
@@ -243,7 +243,7 @@ spec = "#480"
 area = "skill-writer"
 does = "CLAUDE.md's `## The main checkout` and `## Flow`: every session keeps the main checkout on main and clean, the lead's only git writes there being a pull of main, adding or removing worktrees and deleting their branches (one that fails on git's index lock retried after 2 seconds, up to 3 times); at implement-spec's step 3 the lead adds the spec's integration worktree, .claude/worktrees/spec-<n> on branch spec-<n>, removing both once the PR merges or closes, or at once for a spec dropped before it has one; work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the recorded head (reviewed, or its fixes as fixes of the reviewed one) under the lead plugin's machine-wide lock; each finding goes back to the builder of the ticket it touches, resumed in its worktree, or else to a fresh builder briefed with its branch and a patch of its uncommitted changes the lead saves at a full path in its scratchpad (git diff --binary HEAD --output after git add -N), never its worktree, asking the user instead when that worktree is mid-merge; each merger brief or resume asking for a push onto a branch with an open PR carries its own phrase for that push alone, no review round yet before the round, and during it the merger merges each fix unpushed until the lead, once pre-merge-review has recorded the reviewed head, resumes it with that head recorded; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main, a failure then going to spec-<n>-fix under the same lead; builder worktrees and branches go once the PR merges or closes, a replaced builder's worktree once its replacement has reported the patch applied and committed."
 needs = ["feature:skill-pre-merge-review", "feature:plugin-lead", "feature:agent-merger", "feature:lead-machine-lock"]
-decided = "#75, #124, #129, #276, #361, #390, #432"
+decided = "#75, #124, #129, #276, #361, #390, #432, #487"
 
 [feature.claude-md-ticket-routing]
 name = "Ticket routing"
@@ -252,7 +252,7 @@ spec = "#480"
 area = "skill-writer"
 does = "Each ticket stays inside one builder's area, its title starting with that area; a slice that crosses areas becomes one ticket per area joined by Blocked by edges, the last carrying the end-to-end check; a file no builder owns routes by NO_BUILDER in tests/test_roster.py; research is no ticket."
 needs = ["feature:claude-md-agent-skills-block"]
-decided = "#120, #122"
+decided = "#120, #122, #487"
 
 [feature.devops-manifest]
 name = "claude-setup's DevOps manifest"
