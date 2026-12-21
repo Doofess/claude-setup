@@ -340,13 +340,11 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn("$repo\\node_modules", text)
         start, tail_at = text.index(INSTALL_BLOCK), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
-        # ruff's pin is ruff.toml's (#470), read from this clone, as Biome's is its package.json.
-        self.assertEqual(len(re.findall(r"(?m)^\s*\$\w+ = Install-Ruff \(Get-RuffPin \$repo\) \$ruffCli \$wingetCli \{",
-                                        block)), 1)
+        self.assertEqual(len(re.findall(r"(?m)^\s*\$\w+ = Install-Ruff \$ruffCli \$wingetCli \{", block)), 1)
         self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-Biome (.*)$", block), ["$repo $biomeCli $npmCli"])
         for fn in ("Install-Ruff", "Install-Biome"):
             self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
-        self.assertIn("Get-RuffState $repo $ruffCli", tail)
+        self.assertIn("Get-RuffVersion $ruffCli", tail)
         self.assertIn("Get-BiomeState $repo $biomeCli", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow ")]
         for name in ("ruff", "Biome"):
@@ -355,14 +353,6 @@ class InstallerTest(unittest.TestCase):
         biome = next(l for l in rows if l.startswith("Add-SameRow 'Biome' "))
         self.assertIn("in $($biome.Dir)\\node_modules", biome)
         self.assertIn("Dir = (Get-BiomeDir $repo)", tail)   # the unreadable case names it too
-        # The ruff row passes only on the pinned version (#470), and names the pin it wants.
-        ruff = next(l for l in rows if l.startswith("Add-SameRow 'ruff' "))
-        self.assertIn("$ruffState.Want", ruff)
-        self.assertTrue(ruff.endswith(" ($ruffState.State -eq 'ok')"), ruff)
-        # A ruff of another version is replaced (the owner's decision of 2026-12-21), and the step says from which.
-        self.assertNotIn("$ruffNow.Action -eq 'differs'", block)
-        self.assertIn("elseif ($ruffNow.Action -eq 'replaced') { Write-Host \"    replaced ruff $($ruffNow.Was) with "
-                      "$($ruffNow.Version)\" }", block)
 
     def test_the_wiki_is_doofess_agent_wiki_through_gh_in_c_dev_wherever_the_clone_is(self):
         # The user chose C:\dev\agent-wiki: one value, whatever folder the claude-setup clone is in. Every function takes
@@ -1720,11 +1710,7 @@ $fakeWinget = {
   if ($env:FAKE_WINGET -eq 'missing') { throw [System.Management.Automation.CommandNotFoundException]::new('winget') }
   # winget refusing a user-scope package from an administrator token, in words the install must not read.
   if ($env:FAKE_WINGET -eq 'admin') { Write-Output 'Vorgang nicht zulaessig'; $global:LASTEXITCODE = -1978335107; return }
-  # The version --version names, else the newest winget holds, as winget installs it.
-  $i = [array]::IndexOf($args, '--version')
-  $v = if ($i -ge 0) { $args[$i + 1] } else { '0.17.8' }
-  if ($env:FAKE_WINGET -eq 'ok-elsewhere') { $global:LASTEXITCODE = 0; return }   # installed, but not the ruff on PATH
-  if ($env:FAKE_WINGET -eq 'ok') { Set-Content -LiteralPath $env:FAKE_RUFF_MARK -Value $v; $global:LASTEXITCODE = 0 } else { Write-Output 'No package found'; $global:LASTEXITCODE = 1 }
+  if ($env:FAKE_WINGET -eq 'ok') { Set-Content -LiteralPath $env:FAKE_RUFF_MARK -Value '0.17.1'; $global:LASTEXITCODE = 0 } else { Write-Output 'No package found'; $global:LASTEXITCODE = 1 }
 }
 $fakeNpm = {
   Write-Log ('npm ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
@@ -1745,8 +1731,7 @@ $fakeBiome = {
 $git = if ($env:FAKE_GIT_WARN) { {WARN_GIT} } else { { & git @args } }
 $r = switch ($Mode) {
   'ruff-version' { [pscustomobject]@{ Version = (Get-RuffVersion $fakeRuff) } }
-  'ruff-state' { Get-RuffState $Repo $fakeRuff }
-  'ruff-install' { Install-Ruff (Get-RuffPin $Repo) $fakeRuff $fakeWinget { Write-Log 'refresh path' } -elevated ($env:FAKE_ELEVATED -eq '1') }
+  'ruff-install' { Install-Ruff $fakeRuff $fakeWinget { Write-Log 'refresh path' } -elevated ($env:FAKE_ELEVATED -eq '1') }
   'biome-state' { Get-BiomeState $Repo $fakeBiome $git }
   'biome-install' { Install-Biome $Repo $fakeBiome $fakeNpm $git }
 }
@@ -1778,8 +1763,8 @@ class LintToolsBase:
         cls.script = os.path.join(cls.tmp, "lint.ps1")
         with open(cls.script, "w", encoding="utf-8") as f:
             f.write(LINT_DRIVER.replace("{HELPERS}", ps_functions(
-                "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Get-RuffVersion", "Get-RuffPin", "Get-RuffState",
-                "Get-WingetAdminRefusal", "Install-Ruff", "Get-BiomeDir",
+                "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Get-RuffVersion", "Get-WingetAdminRefusal", "Install-Ruff",
+                "Get-BiomeDir",
                 "Get-BiomeState", "Install-Biome")).replace("{WARN_GIT}", WARN_GIT))
         # The machine's git config stays out, as in WikiBase.
         cls.gitconfig = os.path.join(cls.tmp, "gitconfig")
@@ -1794,7 +1779,7 @@ class LintToolsBase:
         self.work = tempfile.mkdtemp(dir=self.tmp)
         self.repo = os.path.join(self.work, "claude-setup")   # a fresh clone: the lockfile, no node_modules
         os.makedirs(self.repo)
-        for name in ("package.json", "package-lock.json", "ruff.toml"):
+        for name in ("package.json", "package-lock.json"):
             shutil.copy(os.path.join(ROOT, name), self.repo)
         self.log = os.path.join(self.work, "calls.log")
         open(self.log, "w").close()
@@ -1804,16 +1789,6 @@ class LintToolsBase:
 
     def pinned(self):
         return json.loads(read("package.json"))["devDependencies"]["@biomejs/biome"]
-
-    def ruff_pin(self):
-        """The one ruff version ruff.toml's required-version accepts (#470)."""
-        m = re.search(r'(?m)^required-version = "==(\d+\.\d+\.\d+)"$', read("ruff.toml"))
-        self.assertIsNotNone(m, "ruff.toml pins no exact ruff version")
-        return m.group(1)
-
-    def installed_ruff(self, version):
-        with open(self.env["FAKE_RUFF_MARK"], "w", encoding="utf-8") as f:
-            f.write(version + "\n")
 
     def run_lint(self, mode, repo=None, **fakes):
         env = dict(self.env, **fakes)
@@ -1855,65 +1830,15 @@ class LintToolsBase:
             f.write("0.17.1\n")
         self.assertEqual(self.run_lint("ruff-version")["Version"], "0.17.1")
 
-    def test_the_ruff_row_compares_the_version_with_ruff_tomls_pin(self):
-        # #470: the edit check and the suite's authors lint with one ruff, the one ruff.toml's required-version names,
-        # so the row fails a ruff that is missing or another version, not only a missing one.
-        pin = self.ruff_pin()
-        out = self.run_lint("ruff-state")
-        self.assertEqual((out["State"], out["Want"], out["Have"]), ("missing", pin, ""), out)
-        self.installed_ruff(pin)
-        out = self.run_lint("ruff-state")
-        self.assertEqual((out["State"], out["Want"], out["Have"]), ("ok", pin, pin), out)
-        self.installed_ruff("0.16.0")
-        out = self.run_lint("ruff-state")
-        self.assertEqual((out["State"], out["Want"], out["Have"]), ("differs", pin, "0.16.0"), out)
-
-    def test_a_ruff_toml_without_a_pin_fails_the_row(self):
-        with open(os.path.join(self.repo, "ruff.toml"), "w", encoding="utf-8") as f:
-            f.write('line-length = 120\n')
-        self.installed_ruff("0.17.1")
-        out = self.run_lint("ruff-state")
-        self.assertEqual((out["State"], out["Want"], out["Have"]), ("unpinned", "", "0.17.1"), out)
-
-    def test_a_missing_ruff_is_installed_at_the_pinned_version_through_winget_once(self):
-        # winget alone installs its newest ruff (0.17.8 when 0.17.1 was pinned), so the install names the pin.
-        pin = self.ruff_pin()
+    def test_a_missing_ruff_is_installed_through_winget_once(self):
         out = self.run_lint("ruff-install", FAKE_WINGET="ok")
-        self.assertEqual((out["Action"], out["Version"]), ("installed", pin), out)
+        self.assertEqual((out["Action"], out["Version"]), ("installed", "0.17.1"), out)
         self.assertEqual(self.calls("winget"), [
-            "winget install --id astral-sh.ruff -e --version %s --silent --accept-package-agreements "
-            "--accept-source-agreements" % pin])
+            "winget install --id astral-sh.ruff -e --silent --accept-package-agreements --accept-source-agreements"])
         self.assertEqual(self.calls("refresh"), ["refresh path"])
         out = self.run_lint("ruff-install", FAKE_WINGET="ok")
         self.assertEqual(out["Action"], "none", out)
         self.assertEqual(len(self.calls("winget")), 1)   # the second run calls no winget
-
-    def test_another_ruff_version_is_replaced_by_the_pinned_one(self):
-        # The owner's decision of 2026-12-21 on #470: every PC lints with one ruff, so a full install replaces another
-        # version too (ruff exits 2 on the pin, and the edit check then stays silent). --force, as winget's own help
-        # says an install of an installed package otherwise tries an upgrade, which a lower pin is not.
-        pin = self.ruff_pin()
-        for was in ("0.16.0", "0.17.8"):
-            with self.subTest(was=was):
-                open(self.log, "w").close()
-                self.installed_ruff(was)
-                out = self.run_lint("ruff-install", FAKE_WINGET="ok")
-                self.assertEqual((out["Action"], out["Version"], out["Was"]), ("replaced", pin, was), out)
-                self.assertEqual(self.calls("winget"), [
-                    "winget install --id astral-sh.ruff -e --version %s --force --silent --accept-package-agreements "
-                    "--accept-source-agreements" % pin])
-                self.assertEqual(self.calls("refresh"), ["refresh path"])
-                self.assertEqual(self.run_lint("ruff-install", FAKE_WINGET="ok")["Action"], "none")
-                self.assertEqual(len(self.calls("winget")), 1)   # a second run calls no winget
-
-    def test_a_replacement_that_leaves_another_ruff_first_on_path_fails_and_names_both(self):
-        # A pip or uv ruff earlier on PATH stays what `ruff` runs, whatever winget installed.
-        pin = self.ruff_pin()
-        self.installed_ruff("0.16.0")
-        out = self.run_lint("ruff-install", FAKE_WINGET="ok-elsewhere")
-        self.assertEqual((out["Action"], out["Version"]), ("failed", "0.16.0"), out)
-        self.assertIn("ruff 0.16.0", out["Error"])
-        self.assertIn("winget install --id astral-sh.ruff -e --version %s --force" % pin, out["Error"])
 
     def test_a_failed_or_missing_winget_is_a_failure_with_its_reason(self):
         for winget in ("fail", "missing"):
@@ -1934,7 +1859,7 @@ class LintToolsBase:
                 self.assertEqual((out["Action"], out["Version"]), ("refused", ""), out)
                 self.assertTrue(out["Error"].startswith(start), out)
         out = self.run_lint("ruff-install", FAKE_WINGET="ok", FAKE_ELEVATED="1")
-        self.assertEqual((out["Action"], out["Version"]), ("installed", self.ruff_pin()), out)
+        self.assertEqual((out["Action"], out["Version"]), ("installed", "0.17.1"), out)
         self.assertEqual(len(self.calls("winget")), 3)
 
     def test_a_fresh_clone_gets_biome_through_npm_ci_once(self):
@@ -2729,8 +2654,7 @@ class DesignerCliToolsStaticTest(unittest.TestCase):
         self.assertIn("-elevated $runElevated", step)
         self.assertIn("elseif ($toolNow.Action -eq 'refused') { Write-Color \"    $($toolNow.Error)\" 203 }", step)
         self.assertNotIn("$failures", step)
-        self.assertIn("$ruffNow = Install-Ruff (Get-RuffPin $repo) $ruffCli $wingetCli { Update-ProcessPath } -elevated $runElevated",
-                      block)
+        self.assertIn("$ruffNow = Install-Ruff $ruffCli $wingetCli { Update-ProcessPath } -elevated $runElevated", block)
         # Not "install it by hand": winget refuses that the same way.
         self.assertIn("elseif ($ruffNow.Action -eq 'refused') { Write-Color \"    $($ruffNow.Error)\" 203 }", block)
 

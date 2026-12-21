@@ -746,10 +746,8 @@ also:
 - gives the wiki clone a commit identity: each of `user.name` and `user.email` it has no value for, in any git config,
   is copied from the claude-setup clone's effective config into the wiki's own `.git/config`, so the lead's wiki
   commits work too. A value either clone already has is never overwritten;
-- installs the two linters the builders' check hooks run on every edit, when they are missing: ruff, the version
-  `ruff.toml`'s `required-version` pins (`winget install --id astral-sh.ruff -e --version <it>`), and in place of a
-  ruff of another version too (the same with `--force`), so every PC lints the same way; a pip or uv ruff that still
-  comes first on `PATH` fails the step and the row, and the run names it) and Biome, the version `package.json` pins (`npm ci` in the clone, which
+- installs the two linters the builders' check hooks run on every edit, when they are missing: ruff
+  (`winget install --id astral-sh.ruff -e`) and Biome, the version `package.json` pins (`npm ci` in the clone, which
   puts it in `node_modules`, so Node must be installed; a worktree has no `node_modules` of its own, so like the edit
   check it uses the main checkout's, and its `npm ci` runs there). A run that finds both changes nothing;
 - installs the designer's local tools for background removal and HTML capture, each when it is missing. Python 3.13
@@ -991,8 +989,7 @@ with its version in `~/.local/share/claude/versions`), Python 3.11+ (the test su
 (RemoteSigned or looser; a group-policy pin that is stricter is a FAIL and named) and `PowerShell profiles` (the
 claude-setup block in both profile files). These rows only read, so they run under `-Check` too. VS Code's terminal
 has no row since #418: a full install still takes back the Campbell terminal colours earlier installs set there.
-Two rows cover the linters: `ruff` (the version `ruff.toml`'s `required-version` pins; a missing ruff or another
-version is a FAIL, as is a `ruff.toml` that pins none) and `Biome` (the Biome the edit check runs, from the
+Two rows cover the linters: `ruff` (found, with its version) and `Biome` (the Biome the edit check runs, from the
 clone's `node_modules` or, in a worktree, the main checkout's, is the version that folder's `package.json` pins; the
 row names the folder, and another version is a FAIL until the next install's `npm ci` there).
 Ten rows cover the designer's local tools. Six are its command-line tools, `resvg`, `ImageMagick 7`, `Inkscape`,
