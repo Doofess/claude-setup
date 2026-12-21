@@ -747,9 +747,9 @@ also:
   is copied from the claude-setup clone's effective config into the wiki's own `.git/config`, so the lead's wiki
   commits work too. A value either clone already has is never overwritten;
 - installs the two linters the builders' check hooks run on every edit, when they are missing: ruff, the version
-  `ruff.toml`'s `required-version` pins (`winget install --id astral-sh.ruff -e --version <it>`; a ruff of another
-  version stays, as it may be a pip or uv install, and the run names it with that command, which you run by hand once
-  it is gone) and Biome, the version `package.json` pins (`npm ci` in the clone, which
+  `ruff.toml`'s `required-version` pins (`winget install --id astral-sh.ruff -e --version <it>`), and in place of a
+  ruff of another version too (the same with `--force`), so every PC lints the same way; a pip or uv ruff that still
+  comes first on `PATH` fails the step and the row, and the run names it) and Biome, the version `package.json` pins (`npm ci` in the clone, which
   puts it in `node_modules`, so Node must be installed; a worktree has no `node_modules` of its own, so like the edit
   check it uses the main checkout's, and its `npm ci` runs there). A run that finds both changes nothing;
 - installs the designer's local tools for background removal and HTML capture, each when it is missing. Python 3.13

@@ -63,8 +63,8 @@
      own Windows Terminal fragment, already exists
  10. Takes back, in VS Code's (and VS Code Insiders') user settings.json, Campbell's terminal colours earlier installs
      set (terminal/vscode-retired.json), each only while it still holds that value; every other key stays, then
-     installs the linters the builders' check hooks run when missing: ruff (winget, at ruff.toml's required-version; a
-     ruff of another version stays and is named) and package.json's Biome (npm ci,
+     installs the linters the builders' check hooks run when missing: ruff (winget, at ruff.toml's required-version,
+     replacing a winget ruff of another version too) and package.json's Biome (npm ci,
      in the main checkout when this clone is a worktree), then each of the designer's tools that is missing: Python
      3.13 (winget, off PATH), rembg under it (pip), Playwright with Chromium in %LOCALAPPDATA%\designer-tools (npm),
      resvg, ImageMagick 7, Inkscape and pastel (winget; the ImageMagick and Inkscape installers are machine-wide, so
@@ -1359,21 +1359,22 @@ function Get-WingetAdminRefusal([string]$name, [bool]$elevated) {
   return "${name}: winget ran as administrator (0x8A15007D) though the install does not (an auto-elevation tool can do that), and winget installs $name only for your user from a normal terminal: run the install again where winget is not elevated"
 }
 
-# Installs ruff $want (Get-RuffPin's; winget's newest when '') through winget when $ruff finds none, then runs
-# $refreshPath (winget's PATH entry is only in the registry) and reads the version again. Returns Action ('none',
-# 'installed', 'differs' (a ruff of another version, left as it is: it may be a pip or uv install winget cannot replace),
-# 'refused' (winget's 0x8A15007D: astral-sh.ruff is a user-scope portable, refused from an administrator token) or
-# 'failed'), Version and Error. $elevated (this run holds an administrator token) only picks the refusal's wording,
-# Get-WingetAdminRefusal's.
+# Installs ruff $want (Get-RuffPin's; winget's newest when '') through winget when $ruff finds none or, by the owner's
+# decision of 2026-12-21 (#470), another version: every PC lints with one ruff, and ruff exits 2 on ruff.toml's pin,
+# which leaves the edit check silent. The replacement adds --force, as winget otherwise tries an upgrade of the
+# installed package, which a lower pin is not. Then runs $refreshPath (winget's PATH entry is only in the registry) and
+# reads the version again. Returns Action ('none', 'installed', 'replaced', 'refused' (winget's 0x8A15007D:
+# astral-sh.ruff is a user-scope portable, refused from an administrator token) or 'failed', a ruff of another version
+# still first on PATH, a pip or uv one, included), Version, Was (the version before, '' for none) and Error. $elevated
+# (this run holds an administrator token) only picks the refusal's wording, Get-WingetAdminRefusal's.
 function Install-Ruff([string]$want, [scriptblock]$ruff, [scriptblock]$winget, [scriptblock]$refreshPath = {}, [bool]$elevated = $false) {
-  $r = [pscustomobject]@{ Action = 'none'; Version = (Get-RuffVersion $ruff); Error = '' }
-  $by = if ($want) { "winget install --id astral-sh.ruff -e --version $want" } else { 'winget install --id astral-sh.ruff -e' }
-  if ($r.Version) {
-    if ($want -and $r.Version -ne $want) { $r.Action = 'differs'; $r.Error = "ruff $($r.Version) is installed and ruff.toml pins $want; replace it by hand ($by)" }
-    return $r
-  }
+  $was = Get-RuffVersion $ruff
+  $r = [pscustomobject]@{ Action = 'none'; Version = $was; Was = $was; Error = '' }
+  if ($was -and (-not $want -or $was -eq $want)) { return $r }
   $pin = @()
   if ($want) { $pin = @('--version', $want) }
+  if ($was) { $pin += '--force' }
+  $by = (@('winget install --id astral-sh.ruff -e') + $pin) -join ' '
   $ErrorActionPreference = 'Continue'
   $code = $null
   try {
@@ -1383,8 +1384,8 @@ function Install-Ruff([string]$want, [scriptblock]$ruff, [scriptblock]$winget, [
   } catch { $out = @($_.Exception.Message) }
   & $refreshPath
   $r.Version = Get-RuffVersion $ruff
-  if ($r.Version -and (-not $want -or $r.Version -eq $want)) { $r.Action = 'installed' }
-  elseif ($r.Version) { $r.Action = 'failed'; $r.Error = "$by gave ruff $($r.Version)" }
+  if ($r.Version -and (-not $want -or $r.Version -eq $want)) { if ($was) { $r.Action = 'replaced' } else { $r.Action = 'installed' } }
+  elseif ($r.Version) { $r.Action = 'failed'; $r.Error = "ruff $($r.Version) still runs after $by (ruff.toml pins $want): another ruff comes first on PATH, a pip or uv one, say; remove it" }
   elseif ($code -eq -1978335107) { $r.Action = 'refused'; $r.Error = Get-WingetAdminRefusal 'ruff' $elevated }
   else { $r.Action = 'failed'; $r.Error = "$by gave no ruff: $(@($out)[-1])" }
   return $r
@@ -4955,10 +4956,10 @@ if (-not $Check) {
   }
   if ($vsTaken -eq 0) { Write-Color '    no retired colour left' 244 }
 
-  # 10b. The lint tools the builders' check hooks run on every edit: ruff (winget, when missing, at the version ruff.toml
-  # pins, #470) and the repo's pinned Biome (`npm ci`, when node_modules does not hold it: this clone's own, or a
-  # worktree's main checkout's, as the edit check finds it). The ruff and Biome rows below fail when either is still
-  # missing or another version; a differing ruff stays (it may be a pip or uv install), and the line names the fix.
+  # 10b. The lint tools the builders' check hooks run on every edit: ruff (winget, at the version ruff.toml pins, when
+  # missing or another version, #470) and the repo's pinned Biome (`npm ci`, when node_modules does not hold it: this
+  # clone's own, or a worktree's main checkout's, as the edit check finds it). The ruff and Biome rows below fail when
+  # either is still missing or another version (a pip or uv ruff first on PATH stays; the line names it).
   Write-Step 'Lint tools (ruff, Biome)'
   try {
     $ruffNow = Install-Ruff (Get-RuffPin $repo) $ruffCli $wingetCli { Update-ProcessPath } -elevated $runElevated
@@ -4967,7 +4968,7 @@ if (-not $Check) {
   }
   if ($ruffNow.Action -eq 'installed') { Write-Host "    installed ruff $($ruffNow.Version)" }
   elseif ($ruffNow.Action -eq 'refused') { Write-Color "    $($ruffNow.Error)" 203 }
-  elseif ($ruffNow.Action -eq 'differs') { Write-Color "    $($ruffNow.Error)" 203 }
+  elseif ($ruffNow.Action -eq 'replaced') { Write-Host "    replaced ruff $($ruffNow.Was) with $($ruffNow.Version)" }
   elseif ($ruffNow.Action -eq 'failed') { Write-Color "    $($ruffNow.Error); install it by hand: winget install --id astral-sh.ruff -e --version <ruff.toml's required-version>" 203 }
   else { Write-Color "    ruff $($ruffNow.Version) is already installed" 244 }
   if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
