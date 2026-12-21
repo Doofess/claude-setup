@@ -2679,8 +2679,8 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         env = {"FAKE_THEME_DIR": themes, "CLAUDE_CONFIG_DIR": config}
         code, out, png, settings = self.capture("-Frames", "3", env=env)
         self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*took out paper-dark\.json")
-        self.assertEqual(os.listdir(themes), [], out)
+        self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*left paper-dark\.json in .*: it was not th")
+        self.assertEqual(sorted(os.listdir(themes)), ["paper-dark.json", "paper-light.json"], out)
         code, out, line, before, seen, after = self.font_check("-Frames", "3")
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*took temporary profile")
@@ -3017,6 +3017,8 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         # PR #360 review, and the owner's decision of 2026-12-21 (#488): a plugin the demo loads (the owner's own
         # among them) may write theme files in the user's config folder, and every user session on such a theme redraws
         # in it; the capture puts each file back as it was before the demo, whatever the plugin, however it ends.
+        # PR #493 review: a file that was not there before stays, named, as the owner may have made it in his own
+        # session meanwhile.
         for where in ("CLAUDE_CONFIG_DIR", "USERPROFILE"):
             top = tempfile.mkdtemp(prefix="capture themes ")
             self.addCleanup(shutil.rmtree, top, True)
@@ -3033,13 +3035,14 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
                 code, out, png, settings = self.capture("-Theme", "custom:paper-light", window=window, env=env)
                 with open(os.path.join(themes, "paper-light.json"), "rb") as f:
                     self.assertEqual(f.read(), light, "%s %s\n%s" % (where, window, out))
-                self.assertEqual(sorted(os.listdir(themes)), ["other.json", "paper-light.json"], out)
+                self.assertEqual(sorted(os.listdir(themes)), ["other.json", "paper-dark.json", "paper-light.json"], out)
                 self.assertIn("put back paper-light.json", out)
-                self.assertIn("took out paper-dark.json", out)
+                self.assertRegex(out, r"left paper-dark\.json in .*: it was not there before the demo")
                 self.assertNotIn("other.json", out)  # unchanged: nothing said
+                os.remove(os.path.join(themes, "paper-dark.json"))  # so the next capture finds it new again
         code, out, png, settings = self.capture()  # nothing written: nothing said
         self.assertNotIn("put back", out)
-        self.assertNotIn("took out", out)
+        self.assertNotIn("left ", out)
 
     def test_no_color_reaches_the_demo_only_with_the_switch(self):
         # #364: a check under NO_COLOR (#353's) needed a patched capture.ps1, which strips the tool shell's NO_COLOR. With
@@ -3782,6 +3785,9 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.wait_for(lambda: re.search(r"(?s)saved .*machine_lock: waiting", said()) or capture.poll() is not None,
                       120, said)
         self.assertIsNone(capture.poll(), said())  # still waiting, to take its scheme out
+        # PR #493 review: a whole suite holds the lock its run, up to about 10 minutes under load (#487), so the
+        # removal's own bound, with no LIVECHECK_LOCK_WAIT, outlasts one with margin.
+        self.assertGreaterEqual(int(re.search(r"waiting at most (\d+) s, to take", said()).group(1)), 900, said())
         with open(path, "rb") as f:
             self.assertRegex(f.read().decode(), r'"name":"%s"' % self.TEMPORARY)  # still in, while the other holds
         open(release, "w").close()
