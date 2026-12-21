@@ -6,7 +6,7 @@ A coding-agent setup kept as code: one installer makes every Windows PC look and
 
 - `install.ps1`: one re-runnable command for all of it. Clone or pull the repo and ask Claude Code to run it, or run it with `pwsh` yourself (Install, below).
 - `global/CLAUDE.md`: the global rules every session loads, which make the main agent a team lead.
-- `plugins/lead`: the lead plugin, `pre-merge-review` (a pull request review procedure and `gate.py`) with its merge gate as the plugin's own hook, and `scripts/machine_lock.py`, which runs a command under one machine-wide lock so a second caller waits its turn (a merge to `main`, an install, a Terminal settings edit). Every lead agent loads it.
+- `plugins/lead`: the lead plugin, `pre-merge-review` (a pull request review procedure and `gate.py`) with its merge gate as the plugin's own hook, and `scripts/machine_lock.py`, which runs a command under one machine-wide lock so a second caller waits its turn (a merge to `main`, an install, a Terminal settings edit); this repo's whole test run and `Doofess/better-tui`'s `npm test` take the same lock. Every lead agent loads it.
 - `skills/`: `chief-of-staff` (the team lead's procedures and the wiki's conventions) and `advisor-switch`.
 - `plugins/designer/` and the `designer` command: the designer plugin, a graphic-designer agent for logos, app icons and picture edits in any project, with a design critic that judges its finalists, its skills `designer:loop`, `designer:brief`, `designer:taste`, `designer:app-icons` and `designer:photoshop`, and its Recraft server (the manual's [designer section](docs/manual.md#the-designer)).
 - The `lead` command: type it in a project and its lead agent starts (below).
