@@ -25,7 +25,7 @@ spec = "#480"
 area = "skill-writer"
 does = "The roster's Sonnet medium builder for docs-led tickets (README.md, docs/, terminal/README.md, docs/images), in a worktree of its own per ticket; a code ticket's own doc lines stay with its builder."
 needs = ["feature:builder-ticket-loop", "feature:guard-git-builder"]
-decided = "#75, #78, #345"
+decided = "#75, #78, #345, #487"
 
 [feature.agent-engine-scout]
 name = "engine-scout"
@@ -51,16 +51,16 @@ spec = "#480"
 area = "skill-writer"
 does = "The roster's Opus high builder for installer tickets (install.ps1, the template, terminal/, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams. No launchers since #341 (#338 removed them)."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #317, #326, #345, #341, #455"
+decided = "#75, #78, #317, #326, #345, #341, #455, #487"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
 status = "shipped"
 spec = "#480"
 area = "skill-writer"
-does = "claude-setup's own team lead as a lead agent: .claude/agents/claude-setup.md (main session only, started by `lead`, outside the 10-agent roster, the one agent file with the Agent tool, no guard) and .claude/claude-setup-settings.json, which `lead` passes as --settings and which holds what .claude/settings.json held but for user level's keys (the worktree base at head, the project trims), with the user-level pre-merge-review off while it overlaps the lead plugin's; the gate is the lead plugin's own hook. .claude/settings.json is deleted, so a plain session here loads user level alone."
+does = "claude-setup's own team lead as a lead agent: .claude/agents/claude-setup.md (main session only, started by `lead`, outside the 9-agent roster, the one agent file with the Agent tool, no guard) and .claude/claude-setup-settings.json, which `lead` passes as --settings and which holds what .claude/settings.json held but for user level's keys (the worktree base at head, the project trims), with the user-level pre-merge-review off while it overlaps the lead plugin's; the gate is the lead plugin's own hook. .claude/settings.json is deleted, so a plain session here loads user level alone."
 needs = ["feature:installer-lead-launcher", "feature:plugin-lead", "feature:project-plugin"]
-decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #317, #326"
+decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #317, #326, #487"
 
 [feature.agent-live-checker]
 name = "live-checker"
@@ -84,18 +84,18 @@ name = "merger"
 status = "shipped"
 spec = "#480"
 area = "skill-writer"
-does = "The roster's Sonnet medium flow agent, working in the spec's integration worktree its brief names (every shell call there, as its shell starts in the main checkout on main; one merger per spec at a time): merges a builder's branch into the integration branch, runs both suites (the mod's as `python tests/run.py --mod`, under the whole-run lock), and pushes the integration branch only when told, and, with a pull request open on it (gh pr list, a draft counting; a gh failure leaves it unpushed), only when the message asking for that push says no review round yet or the reviewed head is recorded, a phrase counting for that push alone; no CLAUDE.md, at most 40 turns."
+does = "The roster's Sonnet medium flow agent, working in the spec's integration worktree its brief names (every shell call there, as its shell starts in the main checkout on main; one merger per spec at a time): merges a builder's branch into the integration branch, runs the Python suite and `claude plugin validate --strict` on the marketplace, each plugin and the project plugin (no mod suite since #487), and pushes the integration branch only when told, and, with a pull request open on it (gh pr list, a draft counting; a gh failure leaves it unpushed), only when the message asking for that push says no review round yet or the reviewed head is recorded, a phrase counting for that push alone; no CLAUDE.md, at most 40 turns."
 needs = ["feature:guard-git-merger", "feature:guard-check-edit", "feature:suite-runner"]
-decided = "#75, #78, #114, #345, #361, #432"
+decided = "#75, #78, #114, #345, #361, #432, #487"
 
 [feature.agent-mod-dev]
 name = "mod-dev builder"
 status = "being removed"
 spec = "#480"
 area = "skill-writer"
-does = "The roster's Opus high builder for better-tui tickets (mods/better-tui), the status bar the mod draws among them since statusbar-dev retired, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence. Each cycle it runs the mod's tests unlocked; its whole-suite step runs them as `python tests/run.py --mod`, under the whole-run lock. It owns the marketplace too (.claude-plugin/), validated by `claude plugin validate --strict .` after a change there (#341)."
+does = "The roster's Opus high builder for better-tui tickets (mods/better-tui), the status bar the mod draws among them since statusbar-dev retired, in a worktree of its own per ticket; it preloads Matt's tdd and plugin-authoring, and builds the engine events in its tests from cited evidence. Each cycle it runs the mod's tests unlocked; its whole-suite step runs them as `python tests/run.py --mod`, under the whole-run lock. It owns the marketplace too (.claude-plugin/), validated by `claude plugin validate --strict .` after a change there (#341). Its agent file is deleted (#487), with `python tests/run.py --mod` and every line naming either, so the roster stands at 9; the mod moves to Doofess/better-tui, whose roster has a builder of its own, and #491 deletes this entry."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #239, #317, #326, #345, #341"
+decided = "#75, #78, #239, #317, #326, #345, #341, #487"
 
 [feature.agent-platform-scout]
 name = "platform-scout"
@@ -112,7 +112,7 @@ spec = "#480"
 area = "skill-writer"
 does = "The roster's Opus high builder for what agents read and run (skills/ and their scripts, .claude/, the designer plugin plugins/designer/, workflows/, the suite runner, global/CLAUDE.md, CLAUDE.md), in a worktree of its own per ticket; it preloads Matt's tdd and writing-for-agents."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #103, #345"
+decided = "#75, #78, #103, #345, #487"
 
 [feature.agent-statusbar-dev]
 name = "statusbar-dev builder"
@@ -128,9 +128,9 @@ name = "test-runner"
 status = "shipped"
 spec = "#480"
 area = "skill-writer"
-does = "The roster's Haiku low verifier that runs the suites in a folder it is given (the mod's as `python tests/run.py --mod`, under the whole-run lock) and reports their counts and failures, fixing nothing; Bash and Read only, no CLAUDE.md, at most 15 turns."
+does = "The roster's Haiku low verifier that runs the suites in a folder it is given (the Python suite, and the plugins' `claude plugin validate --strict`; no mod suite since #487) and reports their counts and failures, fixing nothing; Bash and Read only, no CLAUDE.md, at most 15 turns."
 needs = ["feature:guard-git-scout", "feature:suite-runner"]
-decided = "#75, #78, #345"
+decided = "#75, #78, #345, #487"
 
 [feature.agent-worker]
 name = "User-level worker agent"
@@ -243,7 +243,7 @@ spec = "#480"
 area = "skill-writer"
 does = "CLAUDE.md's `## The main checkout` and `## Flow`: every session keeps the main checkout on main and clean, the lead's only git writes there being a pull of main, adding or removing worktrees and deleting their branches (one that fails on git's index lock retried after 2 seconds, up to 3 times); at implement-spec's step 3 the lead adds the spec's integration worktree, .claude/worktrees/spec-<n> on branch spec-<n>, removing both once the PR merges or closes, or at once for a spec dropped before it has one; work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the recorded head (reviewed, or its fixes as fixes of the reviewed one) under the lead plugin's machine-wide lock; each finding goes back to the builder of the ticket it touches, resumed in its worktree, or else to a fresh builder briefed with its branch and a patch of its uncommitted changes the lead saves at a full path in its scratchpad (git diff --binary HEAD --output after git add -N), never its worktree, asking the user instead when that worktree is mid-merge; each merger brief or resume asking for a push onto a branch with an open PR carries its own phrase for that push alone, no review round yet before the round, and during it the merger merges each fix unpushed until the lead, once pre-merge-review has recorded the reviewed head, resumes it with that head recorded; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main, a failure then going to spec-<n>-fix under the same lead; builder worktrees and branches go once the PR merges or closes, a replaced builder's worktree once its replacement has reported the patch applied and committed."
 needs = ["feature:skill-pre-merge-review", "feature:plugin-lead", "feature:agent-merger", "feature:lead-machine-lock"]
-decided = "#75, #124, #129, #276, #361, #390, #432"
+decided = "#75, #124, #129, #276, #361, #390, #432, #487"
 
 [feature.claude-md-ticket-routing]
 name = "Ticket routing"
@@ -252,16 +252,16 @@ spec = "#480"
 area = "skill-writer"
 does = "Each ticket stays inside one builder's area, its title starting with that area; a slice that crosses areas becomes one ticket per area joined by Blocked by edges, the last carrying the end-to-end check; a file no builder owns routes by NO_BUILDER in tests/test_roster.py; research is no ticket."
 needs = ["feature:claude-md-agent-skills-block"]
-decided = "#120, #122"
+decided = "#120, #122, #487"
 
 [feature.devops-manifest]
 name = "claude-setup's DevOps manifest"
 status = "shipped"
 spec = "#480"
 area = "skill-writer"
-does = "This repo's own DevOps manifest:devops-manifest.toml at the root, one [feature.<id>] table per feature of every builder's area, checked against devops-manifest.schema.json by tests/test_devops_manifest.py with the standard library only, and named in CLAUDE.md, so the global rule binds here."
+does = "This repo's own DevOps manifest:devops-manifest.toml at the root, one [feature.<id>] table per feature of every builder's area, checked against devops-manifest.schema.json by tests/test_devops_manifest.py with the standard library only, and named in CLAUDE.md, so the global rule binds here. The schema's areas are the roster's builders, installer-dev, skill-writer and docs-writer since the mod's builder left (#487); the test lets the entries still in the mod's old area through until #491 deletes them, and fails once none is left, so the allowance goes with them."
 needs = ["feature:global-rule-devops-manifest", "Python 3.11 or later for its test (tomllib)"]
-decided = "#250, #261"
+decided = "#250, #261, #487"
 
 [feature.docs-agents-config]
 name = "Matt's per-repo setup docs"
@@ -1882,8 +1882,8 @@ name = "Suite runner"
 status = "shipped"
 spec = "#480"
 area = "skill-writer"
-does = "tests/run.py runs the tests `python -m unittest discover -s tests` finds, each class in slices of four, across a pool of spawned worker processes (by default 3/8 of the CPU count, rounded down and at least one, each with `OMP_NUM_THREADS=2` unless that is set and not empty, which on the 32-CPU dev PC leaves about six CPUs free, judged at a run's 95th percentile (#449); -j sets any count; its tests' children inherit the thread count, so a model run such as rembg's takes two threads), prints a progress line to stderr at most every 15 s, and ends with unittest's own report and exit code, its counts line then followed on stderr by one line per test that failed the run (a failure, an error or an unexpected success), naming it as it reruns from the start folder's parent (`tests.test_x.Class.test_name`; a subtest by its test, a fixture's error by its class or module, a module that cannot import by its module), or as unittest's report names it when it has no such name (the tests a broken pool never ran by `N tests not run`), so a run cut to its last lines still names them (#461); a green run ends with its counts line; -p runs one file's tests, -s another folder's, and --list prints the test ids. A whole run (no -p or --list) takes the PC's whole-run lock before it finds the tests, an OS file lock on claude-setup-run-py.lock in the temp folder (RUN_PY_LOCK names another), which frees itself when its holder dies and which no worker shares: it waits with no time limit while another whole run holds it, saying on stderr whose run that is and again each minute with the time waited, and a run nested in the holder goes on without it. --mod is the mod suite's whole run under the same lock: `claude plugin test` on each folder in mods/ with a plugin manifest, found by shutil.which, its output and exit code straight through, so its own counts line ends the run; it takes no -s, -p or --list, and with no claude on PATH says so and exits 1 before it takes the lock. Every run, --mod among them, keeps its temp files out of %TEMP% itself, where random-named test folders were most of Defender's scan time on the dev PC (#476): it makes a run folder of its own (run-<8 random characters>) under %TEMP%\\claude\\claude-setup-tests, which that PC's Defender skips as Claude Code's own temp folder (RUN_PY_TEMP names another parent), sets TEMP, TMP and TMPDIR to it for itself and every process it starts, each worker then to a worker-* folder of its own inside it (`claude plugin test` follows TEMP too), and removes it when the run ends, green or red, read-only files included (git makes its objects so, and a plain rmtree leaves them on Windows); it exports its lock's path as RUN_PY_LOCK, so a whole run nested in it waits on the same lock. A killed run leaves its folder, so each run first removes the run folders there older than a day whose run.lock, an OS lock their run held while it lived, is free, and no other folder, a link or junction named as one included; a run that cannot take its own folder's lock stops before it runs a test."
-decided = "#91, #104, #281, #282, #345 (Q148, Q149), #449, #461, #476"
+does = "tests/run.py runs the tests `python -m unittest discover -s tests` finds, each class in slices of four, across a pool of spawned worker processes (by default 3/8 of the CPU count, rounded down and at least one, each with `OMP_NUM_THREADS=2` unless that is set and not empty, which on the 32-CPU dev PC leaves about six CPUs free, judged at a run's 95th percentile (#449); -j sets any count; its tests' children inherit the thread count, so a model run such as rembg's takes two threads), prints a progress line to stderr at most every 15 s, and ends with unittest's own report and exit code, its counts line then followed on stderr by one line per test that failed the run (a failure, an error or an unexpected success), naming it as it reruns from the start folder's parent (`tests.test_x.Class.test_name`; a subtest by its test, a fixture's error by its class or module, a module that cannot import by its module), or as unittest's report names it when it has no such name (the tests a broken pool never ran by `N tests not run`), so a run cut to its last lines still names them (#461); a green run ends with its counts line; -p runs one file's tests, -s another folder's, and --list prints the test ids. A whole run (no -p or --list) takes the PC's whole-run lock before it finds the tests, an OS file lock on claude-setup-run-py.lock in the temp folder (RUN_PY_LOCK names another), which frees itself when its holder dies and which no worker shares: it waits with no time limit while another whole run holds it, saying on stderr whose run that is and again each minute with the time waited, and a run nested in the holder goes on without it. Every run keeps its temp files out of %TEMP% itself, where random-named test folders were most of Defender's scan time on the dev PC (#476): it makes a run folder of its own (run-<8 random characters>) under %TEMP%\\claude\\claude-setup-tests, which that PC's Defender skips as Claude Code's own temp folder (RUN_PY_TEMP names another parent), sets TEMP, TMP and TMPDIR to it for itself and every process it starts, each worker then to a worker-* folder of its own inside it, and removes it when the run ends, green or red, read-only files included (git makes its objects so, and a plain rmtree leaves them on Windows); it exports its lock's path as RUN_PY_LOCK, so a whole run nested in it waits on the same lock. A killed run leaves its folder, so each run first removes the run folders there older than a day whose run.lock, an OS lock their run held while it lived, is free, and no other folder, a link or junction named as one included; a run that cannot take its own folder's lock stops before it runs a test."
+decided = "#91, #104, #281, #282, #345 (Q148, Q149), #449, #461, #476, #487 (no mod suite)"
 
 [feature.visual-v1-readable-scheme]
 name = "Readable terminal scheme"
