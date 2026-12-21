@@ -294,9 +294,9 @@ name = "The manual"
 status = "shipped"
 spec = "#480"
 area = "docs-writer"
-does = "docs/manual.md, the full manual: what you see (better-tui's bar and cards, each shown on a dark and a light background, with no themes and the font read from the terminal), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
+does = "docs/manual.md, the full manual: what the setup gives you (the skills behind the scenes and the designer; better-tui, which lives in its own repository since #480, is one line pointing at Doofess/better-tui), the team lead, lead agents and the `lead` command, the roster, setting up a new Windows machine, the check (run through `lead` as /setup:setup-check), changing something, daily habits, a reference, and the dated history; the README stays short and points here."
 needs = ["feature:docs-readme"]
-decided = "#68, #317, #452"
+decided = "#68, #317, #452, #490"
 
 [feature.docs-manual-designer]
 name = "Manual: the designer section"
@@ -327,27 +327,26 @@ name = "Manual: the reference"
 status = "shipped"
 spec = "#480"
 area = "docs-writer"
-does = "The manual's reference: what goes where (the plugin copies and the designer and lead commands included, better-tui installed from the marketplace), status bar details (the mod's bar, its palette and layout), user level against project level and lead agents, the connectors switch and the artifacts switch (four tool deny rules and the artifact-* skill trims) with what each turns off, the settings merge rules and the tool policy."
+does = "The manual's reference: what goes where (the plugin copies and the designer and lead commands included, and the installer's cleanups of what earlier installs left for better-tui, which lives in its own repository), user level against project level and lead agents, the connectors switch and the artifacts switch (four tool deny rules and the artifact-* skill trims) with what each turns off, the settings merge rules and the tool policy. Its status bar details section went to Doofess/better-tui with the mod (#480)."
 needs = ["feature:docs-manual"]
-decided = "#68, #79, #317"
+decided = "#68, #79, #317, #490"
 
 [feature.docs-readme]
 name = "The README"
 status = "shipped"
 spec = "#480"
 area = "docs-writer"
-does = "README.md, the short front page: what the setup is, what is in it, user level (connectors and artifacts off) against a project's lead agent (the `lead` command, the lead and designer plugins, a plain session loading user level alone), the engineered parts and the status bar pictures (dark, and light beside the status bar section), the install (clone or pull, then Claude Code runs install.ps1, or `pwsh -NoProfile -File install.ps1`; no launchers) and a link to the better-tui README, written in plain language with the detail left to the manual."
-needs = ["feature:docs-images", "feature:docs-better-tui-readme"]
-decided = "#23, #68, #317, #334, #343"
+does = "README.md, the short front page: what the setup is, what is in it, user level (connectors and artifacts off) against a project's lead agent (the `lead` command, the lead and designer plugins, a plain session loading user level alone), the engineered parts, the install (clone or pull, then Claude Code runs install.ps1, or `pwsh -NoProfile -File install.ps1`; no launchers) and one line linking to Doofess/better-tui, where better-tui lives since #480 (no picture, no mod section), written in plain language with the detail left to the manual."
+decided = "#23, #68, #317, #334, #343, #490"
 
 [feature.docs-readme-roster]
 name = "README: the lead and the roster"
 status = "shipped"
 spec = "#480"
 area = "docs-writer"
-does = "The README's section on the lead agent's toolset and the 10-agent roster table (job, model and effort, what each loads, project plugin skills by their `setup:` names), with the per-project recipe (agent file, lead settings file, project plugin), kept in line with the agent files and CLAUDE.md's roster."
+does = "The README's section on the lead agent's toolset and the 9-agent roster table (job, model and effort, what each loads, project plugin skills by their `setup:` names), with the per-project recipe (agent file, lead settings file, project plugin), kept in line with the agent files and CLAUDE.md's roster."
 needs = ["feature:docs-readme", "feature:agent-docs-writer"]
-decided = "#79, #97, #317"
+decided = "#79, #97, #317, #490"
 
 [feature.docs-superpowers-plans]
 name = "Superpowers-era plan files"
@@ -362,7 +361,7 @@ name = "Terminal profile note"
 status = "shipped"
 spec = "#480"
 area = "docs-writer"
-does = "terminal/README.md, two lines on the terminal/ folder: vscode-retired.json, the Campbell colours earlier installs set in VS Code's terminal, which an install takes back; that no install sets a font, cell height, colour scheme or contrast ratio in Windows Terminal or VS Code since #418, one an earlier install set staying; and that better-tui, the user's own install, draws icons only where it recognises a Nerd Font in the font setting."
+does = "terminal/README.md, two lines on the terminal/ folder: vscode-retired.json, the Campbell colours earlier installs set in VS Code's terminal, which an install takes back; that no install sets a font, cell height, colour scheme or contrast ratio in Windows Terminal or VS Code since #418, one an earlier install set staying; and that better-tui, the user's own install (its own repository, Doofess/better-tui, since #480), draws icons only where it recognises a Nerd Font in the font setting."
 needs = ["feature:session-cards-nerd-font-detection", "feature:installer-vscode-retired-colours"]
 decided = "#17, #317, #324, #334, #418"
 
