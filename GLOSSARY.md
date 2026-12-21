@@ -1,6 +1,6 @@
 # claude-setup
 
-A Claude Code setup kept as code, so that every Windows PC the user works on looks and behaves the same, and every project's main agent works the same way.
+A Claude Code setup kept as code, so that every Windows PC the user works on looks and behaves the same, and every project's main agent works the same way. The terms of better-tui, the owner's Claude Code mod, are in its own repository's glossary ([Doofess/better-tui](https://github.com/Doofess/better-tui)).
 
 ## Language
 
@@ -42,141 +42,6 @@ The table every install ends with: one row for each thing that decides what the 
 **Shell matrix**:
 The proof that every Windows shell on a PC (Windows PowerShell, PowerShell 7, Git Bash and cmd) sees the same setup.
 
-### The screen
-
-**Status bar**:
-The line along the bottom of Claude Code that shows where you are, who is working, how full the context is, how much plan is left, and what the session has cost and how long it has run.
-_Avoid_: status line (Claude Code's name for the slot the status bar fills), statusline
-
-**Piece**:
-One item on the status bar, such as the repo, the branch, the model with its effort, a meter or the cost.
-
-**Meter**:
-A gauge on the status bar that fills, and turns from green through yellow and orange to red, as its quantity grows.
-_Avoid_: bar, progress bar
-
-**Context meter**:
-The meter for how full the session's context is, full at the auto-compact point rather than at the end of the window.
-_Avoid_: ctx bar
-
-**Auto-compact point**:
-The context size at which Claude Code compacts the conversation by itself; the context meter's 100%.
-
-**Plan meters**:
-The 5-hour and 7-day meters: how much of the subscription's two usage windows is used.
-_Avoid_: usage bars, rate limits
-
-**Reset time**:
-How long until a plan meter's window starts again.
-
-**Top row**:
-The status bar's own line, before anything is dropped onto the second row.
-
-**Second row**:
-The pieces a narrow window dropped from the top row, drawn on the hint line and lined up under the top row where they can be.
-_Avoid_: overflow row
-
-**Hint line**:
-Claude Code's own row under the status bar, with the permission mode, hints such as `? for shortcuts`, and the pills.
-
-**Pill**:
-A clickable label on the hint line for background work, such as `1 shell`, that opens the task list.
-
-**Task list**:
-Claude Code's list under the hint line of the main session and its background agents.
-_Avoid_: background-tasks list, agent list
-
-**Theme**:
-The Claude Code theme a session draws its own text in; built-in Auto follows the terminal and is the one better-tui recommends.
-_Avoid_: colour scheme (that is the terminal's), palette (that is the mod's)
-
-**Reference colours**:
-The colours Claude Code's dark theme draws, as on the reference background #0C0C0C; every colour better-tui draws or writes starts from them.
-_Avoid_: base colours (a theme's base is something else), default colours
-
-**Colour correction**:
-Moving a reference colour to the current terminal background so it keeps its hue and its contrast; on the reference background it changes nothing.
-_Avoid_: colour mapping, recolouring
-
-**Generated theme**:
-One of the two Claude Code themes better-tui writes from the reference colours, one for dark terminal backgrounds and one for light, each for the latest background of its kind; an optional extra a user may pick, as better-tui colour-corrects without it.
-_Avoid_: better-tui theme, custom theme (any user can write one)
-
-**Palette**:
-The reference colours after colour correction, which better-tui draws its own rows in.
-_Avoid_: theme, colour scheme
-
-**Colour scheme**:
-The terminal's 16 colours.
-_Avoid_: theme (that is Claude Code's)
-
-**Terminal background**:
-The colour behind the terminal's text; colour correction moves every reference colour to it, so the mod reads on any background.
-_Avoid_: theme, colour scheme
-
-### Session cards
-
-**Mod**:
-An add-on that changes Claude Code's own interface through its mod API.
-_Avoid_: plugin (a mod is loaded as one, but most plugins change no interface)
-
-**better-tui**:
-The mod that makes a long session easier to scan and look the same on any terminal background: the status bar, the session cards (prompt cards, command cards, tool rows, agent rows, turn-end lines and the second row), and the generated theme. Anyone installs it from the marketplace.
-_Avoid_: session-cards mod (its name before its first release), session mod, readable-session (its retired predecessor)
-
-**Marketplace**:
-This repo's plugin catalogue, `rotemgrinhut`, from which anyone installs better-tui with Claude Code's own plugin commands, with no clone or installer. It lists better-tui alone.
-_Avoid_: store, registry
-
-**Release**:
-A numbered version of better-tui, set in its plugin manifest. Users get a change only through a release, so every change to its shipped files bumps the version.
-_Avoid_: build, deploy
-
-**Prompt card**:
-One of the user's prompts, drawn as a coloured card headed with the time it was sent.
-
-**Command card**:
-A slash command's output, drawn as a violet card of its own.
-
-**Tool row**:
-A tool call shrunk to one short row: an icon and a few words.
-
-**Full view**:
-Claude Code's detailed transcript, opened with ctrl+o, where each tool call is a row of its own with its result under it.
-_Avoid_: detailed view, ctrl+o view
-
-**Folded line**:
-The one dim line Claude Code draws in place of a finished run of tool calls, counting them (`Read 2 files`, `Ran 1 shell command`).
-_Avoid_: count line, group line, summary line
-
-**Call row**:
-A tool call's own row in the full view: its bullet, the tool's name and its input (`● Bash(python --version)`).
-_Avoid_: tool row, which is the main transcript's one-row call
-
-**Theme hint**:
-better-tui's one line on the status bar, shown when the theme is of the other kind from the terminal's background, recommending `auto`.
-_Avoid_: the hint, theme warning; not the hint line, which is Claude Code's
-
-**Symbol icons**:
-The icons better-tui draws from ordinary Unicode symbols, which any font shows.
-_Avoid_: Unicode set, plain icons
-
-**Nerd Font icons**:
-The richer icon set, drawn where a Nerd Font is recognised.
-_Avoid_: NF icons, glyphs
-
-**Word labels**:
-The words the status bar draws in place of an icon (`Branch →`, `Repo →`). With no icons at all (no Nerd Font, no `⚷`), one arrow after the repo stands for `Branch →`: `Repo → owner/name → main`.
-
-**Agent row**:
-A subagent's row, drawn in the transcript and the task list: its head (its state in the transcript, the word `Subagent` in the task list), its agent chip, model and effort, what it is doing, how long it has run and the tokens it has used.
-
-**Agent chip**:
-An agent's name in black on a block of its colour, the colour the conversation's own chip for that agent takes.
-
-**Turn-end line**:
-The coloured line that closes each turn, with how long the turn took and when it finished.
-
 ### Review and checks
 
 **Pre-merge review**:
@@ -211,7 +76,7 @@ A claim about how the engine behaves, settled from its installed binary or its m
 ### The global layer
 
 **Global layer**:
-Everything this repo installs at user level, on every PC for every project: the template, the look, the global rules, the global skills, the saved workflows and the wiki. It also installs the lead plugin, the designer toolset and the two launchers.
+Everything this repo installs at user level, on every PC for every project: the template, the global rules, the global skills, the saved workflows and the wiki. It also installs the lead plugin, the designer toolset and the two launchers.
 _Avoid_: global config
 
 **Global rules**:
