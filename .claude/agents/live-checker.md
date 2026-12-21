@@ -43,6 +43,7 @@ Scratch files, but for a demo's project folder in your lead's `C:\dev\livecheck-
 
 ## A docs picture
 - A docs picture of a Claude Code window is a demo window, captured as above. Pass the background the brief names with `-Background <hex>` and its width with `-Columns`.
+- A capture that adds Terminal settings (`-Background`, `-Font`, `-FontSize`, so every docs picture) runs with its PowerShell tool call's `run_in_background`, as it can outlast the 600 s a foreground call allows; wait for its completion notice.
 - Copy the PNG to the path the brief names.
 
 ## A web page
