@@ -13,8 +13,8 @@ manifest entries were a quarter of claude-setup's, and claude-setup's live check
 change paid for claude-setup's machinery, and every installer change risked the mod.
 
 The new repository has its own lead, `better-tui`, with a roster written for the mod, its own guards, its own trimmed
-live check, its own glossary, manual, ADRs and DevOps manifest, one test command that CI runs on Ubuntu and Windows,
-and a TypeScript language server for its builder. It starts at version 1.2.2. This ADR is recorded in both
+live check, its own glossary, manual, ADRs and DevOps manifest, one test command that CI runs on Ubuntu, Windows
+and macOS, and a TypeScript language server for its builder. It starts at version 1.2.2. This ADR is recorded in both
 repositories.
 
 ## What moved, what stayed

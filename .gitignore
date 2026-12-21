@@ -1,6 +1,5 @@
 backups/
 __pycache__/
 .claude/worktrees/
-mods/better-tui/tsconfig.json
 node_modules/
 .playwright-mcp/
