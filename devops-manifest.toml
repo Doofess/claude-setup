@@ -718,8 +718,8 @@ replaced_by = "nothing: the user installs better-tui as any user does"
 name = "Installer Claude Code and Python rows"
 status = "shipped"
 area = "installer-dev"
-does = "The `Claude Code version` row fails a Claude Code older than 2.1.308 or not from the native installer (claude resolving to ~/.local/bin/claude.exe, its version under ~/.local/share/claude/versions), and the `Python version` row a Python older than 3.11, the test suite's floor, which ruff.toml's target-version follows since #324 took the status bar check's 3.10 floor."
-decided = "#17, #92, #250, #317, #324"
+does = "The `Claude Code version` row fails a Claude Code older than 2.1.346 (since #470: skill overrides key by key at both levels, the newest engine fact the setup leans on, past 2.1.332's onFailure: block, worktree.baseRef, omitClaudeMd and the gate reading Monitor; 2.1.308 before) or not from the native installer (claude resolving to ~/.local/bin/claude.exe, its version under ~/.local/share/claude/versions), and the `Python version` row a Python older than 3.11, the test suite's floor, which ruff.toml's target-version follows since #324 took the status bar check's 3.10 floor."
+decided = "#17, #92, #250, #317, #324, #470"
 
 [feature.installer-no-nerd-font]
 name = "Installer no-Nerd-Font switch"
@@ -1061,6 +1061,14 @@ area = "installer-dev"
 does = "Copies each workflows/*.js into ~/.claude/workflows/, where Claude Code loads user-level workflows, when missing or different; a workflow the user added stays. The `Saved workflows` row fails one missing or different."
 decided = "#75, #80"
 
+[feature.installer-worktree-refusal]
+name = "Installer main-checkout-only full run"
+status = "shipped"
+area = "installer-dev"
+does = "Every run but -Check, -Project's included, refuses before the machine-wide lock (exit 1, one line saying why and naming `pwsh -NoProfile -File \"<main checkout>\\install.ps1\"`) when install.ps1's folder is a linked worktree (its git dir is not the common dir), a checkout whose branch is not main (a detached HEAD included) or no git clone, as a run installs that folder's own rules, skills and plugins; -AnyCheckout, with its reason in the param block and help, lets a deliberate run go on. -Check runs anywhere."
+needs = ["feature:installer-check"]
+decided = "#470"
+
 [feature.lead-machine-lock]
 name = "Lead machine-wide lock"
 status = "shipped"
@@ -1081,8 +1089,8 @@ decided = "#361"
 name = "Lint pins"
 status = "shipped"
 area = "installer-dev"
-does = "package.json and package-lock.json pin @biomejs/biome 2.6.3; biome.json lints mods/**/*.ts and .tsx on the recommended preset with three rules off and the formatter off; ruff.toml sets line length 120, a py311 target and its ignores, each with its reason, and turns BLE001 (blind except) off only for the last-resort handlers of git_guard.py, notes_guard.py and the pre-merge gate.py."
-decided = "#45, #72, #115, #332"
+does = "package.json and package-lock.json pin @biomejs/biome 2.6.11 (2.6.3 until #470); biome.json lints mods/**/*.ts and .tsx on the recommended preset with three rules off and the formatter off; ruff.toml sets line length 120, a py311 target and its ignores, each with its reason, and turns BLE001 (blind except) off only for the last-resort handlers of git_guard.py, notes_guard.py and the pre-merge gate.py."
+decided = "#45, #72, #115, #332, #470"
 
 [feature.plugin-designer]
 name = "Designer plugin"

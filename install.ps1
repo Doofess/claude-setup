@@ -6,7 +6,9 @@
 .DESCRIPTION
   Every run but -Check runs whole under the lead plugin's machine-wide lock (plugins/lead/scripts/machine_lock.py): it
   runs itself again under the lock, in the same engine with the same parameters, and exits with that run's code, so a
-  second install, or a lead's merge to main, waits its turn. A run already under the lock goes straight on.
+  second install, or a lead's merge to main, waits its turn. A run already under the lock goes straight on. Before the
+  lock, every run but -Check refuses (exit 1, one line naming the main checkout's command) when this script's folder
+  is a worktree, a checkout not on main or no git clone, as it installs that folder's files (#470; -AnyCheckout).
   1. Backs up ~/.claude/{CLAUDE.md,settings.json,statusbar.py,statusline.py,keybindings.json,claude-setup-state.json,agents/}
      and ~/.claude.json to ~/.claude/backups/claude-setup-<stamp>/
   2. No reset step since #452: the one-time reset of a PC ran its course and is gone. The keys it wrote to
@@ -129,9 +131,16 @@
   Run it once per PC in every clone that enables a plugin or shares its memory. With -Check it backs up and installs
   nothing and prints only the rows.
 
+.PARAMETER AnyCheckout
+  Lets a run but -Check go on from a worktree or a checkout that is not on main, which it refuses otherwise (#470):
+  it installs this folder's rules, skills and plugins, so only the main checkout on main, after a merge, is the
+  reviewed setup. For a deliberate run of unmerged work, on a PC meant for it. -Check runs anywhere without it.
+
 #>
 [CmdletBinding()]
-param([switch]$SkipFont, [switch]$KeepFont, [switch]$KeepScheme, [switch]$Check, [switch]$Json, [string]$Project)
+# AnyCheckout: a deliberate run of unmerged work from a worktree or a checkout off main (#470), refused without it, as
+# such a run would install a branch nobody reviewed (Get-InstallSourceRefusal).
+param([switch]$SkipFont, [switch]$KeepFont, [switch]$KeepScheme, [switch]$Check, [switch]$Json, [string]$Project, [switch]$AnyCheckout)
 
 $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
@@ -1256,6 +1265,32 @@ function Get-MainCheckout([string]$repoDir, [scriptblock]$git = { & git @args })
     }
   }
   return [IO.Path]::GetFullPath($main)
+}
+
+# Why a full run needs the main checkout on main (#470): it copies $repoDir's own rules, skills and plugins onto the PC,
+# so a run from a worktree, or a checkout on another branch, would install a branch nobody reviewed. Returns '' for the
+# main checkout with main checked out, else the one line the run prints before it exits 1: why, and how to run it from
+# the main checkout. A folder that is no clone refuses too, as nothing says it holds main. Reads only.
+function Get-InstallSourceRefusal([string]$repoDir, [scriptblock]$git = { & git @args }) {
+  $override = 'or add -AnyCheckout for a deliberate run'
+  $dirs = Invoke-Git $git @('-C', $repoDir, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir')
+  if ($dirs.Code -ne 0 -or @($dirs.Lines).Count -lt 2) {
+    return "install.ps1: refusing a full install from $repoDir, which is no git clone: run install.ps1 from a clone of this repo, on main, $override"
+  }
+  $main = Get-MainCheckout $repoDir $git
+  $runMain = "pwsh -NoProfile -File `"$(Join-Path $main 'install.ps1')`""
+  $head = Invoke-Git $git @('-C', $repoDir, 'symbolic-ref', '-q', '--short', 'HEAD')
+  $branch = if ($head.Code -eq 0 -and $head.Text) { "branch $($head.Text)" } else { 'a detached HEAD' }
+  $gitDir = [IO.Path]::GetFullPath(@($dirs.Lines)[0]).TrimEnd('\', '/')
+  $commonDir = [IO.Path]::GetFullPath(@($dirs.Lines)[1]).TrimEnd('\', '/')
+  if ($gitDir -ine $commonDir) {
+    return "install.ps1: refusing a full install from $repoDir, a worktree ($branch), as it would install that branch's rules and skills: run it from the main checkout on main, $runMain, $override"
+  }
+  if ($head.Code -ne 0 -or $head.Text -cne 'main') {
+    $now = if ($head.Code -eq 0 -and $head.Text) { "is on $branch" } else { 'has a detached HEAD' }
+    return "install.ps1: refusing a full install from $repoDir, which $now, not main: switch it to main (git switch main) and run $runMain, $override"
+  }
+  return ''
 }
 
 # True when $path is $root or a path under it, whatever its case, slashes or trailing slash. Reads nothing on disk, so a
@@ -4425,6 +4460,11 @@ foreach ($tool in 'claude', 'git', 'python') {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
   }
 }
+# Every run but -Check installs this folder's own files, so it goes on only from the main checkout on main (#470;
+# Get-InstallSourceRefusal says why), unless -AnyCheckout says the run is deliberate. Before the lock, so a refused run
+# never waits on another install.
+$sourceRefusal = if ($Check -or $AnyCheckout) { '' } else { Get-InstallSourceRefusal $repo }
+if ($sourceRefusal) { Write-Color $sourceRefusal 203; exit 1 }
 $pythonExe = [string](Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 $machineLock = Join-Path $repo 'plugins\lead\scripts\machine_lock.py'
 $locked = Invoke-InstallUnderLock ([bool]$Check) $env:LEAD_MACHINE_LOCK_HELD $pythonExe $machineLock $PSCommandPath $PSBoundParameters
@@ -5018,7 +5058,9 @@ $windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_A
 Add-SameRow 'Auto-compact window' $windowRow.Expected $windowRow.Actual $windowRow.Ok
 $claudeCmd = Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1
 $claudePath = if ($claudeCmd) { [string]$claudeCmd.Source } else { '' }
-$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.308'
+# The floor is the newest engine fact the setup leans on (#470): skill overrides key by key at both levels (2.1.346),
+# past 2.1.332's onFailure: block on the guards, worktree.baseRef, omitClaudeMd and the gate reading Monitor commands.
+$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.346'
 Add-SameRow 'Claude Code version' $claudeVersionRow.Expected $claudeVersionRow.Actual $claudeVersionRow.Ok
 $pythonRow = Get-PythonVersionRow (& python --version 2>&1 | Out-String)
 Add-SameRow 'Python version' $pythonRow.Expected $pythonRow.Actual $pythonRow.Ok

@@ -6436,6 +6436,142 @@ class LockedRunStaticTest(unittest.TestCase):
         self.assertTrue(os.path.exists(MACHINE_LOCK))
 
 
+# A full install only from the main checkout on main (#470): install.ps1 copies its own folder's rules, skills and
+# plugins onto the PC, so a run from a worktree, or a checkout on another branch, would install unreviewed work. An
+# install shaped like install.ps1's start, with its own refusal lines (source_glue()) after its helpers, then a line
+# that says it went on.
+INSTALL_SOURCE_DRIVER = """param([switch]$Check, [switch]$AnyCheckout, [string]$Project, [string]$Repo)
+$ErrorActionPreference = 'Stop'
+$quiet = $false
+{HELPERS}
+$repo = $Repo
+{GLUE}
+[Console]::Out.WriteLine('went on')
+exit 0
+"""
+
+
+def source_glue():
+    """install.ps1's own lines that refuse a full install from anywhere but the main checkout on main."""
+    m = re.search(r"^\$sourceRefusal = .*\n.*\n", read("install.ps1"), re.MULTILINE)
+    assert m is not None, "install.ps1 has no $sourceRefusal lines"
+    return m.group(0)
+
+
+class InstallSourceBase:
+    """A full run refuses a worktree and a checkout off main; -Check runs anywhere, and -AnyCheckout overrides."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="_install_source_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.script = os.path.join(self.tmp, "install.ps1")
+        with open(self.script, "w", encoding="utf-8") as f:
+            f.write(INSTALL_SOURCE_DRIVER.replace("{HELPERS}", ps_functions(
+                "Write-Color", "Invoke-Git", "Get-MainCheckout", "Get-InstallSourceRefusal")).replace("{GLUE}", source_glue()))
+        # The machine's git config stays out, as in LintToolsBase.
+        gitconfig = os.path.join(self.tmp, "gitconfig")
+        with open(gitconfig, "w", encoding="utf-8") as f:
+            f.write("[user]\n\tname = Source Test\n\temail = source@example.invalid\n[init]\n\tdefaultBranch = main\n")
+        env = {k: v for k, v in engine_env(self.engine[0]).items() if not k.upper().startswith("GIT_")}
+        self.env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=gitconfig)
+        self.main = os.path.join(self.tmp, "claude-setup")
+        os.makedirs(self.main)
+        self.git("init", "-q", self.main)
+        with open(os.path.join(self.main, "README.md"), "w", encoding="utf-8") as f:
+            f.write("x\n")
+        self.git("add", "README.md")
+        self.git("commit", "-q", "-m", "root")
+
+    def git(self, *args, cwd=None):
+        r = subprocess.run(["git", *args], cwd=cwd or self.main, capture_output=True, text=True, encoding="utf-8",
+                           env=self.env)
+        self.assertEqual(r.returncode, 0, "git %s: %s%s" % (" ".join(args), r.stdout, r.stderr))
+
+    def run_install(self, repo, *more):
+        return run_ps(self.engine[1] + [self.script, "-Repo", repo, *more], self.env)
+
+    def assertWentOn(self, r):
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "went on"), r.stdout + r.stderr)
+
+    def assertRefused(self, r, *words):
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        lines = [l for l in r.stdout.splitlines() if l.strip()]
+        self.assertEqual(len(lines), 1, r.stdout)   # one line saying why, and how to run it from the main checkout
+        for w in words:
+            self.assertIn(w, lines[0])
+        self.assertNotIn("went on", r.stdout)
+        return lines[0]
+
+    def test_the_main_checkout_on_main_installs(self):
+        self.assertWentOn(self.run_install(self.main))
+
+    def test_a_worktree_refuses_and_names_the_main_checkouts_install(self):
+        tree = os.path.join(self.main, ".claude", "worktrees", "t1")
+        self.git("worktree", "add", "-q", "-b", "t1", tree)
+        line = self.assertRefused(self.run_install(tree), "worktree", "-AnyCheckout")
+        main = os.path.realpath(self.main)
+        self.assertIn('pwsh -NoProfile -File "%s"' % os.path.join(main, "install.ps1"), line)
+
+    def test_a_worktree_on_main_still_refuses(self):
+        # The main checkout on another branch leaves main free for a worktree: its git dir is still not the common one.
+        self.git("switch", "-q", "-c", "other")
+        tree = os.path.join(self.tmp, "tree-on-main")
+        self.git("worktree", "add", "-q", tree, "main")
+        self.assertRefused(self.run_install(tree), "worktree")
+
+    def test_the_main_checkout_off_main_refuses_and_names_its_branch(self):
+        self.git("switch", "-q", "-c", "feature")
+        self.assertRefused(self.run_install(self.main), "feature", "main", "-AnyCheckout")
+
+    def test_a_detached_head_refuses(self):
+        self.git("switch", "-q", "--detach")
+        self.assertRefused(self.run_install(self.main), "detached", "-AnyCheckout")
+
+    def test_a_folder_that_is_no_git_clone_refuses(self):
+        plain = os.path.join(self.tmp, "plain")
+        os.makedirs(plain)
+        self.assertRefused(self.run_install(plain), "git", "-AnyCheckout")
+
+    def test_check_runs_anywhere(self):
+        tree = os.path.join(self.main, ".claude", "worktrees", "t1")
+        self.git("worktree", "add", "-q", "-b", "t1", tree)
+        self.assertWentOn(self.run_install(tree, "-Check"))
+        self.assertWentOn(self.run_install(tree, "-Check", "-Project", self.main))
+
+    def test_a_project_run_from_a_worktree_refuses_too(self):
+        # -Project runs this folder's install code, which writes the PC's plugin records and state file: every run but
+        # -Check, as with the machine-wide lock.
+        tree = os.path.join(self.main, ".claude", "worktrees", "t1")
+        self.git("worktree", "add", "-q", "-b", "t1", tree)
+        self.assertRefused(self.run_install(tree, "-Project", self.main), "worktree")
+
+    def test_any_checkout_is_the_deliberate_override(self):
+        tree = os.path.join(self.main, ".claude", "worktrees", "t1")
+        self.git("worktree", "add", "-q", "-b", "t1", tree)
+        self.assertWentOn(self.run_install(tree, "-AnyCheckout"))
+        self.git("switch", "-q", "--detach", cwd=tree)
+        self.assertWentOn(self.run_install(tree, "-AnyCheckout"))
+
+
+per_engine(InstallSourceBase, globals())
+
+
+class InstallSourceStaticTest(unittest.TestCase):
+    def test_the_refusal_comes_before_the_lock_and_every_step_that_writes(self):
+        # Before the lock, so a refused run never waits on another install; the locked rerun gets -AnyCheckout with
+        # the other parameters it was given ($PSBoundParameters).
+        text = read("install.ps1")
+        glue = text.index(source_glue())
+        self.assertLess(text.index("foreach ($tool in 'claude', 'git', 'python') {"), glue)   # git is on PATH
+        self.assertLess(glue, text.index(lock_glue()))
+        self.assertLess(glue, text.index("if ($Project) {"))
+        self.assertLess(glue, text.index(INSTALL_BLOCK))
+        self.assertEqual(len(re.findall(r"(?m)^\s*Backup-ClaudeConfig ", text[:glue])), 0)
+        param = text[text.index("\nparam("):text.index("$ErrorActionPreference = 'Stop'")]
+        self.assertIn("[switch]$AnyCheckout)", param)
+        self.assertIn(".PARAMETER AnyCheckout", text)
+
+
 # The setup-check skill lives in this repo's project plugin since #296, no longer in the global layer's skills/.
 SETUP_CHECK = (".claude", "plugin", "skills", "setup-check", "SKILL.md")
 
@@ -8891,8 +9027,10 @@ class NewPcStaticTest(unittest.TestCase):
         self.assertEqual(block.count("Get-StatusLineNote"), 1)
 
     def test_the_version_row_checks_where_claude_resolves(self):
+        # #470: the floor is the newest engine fact the setup leans on, skill overrides key by key (2.1.346), past
+        # 2.1.332's onFailure: block, worktree.baseRef, omitClaudeMd and the gate reading Monitor.
         tail = verify_tail()
-        self.assertIn("$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.308'", tail)
+        self.assertIn("$claudeVersionRow = Get-ClaudeVersionRow $claudeVersionText $claudePath $HOME '2.1.346'", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow 'Claude Code version' ")]
         self.assertEqual(rows, ["Add-SameRow 'Claude Code version' $claudeVersionRow.Expected $claudeVersionRow.Actual $claudeVersionRow.Ok"])
 

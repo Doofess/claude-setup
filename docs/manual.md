@@ -981,7 +981,8 @@ entry in `env` still hides the shell's value. A non-string value in `env` is rea
 there is a FAIL too (unprobed), and still hides the shell's value. The window is compared as a token count against the
 template's 400000, and any other window is a FAIL; so is a value Claude Code drops, ignores or raises, with the reason
 beside the window. An `auto` or unset window counts as 400000 for Opus 5.5, the window Claude Code 2.1.336 gives it),
-and Claude Code 2.1.308+ from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
+and Claude Code 2.1.346+ (skill overrides that apply key by key at both levels, the newest engine fact the setup leans
+on) from the native installer (`claude` resolving to `~/.local/bin/claude.exe`,
 with its version in `~/.local/share/claude/versions`), Python 3.11+ (the test suite's floor, and ruff's target) and Git Bash. The shell rows cover the rest:
 `Terminal default profile` (PowerShell 7),
 `Git Bash profile` (present in Windows Terminal), `PowerShell 7` (pwsh found), `Windows PowerShell policy`
@@ -1070,8 +1071,10 @@ nothing, so `~/.claude/claude-setup-state.json` holds no `flags`, and the next r
    plugin's machine-wide lock so another lead's merge to `main` waits its turn:
    `python -I -S ~/.claude/claude-setup-plugins/lead/scripts/machine_lock.py gh pr merge <PR url> --squash --delete-branch --match-head-commit <full headRefOid>`.
    Leave the worktree directory first, or its removal fails.
-4. Install from `main`, never from a worktree (a worktree's install puts the branch's skills and rules on the PC):
-   `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`.
+4. Install from `main`, never from a worktree (a worktree's install would put the branch's skills and rules on the PC):
+   `git pull` in `C:\dev\claude-setup`, then `pwsh -NoProfile -File install.ps1`. Every run but `-Check` refuses,
+   exiting 1 with one line that says why and names the main checkout's command, when its folder is a worktree or not
+   on `main` (or no git clone); `-AnyCheckout` lets a deliberate run of unmerged work go on. `-Check` runs anywhere.
 
 On the other machine: `git pull` on `main`, then the same install. From Claude Code's `!` prompt (Git Bash, so use
 forward slashes):

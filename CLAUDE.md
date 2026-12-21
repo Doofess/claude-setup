@@ -48,7 +48,7 @@ Each ticket stays inside one builder's area, as the roster table under `## Agent
 - Releases: every pull request that changes better-tui's shipped files (any file in `mods/better-tui/`, which the marketplace ships whole) raises its `version` in `mods/better-tui/.claude-plugin/plugin.json`, patch for a fix, minor for a feature, as users get a change only through a version bump (ADR 0003).
 
 ## Install
-- Only from main, after merging: `pwsh -NoProfile -File install.ps1`. A worktree's install puts the branch's skills and rules on the PC.
+- Only from main, after merging: `pwsh -NoProfile -File install.ps1`. A worktree's install would put the branch's skills and rules on the PC, so every run but `-Check` refuses (exit 1, one line) from a worktree or a checkout off `main`, unless `-AnyCheckout` makes it deliberate (#470).
 - `install.ps1` must parse under Windows PowerShell 5.1. The tests check it under both engines (`ParseTest_powershell` and `ParseTest_pwsh` in `tests/test_install.py`).
 - `-Check` never changes anything.
 
