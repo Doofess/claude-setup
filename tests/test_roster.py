@@ -66,9 +66,6 @@ SCOUTS = ("engine-scout", "platform-scout")
 DEMO_RUNNERS = ("live-checker", "engine-scout", "skill-writer")
 # Tracked top-level entries no builder owns, each with why.
 NO_BUILDER = {
-    # #487 (spec #480): better-tui moved to Doofess/better-tui; #491 deletes both folders and, with them, these two lines.
-    "mods/": "the better-tui mod's old copy, which Doofess/better-tui builds now; #491 deletes it",
-    ".claude-plugin/": "the rotemgrinhut marketplace's old copy, which Doofess/better-tui serves now; #491 deletes it",
     "tests/": "a test goes with the code it tests (the runner itself is skill-writer's, in OWNED_FILES)",
     "GLOSSARY.md": "Matt's domain-modeling writes it, in the lead's grilling with the user (docs/agents/domain.md)",
     "LICENSE": "the user's own choice of licence",
@@ -110,9 +107,9 @@ BROWSER_JOB_TOOLS = {"browser_" + t for t in ("navigate", "resize", "wait_for", 
 HOOK_COMMAND ='python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
 SUITE = "python tests/run.py"  # the whole Python suite, test classes in parallel (#91)
 # Each plugin claude-setup ships, by its folder (#289); `|| exit 1` stops at the first that fails.
-# #296: and the project plugin, .claude/plugin, validated beside them. #341 (spec #334): and the repo root first, which
-# validates the marketplace, .claude-plugin/marketplace.json.
-PLUGINS_VALIDATE = 'for p in . plugins/*/ .claude/plugin/; do claude plugin validate --strict "$p" || exit 1; done'
+# #296: and the project plugin, .claude/plugin, validated beside them. #491 (spec #480): no repo root since the
+# marketplace it validated left with better-tui for Doofess/better-tui.
+PLUGINS_VALIDATE = 'for p in plugins/*/ .claude/plugin/; do claude plugin validate --strict "$p" || exit 1; done'
 # An async subagent's foreground shell call moves to the background after this, whatever its timeout (2.1.332).
 SUBAGENT_FOREGROUND_CAP_S = 180
 

@@ -220,10 +220,11 @@ class InstallerTest(unittest.TestCase):
         # stopped installing any agent file at user level, so the installer reads no agents/ of the repo's.
         for gone in ("mcp-presets", os.path.join("plugins", "photo-edit"), "mcp_off.py", "chrome_off.py"):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
-        # The root's .claude-plugin holds the marketplace alone (#339, spec #334: it lists better-tui alone), so the
-        # repo itself is no plugin. plugins/ is back since spec #285 for the plugins only a launcher loads, by
-        # --plugin-dir (the lead's, the designer's): it holds no marketplace, so neither can be installed as a plugin.
-        self.assertEqual(os.listdir(os.path.join(ROOT, ".claude-plugin")), ["marketplace.json"])
+        # The root has no .claude-plugin: its marketplace left with better-tui for Doofess/better-tui (#491, spec #480),
+        # so the repo itself is neither a plugin nor a marketplace. plugins/ is back since spec #285 for the plugins only
+        # a launcher loads, by --plugin-dir (the lead's, the designer's): it holds no marketplace, so neither can be
+        # installed as a plugin.
+        self.assertFalse(os.path.exists(os.path.join(ROOT, ".claude-plugin")))
         for dirpath, _, files in os.walk(os.path.join(ROOT, "plugins")):
             self.assertNotIn("marketplace.json", files, dirpath)
         # From global/, only the rules file: the rest of the folder (if any) is not the installer's.
