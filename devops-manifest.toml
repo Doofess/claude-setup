@@ -46,9 +46,9 @@ replaced_by = "Claude Code's built-in Explore agent"
 name = "installer-dev builder"
 status = "shipped"
 area = "skill-writer"
-does = "The roster's Opus high builder for installer tickets (install.ps1, the template, terminal/, shell_matrix.py, the lint and package pins), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams. No launchers since #341 (#338 removed them)."
+does = "The roster's Opus high builder for installer tickets (install.ps1, the template, terminal/, shell_matrix.py, the lint config ruff.toml), in a worktree of its own per ticket; it preloads Matt's tdd and tests at its standing seams. No launchers since #341 (#338 removed them); the package pins and Biome's config left with the mod's linter (#489, spec #480)."
 needs = ["feature:builder-ticket-loop", "feature:guard-check-edit", "feature:guard-git-builder", "feature:installer-matt-plugin"]
-decided = "#75, #78, #317, #326, #345, #341, #455, #487"
+decided = "#75, #78, #317, #326, #345, #341, #455, #487, #489"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
