@@ -831,7 +831,7 @@ class RosterTest(unittest.TestCase):
     def test_each_area_names_its_commands(self):
         suite = SUITE
         # #289: every folder under plugins/ (the lead plugin, the designer's), validated with --strict, which fails on a
-        # type error (#107), so a plugin added later needs no new command.
+        # manifest warning, so a plugin added later needs no new command.
         plugins = PLUGINS_VALIDATE
         for name, commands in {
             # #104: each cycle runs one class; a slow seam's whole file runs through the runner's pool.
@@ -841,7 +841,7 @@ class RosterTest(unittest.TestCase):
                              suite + " -p test_agent_hooks.py", plugins],
             "docs-writer": [suite],
             "test-runner": [suite, plugins],
-            "merger": [suite, plugins],  # #103 item 8: the merge commit's plugins are type-checked too
+            "merger": [suite, plugins],  # #103 item 8: the merge commit's plugins are validated too
             "live-checker": ["capture.ps1"],  # a docs picture is a demo window (#326)
             "engine-scout": [".claude/plugin/skills/live-check/engine.ps1"],
             "machine-checker": ["install.ps1 -Check -Json"],

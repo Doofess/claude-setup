@@ -30,6 +30,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from fractions import Fraction
@@ -355,8 +356,8 @@ class Lock(NamedTuple):
     path: str
     held: str
     holder_bytes: int
-    take: object
-    release: object
+    take: Callable[[int], bool]  # True once it holds the byte, False while another holds it
+    release: Callable[[int], None]
     what: str
 
 
