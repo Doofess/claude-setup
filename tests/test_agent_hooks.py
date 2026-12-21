@@ -1836,6 +1836,10 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
   Write-Output "started: $ArgumentList"
   Write-Output "wt: $FilePath"
   Write-Output "demo NO_COLOR=[$env:NO_COLOR]"   # the environment wt hands the demo: capture.ps1's own
+  # With FAKE_THEME_DIR, a plugin the demo loads writes two theme files there at session start, one new, one changed.
+  if ($env:FAKE_THEME_DIR) {
+    foreach ($kind in 'dark', 'light') { [IO.File]::WriteAllText("$env:FAKE_THEME_DIR\paper-$kind.json", 'demo') }
+  }
   # With FAKE_WT_SETTINGS, Terminal's settings file as the tab finds it is kept beside it (.seen), and FAKE_WT_FROM and
   # FAKE_WT_TO are an edit someone makes to it while the demo runs.
   if ($env:FAKE_WT_SETTINGS) {
@@ -2669,7 +2673,16 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
 
     def test_a_burst_puts_back_what_one_capture_puts_back_after_its_last_frame(self):
         # #388: a burst keeps every promise one frame keeps: the temporary profile out of Terminal's settings and the
-        # machine-wide lock freed (#375), all once its last frame is saved.
+        # machine-wide lock freed (#375), the theme files put back, all once its last frame is saved.
+        config = tempfile.mkdtemp(prefix="capture themes ")
+        self.addCleanup(shutil.rmtree, config, True)
+        themes = os.path.join(config, "themes")
+        os.makedirs(themes)
+        env = {"FAKE_THEME_DIR": themes, "CLAUDE_CONFIG_DIR": config}
+        code, out, png, settings = self.capture("-Frames", "3", env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*took out paper-dark\.json")
+        self.assertEqual(os.listdir(themes), [], out)
         code, out, line, before, seen, after = self.font_check("-Frames", "3")
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*took temporary profile")
@@ -3001,6 +3014,34 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertEqual(cfg["theme"], "custom:designer:ink", out)
         # The worktree's copy is the one checked, not the install's, which ships pal.
         self.assert_refused_naming("pal.json", *branch, "-Theme", "custom:designer:pal", env={"USERPROFILE": home})
+
+    def test_the_theme_files_a_plugin_writes_in_the_demo_are_put_back_as_they_were(self):
+        # PR #360 review, and the owner's decision of 2026-12-21 (#488): a plugin the demo loads (the owner's own
+        # among them) may write theme files in the user's config folder, and every user session on such a theme redraws
+        # in it; the capture puts each file back as it was before the demo, whatever the plugin, however it ends.
+        for where in ("CLAUDE_CONFIG_DIR", "USERPROFILE"):
+            top = tempfile.mkdtemp(prefix="capture themes ")
+            self.addCleanup(shutil.rmtree, top, True)
+            config = top if where == "CLAUDE_CONFIG_DIR" else os.path.join(top, ".claude")
+            themes = os.path.join(config, "themes")
+            os.makedirs(themes)
+            light = b'\xef\xbb\xbf{"name": "paper light"}\r\n'  # the user's, bytes and all
+            with open(os.path.join(themes, "paper-light.json"), "wb") as f:
+                f.write(light)
+            write(themes, "other.json", "{}")
+            env = {"FAKE_THEME_DIR": themes, "CLAUDE_CONFIG_DIR": config} if where == "CLAUDE_CONFIG_DIR" else \
+                {"FAKE_THEME_DIR": themes, "CLAUDE_CONFIG_DIR": "", "USERPROFILE": top}
+            for window in (True, False):  # saved or not, the capture puts them back
+                code, out, png, settings = self.capture("-Theme", "custom:paper-light", window=window, env=env)
+                with open(os.path.join(themes, "paper-light.json"), "rb") as f:
+                    self.assertEqual(f.read(), light, "%s %s\n%s" % (where, window, out))
+                self.assertEqual(sorted(os.listdir(themes)), ["other.json", "paper-light.json"], out)
+                self.assertIn("put back paper-light.json", out)
+                self.assertIn("took out paper-dark.json", out)
+                self.assertNotIn("other.json", out)  # unchanged: nothing said
+        code, out, png, settings = self.capture()  # nothing written: nothing said
+        self.assertNotIn("put back", out)
+        self.assertNotIn("took out", out)
 
     def test_no_color_reaches_the_demo_only_with_the_switch(self):
         # #364: a check under NO_COLOR (#353's) needed a patched capture.ps1, which strips the tool shell's NO_COLOR. With

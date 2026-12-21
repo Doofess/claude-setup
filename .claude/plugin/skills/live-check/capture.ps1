@@ -1126,6 +1126,48 @@ function Read-TabProfile {
 # its name, as text, so the file's comments stay, and the finally below takes out that entry alone, so anyone's edits
 # meanwhile stay too. The guid opens the tab, and Terminal hands it to the session as WT_PROFILE_ID. Added just before
 # the try, so nothing that can fail comes between the add and the finally that takes it out.
+# Why the theme files are saved and put back (PR #360 review; the owner's decision of 2026-12-21, #488): a plugin the
+# demo loads, the user's own installed ones among them, may write theme files in the user's own config folder for the
+# demo's background, and every user session on such a theme redraws in it. Each file's bytes in themes\, or its
+# absence, are saved here, before the demo, and the finally below puts each back as it was, however the capture ends,
+# whatever plugin wrote it. The folder ($configDir) is the one the demo's engine and plugins read.
+$themeDir = Join-Path $configDir 'themes'
+# The theme files in $themeDir now.
+function Get-ThemeFiles {
+  @(Get-ChildItem -LiteralPath $themeDir -File -Force -ErrorAction SilentlyContinue)
+}
+$themesBefore = @{}
+try { foreach ($file in Get-ThemeFiles) { $themesBefore[$file.Name] = [IO.File]::ReadAllBytes($file.FullName) } }
+catch {
+  Write-Output "refused: the theme files in $themeDir cannot be saved to put back after the demo: $($_.Exception.Message)"
+  exit 1
+}
+# Puts each theme file back as it was before the demo, setting $themesLeft when one could not be.
+function Restore-ThemeFiles {
+  $now = @(Get-ThemeFiles)
+  $names = @(@($now | ForEach-Object { $_.Name }) + @($themesBefore.Keys) | Sort-Object -Unique)
+  foreach ($themeName in $names) {
+    $path = Join-Path $themeDir $themeName
+    try {
+      if (-not $themesBefore.ContainsKey($themeName)) {
+        Remove-Item -LiteralPath $path -Force
+        Write-Output "took out $themeName, which the demo wrote, from $themeDir"
+        continue
+      }
+      $was = $themesBefore[$themeName]
+      $is = if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::ReadAllBytes($path) } else { $null }
+      if ($null -eq $is -or [Convert]::ToBase64String($is) -cne [Convert]::ToBase64String($was)) {
+        if (-not (Test-Path -LiteralPath $themeDir -PathType Container)) { [void](New-Item -ItemType Directory -Path $themeDir) }
+        [IO.File]::WriteAllBytes($path, $was)
+        Write-Output "put back $themeName in $themeDir as it was before the demo"
+      }
+    } catch {
+      $script:themesLeft = $true
+      Write-Output "could not put back $themeName in ${themeDir}: $($_.Exception.Message). Report it to the lead."
+    }
+  }
+}
+$themesLeft = $false
 # Why under the machine-wide lock (#375, spec #361): an install and other captures edit Terminal's settings too, so a
 # capture holds the lead plugin's lock for each of its two edits, the add and the removal, and one that comes second
 # waits its turn. Why only while it edits (#431, C16; a profile too since #440): a merge or an install waits for an
@@ -1549,6 +1591,9 @@ try {
     } else { Remove-Item -LiteralPath $ownerNote -ErrorAction SilentlyContinue }   # an entry left now is a leftover
   }
   Unlock-Terminal   # after the removals, so no entry outlives the lock
+  # After the stop, so the demo writes no theme after the files are put back; a kept demo runs on, and draws in them.
+  Restore-ThemeFiles
+  if ($Keep) { Write-Output 'the kept demo now draws in the theme files as they were before it, dark where one was missing' }
 }
-if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or ($keyList.Count -and -not $keysPressed) -or ($offBack -and $addScheme) -or $rowsShort -or @($entries | Where-Object { $_.Left }).Count) { exit 1 }
+if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or ($keyList.Count -and -not $keysPressed) -or ($offBack -and $addScheme) -or $rowsShort -or @($entries | Where-Object { $_.Left }).Count -or $themesLeft) { exit 1 }
 exit 0
