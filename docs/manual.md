@@ -328,7 +328,7 @@ clone's main checkout to start it, and its toolset is:
   `%TEMP%\live-checker-browser`, outside every checkout. The platform scout has Microsoft Learn's docs server the same way. No
   `.mcp.json`: no MCP server starts with a session.
 - **Guards on the agents**: small hook scripts in `.claude/hooks/`, each wired in the agent's own file with its reason
-  beside it. Code builders get their edits checked (the 5.1 parse, ruff, Biome); builders cannot push; the merger
+  beside it. Code builders get their edits checked (the 5.1 parse, ruff); builders cannot push; the merger
   cannot force-push or touch main; a scout can write only its notes, in the wiki clone, and a probe's scratch repo in
   the temp folder. A guard that cannot run (no python, a broken script) refuses the call.
 - **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/claude-setup-settings.json`), `main` in
@@ -475,10 +475,10 @@ also:
 - gives the wiki clone a commit identity: each of `user.name` and `user.email` it has no value for, in any git config,
   is copied from the claude-setup clone's effective config into the wiki's own `.git/config`, so the lead's wiki
   commits work too. A value either clone already has is never overwritten;
-- installs the two linters the builders' check hooks run on every edit, when they are missing: ruff
-  (`winget install --id astral-sh.ruff -e`) and Biome, the version `package.json` pins (`npm ci` in the clone, which
-  puts it in `node_modules`, so Node must be installed; a worktree has no `node_modules` of its own, so like the edit
-  check it uses the main checkout's, and its `npm ci` runs there). A run that finds both changes nothing;
+- installs the two linters, when they are missing: ruff, which the builders' check hook runs on every edit
+  (`winget install --id astral-sh.ruff -e`), and Biome, the version `package.json` pins (`npm ci` in the clone, which
+  puts it in `node_modules`, so Node must be installed; a worktree has no `node_modules` of its own, so it uses the
+  main checkout's, and its `npm ci` runs there). A run that finds both changes nothing;
 - installs the designer's local tools for background removal and HTML capture, each when it is missing. Python 3.13
   comes for this user only, through `winget install -e --id Python.Python.3.13 --scope user` with
   `--override "/quiet InstallAllUsers=0 PrependPath=0"`. Its own installer would put it first on PATH, and `python`
@@ -718,7 +718,7 @@ with its version in `~/.local/share/claude/versions`), Python 3.11+ (the test su
 (RemoteSigned or looser; a group-policy pin that is stricter is a FAIL and named) and `PowerShell profiles` (the
 claude-setup block in both profile files). These rows only read, so they run under `-Check` too. VS Code's terminal
 has no row since #418: a full install still takes back the Campbell terminal colours earlier installs set there.
-Two rows cover the linters: `ruff` (found, with its version) and `Biome` (the Biome the edit check runs, from the
+Two rows cover the linters: `ruff` (found, with its version) and `Biome` (the Biome in the
 clone's `node_modules` or, in a worktree, the main checkout's, is the version that folder's `package.json` pins; the
 row names the folder, and another version is a FAIL until the next install's `npm ci` there).
 Ten rows cover the designer's local tools. Six are its command-line tools, `resvg`, `ImageMagick 7`, `Inkscape`,

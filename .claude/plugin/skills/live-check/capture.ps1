@@ -3,7 +3,6 @@ param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, 
       [string]$Then = '', [int]$TurnWait = 180, [string]$Project = '', [string]$Lead = '',
       [ValidateSet('lead', 'designer')][string]$Launcher = '',
       [string]$Background = '', [string]$Profile = '', [string]$Font = '', [int]$FontSize = 0, [string]$Theme = '',
-      [switch]$NoStatusLine,
       [switch]$ForegroundAgents,
       [switch]$NoColor, [switch]$Tools, [switch]$Shell, [switch]$Keep, [int]$Frames = 1, [int]$Interval = 200,
       [int]$BurstAfter = 0, [string]$Keys = '', [string]$Flags = '')
@@ -71,7 +70,7 @@ if ($Lead -and -not $Project) {
   Write-Output 'refused: -Lead names the lead whose scratch folder holds the demo''s -Project: pass -Project <name> too.'
   exit 1
 }
-# Why a hex colour only (#320): the mod reads TERMINAL_BACKGROUND as #rrggbb or rrggbb, and the scheme is picked from it.
+# Why a hex colour only (#320): the window's scheme is picked as the one whose background is nearest that colour.
 if ($Background -and $Background -notmatch '^#?[0-9A-Fa-f]{6}\z') {
   Write-Output "refused: -Background takes a colour as #rrggbb or rrggbb, not '$Background'."
   exit 1
@@ -85,7 +84,7 @@ if ($Theme -and $Theme -cnotmatch '^(custom:([a-z0-9]+(-[a-z0-9]+)*:)?)?[A-Za-z0
     "custom:<plugin>:<slug>, not '$Theme'.")
   exit 1
 }
-# Why not both (#364): no theme applies under NO_COLOR (mods/better-tui/hooks/theme.ts), so the picture could not show it.
+# Why not both (#364): no theme applies under NO_COLOR, so the picture could not show it.
 if ($NoColor -and $Theme) {
   Write-Output 'refused: no theme applies under NO_COLOR, so -NoColor draws none: pass -NoColor or -Theme, not both.'
   exit 1
@@ -154,7 +153,7 @@ $flagRefusals = [ordered]@{
   '--settings' = 'the capture writes the demo''s one settings file; another would add hooks, allow rules or env'
   '--setting-sources' = 'it changes which settings files load, the capture''s own among them'
   '--mcp-config' = 'it starts MCP servers, tools past the demo''s own'
-  '--plugin-dir' = 'it loads a plugin with its hooks and tools: pass a probe mod as -PluginDir, a branch as -Worktree'
+  '--plugin-dir' = 'it loads a plugin with its hooks and tools: pass a probe plugin as -PluginDir, a branch''s launcher plugins with -Worktree'
   '--allowedTools' = $allowList
   '--allowed-tools' = $allowList
   '--disallowedTools' = $denyList
@@ -487,12 +486,11 @@ if ($Profile -or $tempProfile -or $addScheme) {
         'it as its guid, and wt would open the tab in its default profile.')
       exit 1
     }
-    # Why a guid (PR #352 review): the tab's profile is checked by the guid Terminal hands it as WT_PROFILE_ID, the one
-    # the mod finds the profile's font by.
+    # Why a guid (PR #352 review): the tab's profile is checked by the guid Terminal hands it as WT_PROFILE_ID.
     $expectGuid = "$($known[0].guid)"
     if (-not $expectGuid) {
-      Write-Output ("refused: '$Profile' has no guid in $wtFile, so neither this check nor the mod can tell the tab is " +
-        'in it. Give the profile a guid, or use -Font.')
+      Write-Output ("refused: '$Profile' has no guid in $wtFile, so this check cannot tell the tab is in it. Give the " +
+        'profile a guid, or use -Font.')
       exit 1
     }
   }
@@ -522,10 +520,9 @@ if ($projectDir -and -not (Test-Path -LiteralPath $projectDir -PathType Containe
   exit 1
 }
 $dir = if ($projectDir) { $projectDir } elseif ($Worktree) { (Resolve-Path $Worktree).Path } else { (Get-Location).Path }
-# The plugin folders the demo loads, each resolved once, for the theme check and the launch: a probe mod
-# (--plugin-dir) and a worktree's better-tui (CLAUDE_CODE_PLUGIN_DIRS); a launcher's join them in $launch below.
+# The probe plugin folder the demo loads (--plugin-dir), resolved once, for the theme check and the launch; a
+# launcher's plugins join it in $launch below.
 $probeDir = if ($PluginDir) { (Resolve-Path $PluginDir).Path } else { '' }
-$worktreeMod = if ($Worktree) { Join-Path (Resolve-Path $Worktree).Path 'mods\better-tui' } else { '' }
 # Why a launch built as the launchers build it (spec #285, C31): a demo of a lead or the designer shows what `lead` or
 # `designer` starts. Its plugin is the install's copy, which the launcher loads, or a -Worktree's own plugins\<name>,
 # to check a branch; its settings file goes under the demo's own keys, since two --settings do not merge (2.1.346).
@@ -660,7 +657,7 @@ function Test-SameFolder([string]$a, [string]$b) {
 # from there and not from the cache.
 if ($Theme -cmatch '^custom:([^:]+):(.+)\z') {
   $themePlugin = $Matches[1]; $themeSlug = $Matches[2]; $themeFile = "themes/$themeSlug.json"
-  $folders = @(@($probeDir, $worktreeMod) | Where-Object { $_ })
+  $folders = @(@($probeDir) | Where-Object { $_ })
   for ($i = 0; $i -lt $launch.Count - 1; $i++) { if ($launch[$i] -ceq '--plugin-dir') { $folders += $launch[$i + 1] } }
   $copies = @($folders | Where-Object { (Get-PluginName $_) -ceq $themePlugin })
   $notOn = @()   # installed copies of that name the settings do not enable, or that load in another project
@@ -780,26 +777,18 @@ if ($NoColor) { $env:NO_COLOR = '1' }
 
 $title = "LIVECHK$($token.Substring(0, 8))"
 $settings = Join-Path ([IO.Path]::GetTempPath()) "livecheck-$token.json"   # the token also marks the demo's command line
-# Why no status line of the demo's own (#326): the better-tui mod draws the bar, the worktree's one here, which
-# replaces the installed better-tui in this demo alone (a folder copy wins over an installed plugin of the same name).
-if ($worktreeMod) {
-  $cfg = [ordered]@{ env = [ordered]@{ CLAUDE_CODE_PLUGIN_DIRS = $worktreeMod.Replace([string][char]92, '/') } }
-} else { $cfg = [ordered]@{} }
+$cfg = [ordered]@{}
 # Why off (#448, wiki SIM 0066): under the owner's remoteControlAtStartup true each demo registered as a Remote Control
 # peer; a --settings false outranks user settings for this demo alone, over a launcher's too (2.1.353, probed
 # 2026-12-20: the demo's transcript held no bridge-session line, where each earlier demo's held two or three).
 $cfg['remoteControlAtStartup'] = $false
-# Why an empty command (#320): it drops the status line for this one session, the user's and a launcher's alike, so the
-# mod's own bar draws (2.1.346, observed); a null or {} statusLine is a settings error that skips the whole file.
-if ($NoStatusLine) { $cfg['statusLine'] = [ordered]@{ type = 'command'; command = '' } }
 # Sets $name to $value in the demo's settings env, making the env where it has none.
 function Set-DemoEnv([string]$name, [string]$value) {
   if (-not $cfg.Contains('env')) { $cfg['env'] = [ordered]@{} }
   $cfg['env'][$name] = $value
 }
-# Why the settings env (#320; -NoColor's too, #364): it reaches the mod's $.env.get (2.1.346, observed), whatever env
-# wt hands the window.
-if ($Background) { Set-DemoEnv 'TERMINAL_BACKGROUND' $Background }
+# Why the settings env too (#364): it reaches the session and its plugins (2.1.346, observed), whatever env wt hands
+# the window.
 if ($NoColor) { Set-DemoEnv 'NO_COLOR' '1' }
 # Why fork mode off for -ForegroundAgents (#463): on by default, it starts every subagent of an interactive session
 # but web-fetch in the background, past an agent file's background: false (2.1.353, read and observed: the wiki's
@@ -809,7 +798,7 @@ if ($NoColor) { Set-DemoEnv 'NO_COLOR' '1' }
 # above empties, nor a launcher's, which goes once the demo's own env is there.
 if ($ForegroundAgents) { Set-DemoEnv 'CLAUDE_CODE_FORK_SUBAGENT' '0' }
 # Why the demo's settings file (#357): a --settings file's theme wins over the user's for that session alone (2.1.348,
-# observed), so the demo draws a generated theme and the user's settings stay as they are.
+# observed), so the demo draws in that theme and the user's settings stay as they are.
 if ($Theme) { $cfg['theme'] = $Theme }
 # Why a Stop hook for -Then (#223): the engine runs it at each turn's end, with the transcript's path (2.1.337, probed
 # from a --settings file in a dontAsk print session), so -Then is typed once the first turn has ended, not after a guess.
@@ -857,7 +846,7 @@ if ($Shell) {
     hooks = @([ordered]@{ type = 'command'; command = $gate; timeout = 30; onFailure = 'block' }) }
 }
 # Why a SessionStart hook for -Profile and a temporary profile (PR #352 review): it notes the tab's WT_PROFILE_ID, the profile the
-# mod sees, so a tab that missed its profile is told apart from what the mod draws.
+# session sees, so a tab that missed its profile is told apart from what the session draws.
 $profileMarker = [IO.Path]::ChangeExtension($marker, '.profile')
 if ($Profile -or $tempProfile) {
   $note = 'python -I -S "{0}" "{1}"' -f (Join-Path $PSScriptRoot 'profile_id.py').Replace([string][char]92, '/'),
@@ -1114,8 +1103,8 @@ function Open-Demo {
   for ($i = 0; $i -lt [Math]::Max(15, $Wait) -and $script:h -eq [IntPtr]::Zero; $i++) {
     Start-Sleep -Seconds 1; $script:h = [LiveW]::Find($title) }
   $script:opened = Get-Date
-  # Let the TUI draw: 5 s at least. Why under 15 s (#440): better-tui's theme hint shows for the session's first 15 s,
-  # so a capture at 15 s landed after it; Wait-BootCanary holds the stop instead.
+  # Let the TUI draw: 5 s at least. Why under 15 s (#440): a line a session shows only for its first seconds was gone by
+  # a capture at 15 s; Wait-BootCanary holds the stop instead.
   Start-Sleep -Seconds ([Math]::Max(5, [Math]::Min($Wait, 60)))
 }
 # Why held: a launch killed within 10 s of its first frame is a strike, and two strikes turn fullscreen off on this
@@ -1135,27 +1124,27 @@ function Read-TabProfile {
 }
 # Why a profile of the capture's own (PR #352 review): -Font adds one entry to the list, a fresh guid with the token as
 # its name, as text, so the file's comments stay, and the finally below takes out that entry alone, so anyone's edits
-# meanwhile stay too. The guid opens the tab, and Terminal hands it to the mod as WT_PROFILE_ID. Added just before the
-# try, so nothing that can fail comes between the add and the finally that takes it out.
-# Why the generated themes are saved and put back (PR #360 review): the demo's better-tui, installed or a worktree's,
-# writes themes\better-tui-*.json in the user's own config folder for the demo's background, and every user session on
-# that theme redraws in it. Each file's bytes, or its absence, are saved here, before the demo, and the finally below
-# puts each back as it was, however the capture ends. The folder ($configDir) is the one the demo's engine and mod read.
+# meanwhile stay too. The guid opens the tab, and Terminal hands it to the session as WT_PROFILE_ID. Added just before
+# the try, so nothing that can fail comes between the add and the finally that takes it out.
+# Why the theme files are saved and put back (PR #360 review; the owner's decision of 2026-12-21, #488): a plugin the
+# demo loads, the user's own installed ones among them, may write theme files in the user's own config folder for the
+# demo's background, and every user session on such a theme redraws in it. Each file's bytes in themes\, or its
+# absence, are saved here, before the demo, and the finally below puts each back as it was, however the capture ends,
+# whatever plugin wrote it. The folder ($configDir) is the one the demo's engine and plugins read.
 $themeDir = Join-Path $configDir 'themes'
-# The generated theme files in $themeDir now.
-function Get-GeneratedThemes {
-  @(Get-ChildItem -LiteralPath $themeDir -File -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -like 'better-tui-*.json' })
+# The theme files in $themeDir now.
+function Get-ThemeFiles {
+  @(Get-ChildItem -LiteralPath $themeDir -File -Force -ErrorAction SilentlyContinue)
 }
 $themesBefore = @{}
-try { foreach ($file in Get-GeneratedThemes) { $themesBefore[$file.Name] = [IO.File]::ReadAllBytes($file.FullName) } }
+try { foreach ($file in Get-ThemeFiles) { $themesBefore[$file.Name] = [IO.File]::ReadAllBytes($file.FullName) } }
 catch {
-  Write-Output "refused: the generated themes in $themeDir cannot be saved to put back after the demo: $($_.Exception.Message)"
+  Write-Output "refused: the theme files in $themeDir cannot be saved to put back after the demo: $($_.Exception.Message)"
   exit 1
 }
-# Puts each generated theme back as it was before the demo, setting $themesLeft when one could not be.
-function Restore-GeneratedThemes {
-  $now = @(Get-GeneratedThemes)
+# Puts each theme file back as it was before the demo, setting $themesLeft when one could not be.
+function Restore-ThemeFiles {
+  $now = @(Get-ThemeFiles)
   $names = @(@($now | ForEach-Object { $_.Name }) + @($themesBefore.Keys) | Sort-Object -Unique)
   foreach ($themeName in $names) {
     $path = Join-Path $themeDir $themeName
@@ -1375,7 +1364,7 @@ try {
   if ($scheme) { $wtArgs += '--colorScheme', $scheme }
   $wtArgs += 'claude.exe', '--no-chrome', '--permission-mode', $Mode, '--settings', $settings
   $wtArgs += $flagList   # before the tool lists, which take every word up to the next option
-  if ($probeDir) { $wtArgs += '--plugin-dir', $probeDir }   # a probe mod, beside the installed ones
+  if ($probeDir) { $wtArgs += '--plugin-dir', $probeDir }   # a probe plugin, beside the installed ones
   if ($Agent) { $wtArgs += '--agent', $Agent }
   $wtArgs += $launch
   # Why the appended prompt (2026-11-30): a prompted demo loaded the rules of the folder it ran in and took up that
@@ -1411,8 +1400,8 @@ try {
   if ($firstPrompt) { $wtArgs += $firstPrompt }
   $wtLine = ($wtArgs | ForEach-Object { ConvertTo-WtArg $_ }) -join ' '
   Open-Demo
-  # Why checked (PR #352 review): a tab that missed its profile draws in profiles.defaults' font, which reads as the
-  # mod's result. One more tab after 10 s, as a running Terminal reloads a changed settings.json after a delay; with
+  # Why checked (PR #352 review): a tab that missed its profile draws in profiles.defaults' font, which reads as what
+  # the demo draws. One more tab after 10 s, as a running Terminal reloads a changed settings.json after a delay; with
   # no wait at all, a -Font tab took its profile at once in 3 of 3 runs (Terminal 1.25.3131.0, 2026-12-16).
   if ($h -ne [IntPtr]::Zero -and $expectGuid) {
     $got = Read-TabProfile
@@ -1427,7 +1416,7 @@ try {
     if ($h -ne [IntPtr]::Zero -and $got -ne $expectGuid) {
       $tabMissed = $true
       Write-Output ("capture failed: the demo tab reported Terminal profile '$got', not $expectGuid ($asked), twice. " +
-        'Terminal did not open it in that profile, so no picture was taken: this is the capture failing, not the mod.')
+        'Terminal did not open it in that profile, so no picture was taken: this is the capture failing, not the demo.')
     } elseif ($h -ne [IntPtr]::Zero) { Write-Output "the demo tab is in Terminal profile $got, as asked" }
   }
   if ($h -eq [IntPtr]::Zero) { Write-Output 'window not found' }
@@ -1533,7 +1522,7 @@ try {
       }
     }
     # Why checked (#431, the owner's case 4): Terminal reads a changed settings file after a delay, so a tab can miss
-    # the scheme the capture just added and draw on another background unseen, a picture read as the mod's result.
+    # the scheme the capture just added and draw on another background unseen, a picture read as what the demo draws.
     # Why only a warning on a bundled scheme (PR #439 review): the capture edits nothing there, and a profile's own
     # settings may draw over any scheme's background by design, which failed no capture before.
     if ($offBack) {
@@ -1543,8 +1532,8 @@ try {
       if ($addScheme) {
         $cause = if ($over) {
           "Terminal's profile settings draw over a scheme's background here ($over), so the picture shows them, not " +
-            'the mod: capture with -Profile on a profile without them'
-        } else { 'the tab did not draw on its scheme, so this is the capture failing, not the mod' }
+            'the demo: capture with -Profile on a profile without them'
+        } else { 'the tab did not draw on its scheme, so this is the capture failing, not the demo' }
         Write-Output "capture failed: ${off}: $cause. The PNG is kept, to look at."
       } else {
         $cause = if ($over) { "the profile settings $over draw over it" } else {
@@ -1602,9 +1591,9 @@ try {
     } else { Remove-Item -LiteralPath $ownerNote -ErrorAction SilentlyContinue }   # an entry left now is a leftover
   }
   Unlock-Terminal   # after the removals, so no entry outlives the lock
-  # After the stop, so the demo writes no theme after its files are put back; a kept demo runs on, and draws in them.
-  Restore-GeneratedThemes
-  if ($Keep) { Write-Output 'the kept demo now draws in the generated themes as they were before it, dark where there was none' }
+  # After the stop, so the demo writes no theme after the files are put back; a kept demo runs on, and draws in them.
+  Restore-ThemeFiles
+  if ($Keep) { Write-Output 'the kept demo now draws in the theme files as they were before it, dark where one was missing' }
 }
 if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or ($keyList.Count -and -not $keysPressed) -or ($offBack -and $addScheme) -or $rowsShort -or @($entries | Where-Object { $_.Left }).Count -or $themesLeft) { exit 1 }
 exit 0

@@ -845,7 +845,7 @@ class RosterTest(unittest.TestCase):
             "docs-writer": [suite],
             "test-runner": [suite, plugins],
             "merger": [suite, plugins],  # #103 item 8: the merge commit's plugins are type-checked too
-            "live-checker": ["capture.ps1", "-NoStatusLine"],  # a docs picture is a demo window of the mod's bar (#326)
+            "live-checker": ["capture.ps1"],  # a docs picture is a demo window (#326)
             "engine-scout": [".claude/plugin/skills/live-check/engine.ps1"],
             "machine-checker": ["install.ps1 -Check -Json"],
         }.items():
