@@ -1131,6 +1131,8 @@ function Read-TabProfile {
 # demo's background, and every user session on such a theme redraws in it. Each file's bytes in themes\, or its
 # absence, are saved here, before the demo, and the finally below puts each back as it was, however the capture ends,
 # whatever plugin wrote it. The folder ($configDir) is the one the demo's engine and plugins read.
+# Why a new file stays (PR #493 review): the owner may make a theme file in his own session while a capture runs, which
+# the capture cannot tell from the demo's, so it leaves each file that was not there before and names it.
 $themeDir = Join-Path $configDir 'themes'
 # The theme files in $themeDir now.
 function Get-ThemeFiles {
@@ -1142,7 +1144,8 @@ catch {
   Write-Output "refused: the theme files in $themeDir cannot be saved to put back after the demo: $($_.Exception.Message)"
   exit 1
 }
-# Puts each theme file back as it was before the demo, setting $themesLeft when one could not be.
+# Puts each theme file that was there before the demo back as it was, setting $themesLeft when one could not be, and
+# names each new one, left in place.
 function Restore-ThemeFiles {
   $now = @(Get-ThemeFiles)
   $names = @(@($now | ForEach-Object { $_.Name }) + @($themesBefore.Keys) | Sort-Object -Unique)
@@ -1150,8 +1153,7 @@ function Restore-ThemeFiles {
     $path = Join-Path $themeDir $themeName
     try {
       if (-not $themesBefore.ContainsKey($themeName)) {
-        Remove-Item -LiteralPath $path -Force
-        Write-Output "took out $themeName, which the demo wrote, from $themeDir"
+        Write-Output "left $themeName in ${themeDir}: it was not there before the demo"
         continue
       }
       $was = $themesBefore[$themeName]
@@ -1558,8 +1560,9 @@ try {
   if ($added.Count) {
     # Why bounded (PR #439 review): a merge or an install can hold the lock past the caller's tool timeout, which would
     # kill this capture mid-wait with nothing said; the skill states the bound, so a caller sets its timeout past it.
-    # LIVECHECK_LOCK_WAIT, in seconds, sets another (the tests' short one).
-    $lockWait = if ("$env:LIVECHECK_LOCK_WAIT" -match '^[1-9][0-9]{0,4}$') { [int]$env:LIVECHECK_LOCK_WAIT } else { 120 }
+    # Why 900 s (PR #493 review): a whole python tests/run.py holds the lock its run (#487), up to about 10 minutes under
+    # load, so the removal outlasts one with margin. LIVECHECK_LOCK_WAIT, in seconds, sets another (the tests' short one).
+    $lockWait = if ("$env:LIVECHECK_LOCK_WAIT" -match '^[1-9][0-9]{0,4}$') { [int]$env:LIVECHECK_LOCK_WAIT } else { 900 }
     $names = @($added | ForEach-Object { "temporary $($_.Kind) $($_.Name)" }) -join ' and '
     Write-Output "taking this PC's machine-wide lock, waiting at most $lockWait s, to take $names out of $wtFile"
     $why = Lock-Terminal $lockWait
@@ -1593,7 +1596,7 @@ try {
   Unlock-Terminal   # after the removals, so no entry outlives the lock
   # After the stop, so the demo writes no theme after the files are put back; a kept demo runs on, and draws in them.
   Restore-ThemeFiles
-  if ($Keep) { Write-Output 'the kept demo now draws in the theme files as they were before it, dark where one was missing' }
+  if ($Keep) { Write-Output 'the kept demo now draws in the theme files as they were before it, and in those it left' }
 }
 if (-not $saved -or ($Then -and -not ($thenEnded -or $turnShown)) -or ($keyList.Count -and -not $keysPressed) -or ($offBack -and $addScheme) -or $rowsShort -or @($entries | Where-Object { $_.Left }).Count -or $themesLeft) { exit 1 }
 exit 0

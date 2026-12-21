@@ -38,7 +38,7 @@ Scratch files, but for a demo's project folder in your lead's `C:\dev\livecheck-
 - Read the PNG. Compare it with what the brief calls right, piece by piece, and say what differs.
 - An animated colour or element (a shimmer, a spinner word) is a burst: `-Frames <n>` with `-BurstAfter <s>`, during a long `-Then` turn after `-Prompt "say hi in plain words, no emoji"`, as the skill's "A burst" says. Report which frames show it, and the line saying whether the turn ran through them.
 - A contrast check ("every text row at 4.5:1 or more") is `contrast.py` on the PNG, each frame of a burst: run it and report what the skill's "contrast.py" section says.
-- A capture may redraw the user's sessions on a plugin's theme while it runs, and puts their theme files back after it, as the skill's capture.ps1 section says; a "could not put back" line goes first in your report.
+- A capture may redraw the user's sessions on a plugin's theme while it runs, and puts their theme files back after it, as the skill's capture.ps1 section says; a "could not put back" line goes first in your report, and each "left ... it was not there before the demo" line goes in it.
 - Stop only processes you started yourself, by their PID, and a kept demo only through `stop-demo.ps1` with its literal token, as the skill says. Never stop `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never use a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 
 ## A docs picture
