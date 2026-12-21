@@ -1,6 +1,6 @@
 """PostToolUse hook for the roster's code builders and the merger: check the file the agent just edited.
 
-.ps1 must parse under Windows PowerShell 5.1, .py must pass ruff, the mods' .ts and .tsx must pass Biome (errors only).
+.ps1 must parse under Windows PowerShell 5.1, and .py must pass ruff.
 Exit 2 with the findings on stderr hands them to the agent; a missing tool, or a file outside a git repo, is silent.
 
 Why: the agent hears about a finding on the edit that caused it, not at review. It is advice and never a refusal,
@@ -21,7 +21,6 @@ RUFF_WINGET = os.path.join(
     "astral-sh.ruff_Microsoft.Winget.Source_8wekyb3d8bbwe",
     "ruff.exe",
 )
-BIOME = ("node_modules", "@biomejs", "biome", "bin", "biome")
 PS_SCRIPT = (
     "$e=$null;$t=$null;"
     "[void][System.Management.Automation.Language.Parser]::ParseFile($env:CHECK_EDIT_FILE,[ref]$t,[ref]$e);"
@@ -47,25 +46,8 @@ def repo_root(path):
     return git_path(os.path.dirname(path), "--show-toplevel")
 
 
-def main_checkout(root):
-    """The checkout that owns the repo's .git folder: a worktree's main checkout, or root itself."""
-    common = git_path(root, "--path-format=absolute", "--git-common-dir")
-    return os.path.dirname(common) if common else None
-
-
 def find_ruff():
     return shutil.which("ruff") or (RUFF_WINGET if os.path.isfile(RUFF_WINGET) else None)
-
-
-def find_biome(root):
-    """Biome's script: the worktree's own, else the lead checkout's, else the main checkout's.
-    node_modules is gitignored, so a builder's fresh worktree has none."""
-    for folder in (root, os.environ.get("CLAUDE_PROJECT_DIR"), main_checkout(root)):
-        if folder:
-            biome = os.path.join(folder, *BIOME)
-            if os.path.isfile(biome):
-                return biome
-    return None
 
 
 def findings(text):
@@ -96,21 +78,6 @@ def check_py(path, root):
     return 0, ""
 
 
-def check_mod(path, root):
-    node = shutil.which("node")
-    biome = find_biome(root)
-    if not node or not biome:
-        return 0, ""
-    # Errors only (what makes the exit code), one line each, so the line cap keeps them.
-    p = run([node, biome, "lint", "--diagnostic-level=error", "--reporter=concise", path], cwd=root)
-    if p and p.returncode != 0 and (p.stdout.strip() or p.stderr.strip()):
-        text = p.stdout + p.stderr
-        # Keep the findings and drop Biome's own summary lines; if no line names a rule, keep it all.
-        named = "\n".join(ln for ln in text.splitlines() if "lint/" in ln)
-        return 2, findings(named or text)
-    return 0, ""
-
-
 def check(path, root):
     """Return (exit code, stderr text) for one edited file."""
     if not path or not os.path.isfile(path):
@@ -120,11 +87,6 @@ def check(path, root):
         return check_ps(path)
     if ext == ".py":
         return check_py(path, root)
-    # Why not .d.ts: a mod's types are the engine's, copied in; their lint findings are not the builder's.
-    if ext in (".ts", ".tsx") and not path.lower().endswith(".d.ts"):
-        mods = os.path.normcase(os.path.join(os.path.abspath(root), "mods")) + os.sep
-        if os.path.normcase(os.path.abspath(path)).startswith(mods):
-            return check_mod(path, root)
     return 0, ""
 
 

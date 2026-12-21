@@ -158,7 +158,6 @@ def git(cwd, *args):
 
 CHECK = load(CHECK_EDIT, "check_edit") if os.path.isfile(CHECK_EDIT) else None
 HAS_RUFF = bool(CHECK and CHECK.find_ruff())
-HAS_BIOME = bool(CHECK and shutil.which("node") and CHECK.find_biome(ROOT))
 HAS_PS = bool(shutil.which("powershell.exe"))
 
 
@@ -194,6 +193,7 @@ class CheckEditTest(unittest.TestCase):
 
     def test_other_files_pass(self):
         self.assertEqual(self.edit("notes.md", "# hi\n"), (0, ""))
+        self.assertEqual(self.edit("x.ts", "debugger;\n"), (0, ""))
 
     def test_a_missing_file_passes(self):
         payload = {"tool_input": {"file_path": os.path.join(self.tmp, "nope.py")}, "cwd": self.tmp}
@@ -217,57 +217,8 @@ class CheckEditTest(unittest.TestCase):
             path = write(scratch, name, text)
             self.assertEqual(run_hook(CHECK_EDIT, {"tool_input": {"file_path": path}, "cwd": scratch}), (0, ""), name)
 
-    def mod_file(self, text):
-        folder = tempfile.mkdtemp(prefix="_hook_test_", dir=os.path.join(ROOT, "mods"))
-        self.addCleanup(shutil.rmtree, folder, True)
-        return write(folder, "bad.tsx", text)
-
-    @unittest.skipUnless(HAS_BIOME, "needs node and Biome")
-    def test_a_mod_lint_error_comes_back_without_the_notices(self):
-        # Biome's notices and warnings come first; only errors may fill the capped output.
-        path = self.mod_file("const unused: any = 1\ndebugger;\nif (Math.random() == 1) {}\n")
-        code, err = run_hook(CHECK_EDIT, {"tool_input": {"file_path": path}, "cwd": ROOT})
-        self.assertEqual(code, 2)
-        self.assertIn("noDebugger", err)
-        self.assertIn("noDoubleEquals", err)
-        self.assertNotIn("deprecated", err)
-        # Only the findings: Biome's own summary lines would spend the builder's context on nothing.
-        self.assertEqual([ln for ln in err.splitlines() if "lint/" not in ln], [])
-
-    @unittest.skipUnless(HAS_BIOME, "needs node and Biome")
-    def test_ts_outside_mods_passes(self):
-        self.assertEqual(self.edit("x.ts", "debugger;\n"), (0, ""))
-
-    def test_biome_is_looked_up_in_the_worktree_then_the_leads_checkout_then_the_main_one(self):
-        # A fresh worktree has no node_modules (gitignored), so the builder borrows another checkout's Biome.
-        def biome_in(folder):
-            return write(folder, "node_modules/@biomejs/biome/bin/biome", "")
-
-        worktree, lead, main = (os.path.join(self.tmp, n) for n in ("worktree", "lead", "main"))
-        for folder in (worktree, lead, main):
-            os.makedirs(folder)
-        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": lead}), mock.patch.object(CHECK, "main_checkout", lambda root: main):
-            self.assertIsNone(CHECK.find_biome(worktree))
-            in_main = biome_in(main)
-            self.assertEqual(CHECK.find_biome(worktree), in_main)
-            in_lead = biome_in(lead)
-            self.assertEqual(CHECK.find_biome(worktree), in_lead)
-            in_worktree = biome_in(worktree)
-            self.assertEqual(CHECK.find_biome(worktree), in_worktree)
-
-    def test_the_main_checkout_of_a_worktree_is_found(self):
-        main = os.path.join(self.tmp, "main")
-        os.makedirs(main)
-        git(main, "init", "-q")
-        git(main, "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false",
-            "commit", "-q", "--allow-empty", "-m", "init")
-        worktree = os.path.join(self.tmp, "wt")
-        git(main, "worktree", "add", "-q", worktree)
-        self.assertEqual(os.path.normcase(os.path.realpath(CHECK.main_checkout(worktree))),
-                         os.path.normcase(os.path.realpath(main)))
-
     def test_tool_output_is_read_as_utf8(self):
-        # Biome's box lines are not in cp1252; a PC on the default code page would fail to decode them.
+        # A tool's output may hold characters outside cp1252; a PC on the default code page would fail to decode them.
         seen = {}
         with mock.patch.object(CHECK.subprocess, "run", lambda *a, **k: seen.update(k)):
             CHECK.run(["x"])
@@ -1885,10 +1836,6 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
   Write-Output "started: $ArgumentList"
   Write-Output "wt: $FilePath"
   Write-Output "demo NO_COLOR=[$env:NO_COLOR]"   # the environment wt hands the demo: capture.ps1's own
-  # With FAKE_THEME_DIR, the demo's better-tui writes its generated themes there, as the mod does at session start.
-  if ($env:FAKE_THEME_DIR) {
-    foreach ($kind in 'dark', 'light') { [IO.File]::WriteAllText("$env:FAKE_THEME_DIR\better-tui-$kind.json", 'demo') }
-  }
   # With FAKE_WT_SETTINGS, Terminal's settings file as the tab finds it is kept beside it (.seen), and FAKE_WT_FROM and
   # FAKE_WT_TO are an edit someone makes to it while the demo runs.
   if ($env:FAKE_WT_SETTINGS) {
@@ -2077,8 +2024,8 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         png = os.path.join(folder, "a.png")
         wait = "" if "-Wait" in args else "-Wait 2 "  # a -Wait of the test's own, else 2
         command = self.QUIET_WINDOW + "& '%s' -Out '%s' %s%s; exit $LASTEXITCODE" % (CAPTURE, png, wait, " ".join(args))
-        # Why a scratch config folder by default: capture.ps1 puts back the generated themes there, never the user's.
-        # Why a lock file of the test's own (#375): a -Font capture takes the machine-wide lock, never this PC's.
+        # Why a scratch config folder by default: capture.ps1 reads the installed plugins and agents there, never the
+        # user's. Why a lock file of the test's own (#375): a -Font capture takes the machine-wide lock, never this PC's.
         config = tempfile.mkdtemp(prefix="capture config ")
         self.addCleanup(shutil.rmtree, config, True)
         # Why a temp folder of the tests' own (PR #465 review): capture.ps1 writes its demo's settings file and its
@@ -2122,8 +2069,8 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         return p.returncode, p.stdout + p.stderr, png, settings
 
     def test_a_wait_under_15_captures_then_and_holds_the_stop_until_the_demo_ran_15_s(self):
-        # #440 (the live check of 2026-12-20): better-tui's theme hint shows for the session's first 15 s, and a capture
-        # at -Wait 15 landed a second after it went. A -Wait from 5 takes the picture that soon, and the demo still runs
+        # #440 (the live check of 2026-12-20): a line a session shows only for its first 15 s was gone by a capture at
+        # -Wait 15, a second after it went. A -Wait from 5 takes the picture that soon, and the demo still runs
         # 15 s from its window before its stop, past the fullscreen boot canary (a launch killed within 10 s of its first
         # frame is a strike). The hold counts the time since the window opened, the wait before the capture among it, so
         # -Wait 15 and over holds nothing in a real run; the stand-in's waits take no time, so here every capture holds.
@@ -2283,7 +2230,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
             cfg = json.load(f)
         self.assertEqual(cfg["effortLevel"], "high", out)
         self.assertEqual(cfg["enabledPlugins"], {"p@m": True})
-        self.assertEqual(list(cfg["env"]), ["CLAUDE_CODE_PLUGIN_DIRS"])  # the demo's
+        self.assertEqual(cfg["env"], {"X": "1"}, out)  # the launcher's, as the demo sets none here
         code, out, png, settings = self.capture("-Agent", "other", "-Keep", window=False, env=env)
         with open(settings, encoding="utf-8") as f:
             self.assertNotIn("effortLevel", json.load(f))
@@ -2722,16 +2669,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
 
     def test_a_burst_puts_back_what_one_capture_puts_back_after_its_last_frame(self):
         # #388: a burst keeps every promise one frame keeps: the temporary profile out of Terminal's settings and the
-        # machine-wide lock freed (#375), the generated themes put back, all once its last frame is saved.
-        config = tempfile.mkdtemp(prefix="capture themes ")
-        self.addCleanup(shutil.rmtree, config, True)
-        themes = os.path.join(config, "themes")
-        os.makedirs(themes)
-        env = {"FAKE_THEME_DIR": themes, "CLAUDE_CONFIG_DIR": config}
-        code, out, png, settings = self.capture("-Frames", "3", env=env)
-        self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*took out better-tui-dark\.json")
-        self.assertEqual(os.listdir(themes), [], out)
+        # machine-wide lock freed (#375), all once its last frame is saved.
         code, out, line, before, seen, after = self.font_check("-Frames", "3")
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*took temporary profile")
@@ -2883,45 +2821,28 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         with open(settings, encoding="utf-8") as f:
             return json.load(f), self.started(out), out
 
-    # #320: an empty command drops the status line for one session (2.1.346, wiki note of 2026-12-14, section 7).
-    NO_STATUS_LINE = {"type": "command", "command": ""}
-
-    def test_a_demo_with_no_status_line_command_draws_the_mods_bar(self):
-        # #320 (spec #317): with an empty status line command the mod's own bar draws, over any other's.
-        cfg, line, out = self.kept_settings("-NoStatusLine")
-        self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)
-        cfg, line, out = self.kept_settings("-NoStatusLine", "-Worktree", "'%s'" % ROOT)
-        self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)
-        self.assertIn("better-tui", cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"])  # the worktree's mod still loads
-        # #326: statusbar.py is gone and the worktree's mod draws the bar, so a -Worktree demo sets no status line.
+    def test_a_worktree_demo_starts_there_with_its_settings_as_a_plain_ones(self):
+        # Spec #480: a -Worktree places the demo and picks a launcher's plugins; it loads no plugin of its own, so its
+        # settings file holds what a plain demo's does, no status line and no env.
         cfg, line, out = self.kept_settings("-Worktree", "'%s'" % ROOT)
         self.assertNotIn("statusLine", cfg, out)
-        self.assertEqual(cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"], ROOT.replace("\\", "/") + "/mods/better-tui", out)
-        home = self.plugin_home()
-        write(os.path.join(home, ".claude"), "designer-settings.json",
-              json.dumps({"statusLine": {"type": "command", "command": "x"}}))
-        cfg, line, out = self.kept_settings("-NoStatusLine", "-Launcher", "designer", env={"USERPROFILE": home})
-        self.assertEqual(cfg["statusLine"], self.NO_STATUS_LINE, out)  # over a launcher's own
-        cfg, line, out = self.kept_settings()
-        self.assertNotIn("statusLine", cfg)  # without it, the user's own status line runs
+        self.assertNotIn("env", cfg, out)
 
-    def test_a_background_reaches_the_mod_and_opens_the_window_in_a_matching_scheme(self):
-        # #320 (spec #317): TERMINAL_BACKGROUND for the mod, and wt --colorScheme for the window (2.1.346, observed). The
-        # schemes' backgrounds are Windows Terminal's bundled ones (its defaults.json, 1.25): Campbell #0C0C0C, One Half
-        # Light #FAFAFA (none is #f6f5f3; One Half Light is the nearest), Solarized Light #FDF6E3.
+    def test_a_background_opens_the_window_in_a_matching_scheme(self):
+        # #320 (spec #317): wt --colorScheme for the window (2.1.346, observed). The schemes' backgrounds are Windows
+        # Terminal's bundled ones (its defaults.json, 1.25): Campbell #0C0C0C, One Half Light #FAFAFA (none is #f6f5f3;
+        # One Half Light is the nearest), Solarized Light #FDF6E3. Spec #480: it sets no env in the demo's settings.
         for given, scheme in (("'#0C0C0C'", "Campbell"), ("f6f5f3", '"One Half Light"'), ("'#fdf6e3'", '"Solarized Light"')):
             cfg, line, out = self.kept_settings("-Background", given)
-            self.assertEqual(cfg["env"]["TERMINAL_BACKGROUND"], given.strip("'"), out)  # as given: the mod reads both forms
+            self.assertNotIn("env", cfg, out)
             self.assertRegex(line, r" --colorScheme %s claude\.exe " % re.escape(scheme))  # a new-tab option, before it
-        cfg, line, out = self.kept_settings("-Background", "f6f5f3", "-Worktree", "'%s'" % ROOT)
-        self.assertEqual(sorted(cfg["env"]), ["CLAUDE_CODE_PLUGIN_DIRS", "TERMINAL_BACKGROUND"], out)
         cfg, line, out = self.kept_settings()
         self.assertNotIn("--colorScheme", line)  # without it, the profile's own scheme
 
     def test_a_theme_goes_in_the_demos_own_settings_file(self):
         # #357 (spec #353): a --settings file's theme wins over the user's for that session alone (2.1.348, wiki note of
-        # 2026-12-16, per-session theme, section 1), so a demo draws a generated theme without touching the user's.
-        for given in ("custom:better-tui-light", "light"):
+        # 2026-12-16, per-session theme, section 1), so a demo draws a custom theme without touching the user's.
+        for given in ("custom:paper-light", "light"):
             cfg, line, out = self.kept_settings("-Theme", given)
             self.assertEqual(cfg["theme"], given, out)
         cfg, line, out = self.kept_settings()
@@ -3066,7 +2987,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
                 self.assertNotIn("started:", out)
 
     def test_a_plugin_theme_a_launchers_or_a_worktrees_copy_ships_goes_in_the_demos_settings_file(self):
-        # #434 (C18): a launcher's plugins and a -Worktree's better-tui load by folder, as -PluginDir does.
+        # #434 (C18): a launcher's plugins load by folder, as -PluginDir does: the install's copy, or a -Worktree's own.
         home = self.plugin_home()
         self.plugin_copy("designer", folder="designer", top=os.path.join(home, ".claude", "claude-setup-plugins"))
         cfg, line, out = self.kept_settings("-Launcher", "designer", "-Theme", "custom:designer:pal",
@@ -3074,40 +2995,16 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertEqual(cfg["theme"], "custom:designer:pal", out)
         tree = tempfile.mkdtemp(prefix="capture worktree ")
         self.addCleanup(shutil.rmtree, tree, True)
-        self.plugin_copy("better-tui", folder="better-tui", top=os.path.join(tree, "mods"))
-        cfg, line, out = self.kept_settings("-Worktree", "'%s'" % tree, "-Theme", "custom:better-tui:pal")
-        self.assertEqual(cfg["theme"], "custom:better-tui:pal", out)
-        self.assert_refused_naming("better-tui", "-Worktree", "'%s'" % ROOT, "-Theme", "custom:better-tui:pal", env={})
-
-    def test_the_generated_themes_the_demo_writes_are_put_back_as_they_were(self):
-        # PR #360 review: the demo's better-tui writes the user's own themes/better-tui-*.json for the demo's
-        # background, and every user session on that theme redraws in it; the capture puts each back as it ends.
-        for where in ("CLAUDE_CONFIG_DIR", "USERPROFILE"):
-            top = tempfile.mkdtemp(prefix="capture themes ")
-            self.addCleanup(shutil.rmtree, top, True)
-            config = top if where == "CLAUDE_CONFIG_DIR" else os.path.join(top, ".claude")
-            themes = os.path.join(config, "themes")
-            os.makedirs(themes)
-            light = b'\xef\xbb\xbf{"name": "better-tui light"}\r\n'  # the user's, bytes and all
-            with open(os.path.join(themes, "better-tui-light.json"), "wb") as f:
-                f.write(light)
-            write(themes, "other.json", "{}")
-            env = {"FAKE_THEME_DIR": themes, "CLAUDE_CONFIG_DIR": config} if where == "CLAUDE_CONFIG_DIR" else \
-                {"FAKE_THEME_DIR": themes, "CLAUDE_CONFIG_DIR": "", "USERPROFILE": top}
-            for window in (True, False):  # saved or not, the capture puts them back
-                code, out, png, settings = self.capture("-Theme", "custom:better-tui-light", window=window, env=env)
-                with open(os.path.join(themes, "better-tui-light.json"), "rb") as f:
-                    self.assertEqual(f.read(), light, "%s %s\n%s" % (where, window, out))
-                self.assertEqual(sorted(os.listdir(themes)), ["better-tui-light.json", "other.json"], out)
-                self.assertIn("put back better-tui-light.json", out)
-                self.assertIn("took out better-tui-dark.json", out)
-        code, out, png, settings = self.capture()  # nothing written: nothing said
-        self.assertNotIn("put back", out)
-        self.assertNotIn("took out", out)
+        self.plugin_copy("designer", slugs=("ink",), folder="designer", top=os.path.join(tree, "plugins"))
+        branch = ("-Launcher", "designer", "-Worktree", "'%s'" % tree)
+        cfg, line, out = self.kept_settings(*branch, "-Theme", "custom:designer:ink", env={"USERPROFILE": home})
+        self.assertEqual(cfg["theme"], "custom:designer:ink", out)
+        # The worktree's copy is the one checked, not the install's, which ships pal.
+        self.assert_refused_naming("pal.json", *branch, "-Theme", "custom:designer:pal", env={"USERPROFILE": home})
 
     def test_no_color_reaches_the_demo_only_with_the_switch(self):
         # #364: a check under NO_COLOR (#353's) needed a patched capture.ps1, which strips the tool shell's NO_COLOR. With
-        # -NoColor it is set in the demo's environment and its settings env (as TERMINAL_BACKGROUND reaches the mod).
+        # -NoColor it is set in the demo's environment and its settings env.
         for shell_has in ("1", ""):
             cfg, line, out = self.kept_settings("-NoColor", env={"NO_COLOR": shell_has})
             self.assertEqual(cfg["env"]["NO_COLOR"], "1", out)
@@ -3116,7 +3013,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertNotIn("NO_COLOR", cfg.get("env", {}), out)
         self.assertIn("demo NO_COLOR=[]", out)
         cfg, line, out = self.kept_settings("-NoColor", "-Background", "f6f5f3")  # the window's scheme stays
-        self.assertEqual(cfg["env"], {"TERMINAL_BACKGROUND": "f6f5f3", "NO_COLOR": "1"}, out)
+        self.assertEqual(cfg["env"], {"NO_COLOR": "1"}, out)
         self.assertIn(' --colorScheme "One Half Light" ', line)
 
     # A -Tools demo whose turn may start an agent (#463): -ForegroundAgents needs one.
@@ -3143,13 +3040,6 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         cfg, line, out = self.kept_settings("-Launcher", "designer", *self.AGENT_TURN, "-ForegroundAgents", env=env)
         self.assertEqual(cfg["env"], {"CLAUDE_CODE_FORK_SUBAGENT": "0"}, out)
 
-    def test_foreground_agents_join_a_worktrees_env(self):
-        # #463: a -Worktree's env loads its better-tui; fork mode off joins it, and the worktree's mod still loads.
-        cfg, line, out = self.kept_settings("-Worktree", "'%s'" % ROOT, *self.AGENT_TURN, "-ForegroundAgents",
-                                            env={"FAKE_SCRATCH": "1"})
-        self.assertEqual(cfg["env"]["CLAUDE_CODE_FORK_SUBAGENT"], "0", out)
-        self.assertIn("better-tui", cfg["env"]["CLAUDE_CODE_PLUGIN_DIRS"])
-
     def test_foreground_agents_need_a_tools_demo(self):
         # #463: only a -Tools turn may start an agent (any other turn denies Agent), so elsewhere it changes nothing.
         for args in ((), ("-Prompt", "hello"), ("-Agent", "designer")):
@@ -3171,8 +3061,8 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         home = self.plugin_home()
         write(os.path.join(home, ".claude"), "designer-settings.json", json.dumps({"theme": "dark"}))
         env = {"USERPROFILE": home}
-        cfg, line, out = self.kept_settings("-Launcher", "designer", "-Theme", "custom:better-tui-light", env=env)
-        self.assertEqual(cfg["theme"], "custom:better-tui-light", out)
+        cfg, line, out = self.kept_settings("-Launcher", "designer", "-Theme", "custom:paper-light", env=env)
+        self.assertEqual(cfg["theme"], "custom:paper-light", out)
         cfg, line, out = self.kept_settings("-Launcher", "designer", env=env)
         self.assertEqual(cfg["theme"], "dark", out)  # without it, the launcher's, as its command starts it
 
@@ -3558,7 +3448,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
 
     def test_a_font_opens_the_demo_in_a_temporary_profile_of_that_face(self):
         # PR #352 review 1, 2: capture.ps1 owns the temporary profile, in the file of the Terminal wt starts.
-        code, out, line, before, seen, after = self.font_check("-NoStatusLine", wt=self.PREVIEW)
+        code, out, line, before, seen, after = self.font_check(wt=self.PREVIEW)
         self.assertEqual(code, 0, out)
         profiles = json.loads(re.sub(r",(\s*[}\]])", r"\1", re.sub(r"//[^\n]*|/\*.*?\*/", "", seen.decode(), flags=re.DOTALL)))
         added = [p for p in profiles["profiles"]["list"] if re.fullmatch(self.TEMPORARY, p["name"])]
@@ -3631,7 +3521,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
 
     def test_a_tab_that_misses_its_profile_fails_the_capture_after_one_more_try(self):
         # PR #352 round 2 review 1: the tab reports WT_PROFILE_ID (profile_id.py, a SessionStart hook), so a tab that
-        # missed its profile is the capture failing, never a picture read as the mod's result.
+        # missed its profile is the capture failing, never a picture read as what the demo draws.
         env = dict(self.terminal(), FAKE_WT_TAB=self.PLAIN)
         code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", env=env)
         self.assertEqual(code, 0, out)
@@ -3649,7 +3539,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
             code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", env=env)
             self.assertEqual(code, 1, out)
             self.assertIn("capture failed", out)
-            self.assertIn("not the mod", out)
+            self.assertIn("not the demo", out)
             self.assertNotIn("saved ", out)
             self.assertFalse(os.path.exists(png))
         # A -Font tab that misses its profile fails the same way, and its profile still goes.
@@ -4346,8 +4236,8 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
             self.assert_refused_before_a_window("-Theme", given)
 
     def test_no_color_with_a_theme_is_refused_before_a_window_starts(self):
-        # #364: no theme applies under NO_COLOR (mods/better-tui/hooks/theme.ts), so the picture could not show it.
-        for given in ("dark", "custom:better-tui-light"):
+        # #364: no theme applies under NO_COLOR, so the picture could not show it.
+        for given in ("dark", "custom:paper-light"):
             self.assert_refused_before_a_window("-NoColor", "-Theme", given)
 
 
@@ -4459,8 +4349,8 @@ class ContrastScriptTest(unittest.TestCase):
         self.assertEqual(self.rows(out), [])
 
     def test_a_third_colour_is_the_one_glyphs_on_the_background_are_rated_against(self):
-        # -Background f6f5f3 draws on One Half Light's #fafafa, while the mod works its colours out for #f6f5f3: the
-        # capture is read on the one, and its text rated against the other.
+        # -Background f6f5f3 draws on One Half Light's #fafafa, while the colours under check were worked out for
+        # #f6f5f3: the capture is read on the one, and its text rated against the other.
         canvas = Canvas(60, 30, "#fafafa").text(4, 4, "#767676", 5)
         code, out = self.measure(canvas, "#fafafa", against="#ffffff")
         self.assertEqual(self.rows(out), [(4, 11, "4.54", False)], out)
@@ -4521,7 +4411,7 @@ class ContrastScriptTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_a_boxs_sides_do_not_join_the_rows_inside_it(self):
-        # better-tui's prompt card: a box whose sides run down past every row in it.
+        # A card drawn round a prompt: a box whose sides run down past every row in it.
         canvas = Canvas(60, 60, "#ffffff").text(8, 10, "#777777", 5).text(8, 24, "#767676", 5)
         for y in range(6, 36):
             for x in (3, 56):
@@ -4532,11 +4422,11 @@ class ContrastScriptTest(unittest.TestCase):
         self.assertIn("y 10-17: 4.48:1, under 4.5:1: #777777 4.48:1 (5 glyphs), #767676 4.54:1 (2 glyphs)", out)
 
     def test_a_real_captures_dim_row_reads_as_spec_353_measured_it(self):
-        # Three rows of docs/images/session-cards-light.png, the dark theme on One Half Light (2.1.348): "Read 1 file",
-        # which spec #353 measured at 2.28:1, an agent row with its chip (white on the chip's fill, 4.5:1 or more by
-        # the chip's rule), and "Backgrounded agent" with its dim hint.
+        # Three rows of a real capture, the dark theme on One Half Light (2.1.348): "Read 1 file", which spec #353
+        # measured at 2.28:1, an agent row with its chip (white on the chip's fill, 4.5:1 or more by the chip's rule),
+        # and "Backgrounded agent" with its dim hint.
         p = subprocess.run([sys.executable, "-I", "-S", CONTRAST,
-                            os.path.join(ROOT, "tests", "fixtures", "contrast", "session-cards-light.png"), "#fafafa"],
+                            os.path.join(ROOT, "tests", "fixtures", "contrast", "dim-rows-light.png"), "#fafafa"],
                            capture_output=True, text=True, timeout=60)
         out = p.stdout + p.stderr
         rows = self.rows(out)
@@ -4545,7 +4435,7 @@ class ContrastScriptTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1, out)
 
     def test_a_capture_reads_in_rgb_or_rgba_whatever_its_scanlines_filters(self):
-        # capture.ps1's PNGs came as colour type 6 (session cards) and 2 (the status bar), 8-bit, filters 0 to 4.
+        # capture.ps1's PNGs came as colour type 6 and 2, 8-bit, filters 0 to 4.
         canvas = Canvas(60, 30, "#ffffff").text(4, 4, "#777777", 5).text(4, 18, "#767676", 5)
         for colour in (2, 6):
             for filters in ((0,), (1,), (2,), (3,), (4,), (0, 1, 2, 3, 4)):
@@ -5075,31 +4965,6 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertIsNotNone(body, "the handler takes rmtree's (func, path, exc)")
         self.assertEqual(re.findall(r"\bfunc\([^)]*\)", source), ["func(path)"])
         self.assertIn("func(path)", body.group(1))
-
-
-class CheckEditTypesTest(unittest.TestCase):
-    """Review r2 finding 8: the mod's copied engine types (.d.ts) are not the builder's code."""
-
-    def test_a_d_ts_file_is_not_linted(self):
-        root = tempfile.mkdtemp(prefix="types test ")
-        self.addCleanup(shutil.rmtree, root, True)
-        types = write(root, "mods/m/types/index.d.ts", "declare const x: number;\n")
-        code = write(root, "mods/m/hooks/a.ts", "export const y = 1;\n")
-        seen = []
-        with mock.patch.object(CHECK, "check_mod", lambda p, r: seen.append(p) or (0, "")):
-            self.assertEqual(CHECK.check(types, root), (0, ""))
-            self.assertEqual(CHECK.check(types.replace(".d.ts", ".D.TS"), root), (0, ""))
-            CHECK.check(code, root)
-        self.assertEqual(seen, [code])
-
-    @unittest.skipUnless(HAS_BIOME, "needs node and Biome")
-    def test_copied_engine_types_pass(self):
-        # The engine's index.d.ts declares vec2 as both a type and a function, which Biome calls noRedeclare.
-        folder = tempfile.mkdtemp(prefix="_hook_test_", dir=os.path.join(ROOT, "mods"))
-        self.addCleanup(shutil.rmtree, folder, True)
-        types = write(folder, ".claude-plugin/types/claude-code/index.d.ts",
-                      "export type vec2 = number\nexport function vec2(...parts: number[]): vec2\n")
-        self.assertEqual(run_hook(CHECK_EDIT, {"tool_input": {"file_path": types}, "cwd": ROOT}), (0, ""))
 
 
 class HookInputEncodingTest(unittest.TestCase):

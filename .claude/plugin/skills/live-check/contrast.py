@@ -26,7 +26,7 @@ def linear(v):
 
 
 def luminance(c):
-    """WCAG 2's relative luminance, as better-tui's colour.ts works it out."""
+    """WCAG 2's relative luminance."""
     r, g, b = (linear(v) for v in c)
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
@@ -269,8 +269,8 @@ def main(argv):
     if None in colours:
         print("the colours are each #rrggbb or rrggbb, not %s" % " ".join(repr(t) for t in argv[2:]), file=sys.stderr)
         return 2
-    # Why a colour to rate against (#357): -Background f6f5f3 draws on One Half Light's #fafafa while the mod works its
-    # colours out for #f6f5f3, so the capture is read on the one and its text rated against the other.
+    # Why a colour to rate against (#357): -Background f6f5f3 draws on One Half Light's #fafafa while the colours under
+    # check were worked out for #f6f5f3, so the capture is read on the one and its text rated against the other.
     background, against = colours[0], colours[-1]
     try:
         width, height, rows = read_png(argv[1])
