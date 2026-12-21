@@ -965,7 +965,7 @@ folder any more. The machine's other folders stay, and the variable goes when no
 ## History
 
 The first visual setup (a custom theme, the readable-session mod, a Windows Terminal "Readable" scheme and an older
-status line) was retired on 2026-10-23 and rebuilt as the status bar and session-cards mod above. Tag `visual-v1` holds
+status line) was retired on 2026-10-23 and rebuilt as the status bar and session-cards mod, which has since moved to [Doofess/better-tui](https://github.com/Doofess/better-tui) (its README and manual describe it). Tag `visual-v1` holds
 the old version, and the installer removes it from machines that still have it.
 
 The clean slate on 2026-11-28 removed every plugin, marketplace, custom agent, hook, MCP rule and language server this
@@ -1014,11 +1014,11 @@ Font is recognised, the status bar draws Symbol icons, which any font shows, and
 `Branch → <name>`; word labels use the arrow `→`. Colour correction moved from the generated themes to redraws: the
 mod redraws the Edit and Write diff, the welcome logo in Claude orange, the other tool results, the notices and the folded
 tool line in its own corrected colours, and the spinner stays Claude Code's. Where the theme's kind does not match the
-terminal's background, one line suggests built-in `auto`, which the README and this manual now recommend; the generated
+terminal's background, one line suggests built-in `auto`, which the README and this manual then recommended; the generated
 themes stay as an optional extra. `install.ps1` no longer installs or updates better-tui, installs the Nerd Font or sets
 a terminal font, and `-Check` drops those rows, while `-KeepFont` and `-SkipFont` are still accepted and do nothing.
 The installer undoes nothing an earlier install set but keeps its cleanups of what older installs left, and
-`setup-check`'s repair stops passing font flags. The glossary names Symbol icons, Nerd Font icons and word labels.
+`setup-check`'s repair stops passing font flags. The glossary then named Symbol icons, Nerd Font icons and word labels; those terms went with the mod to Doofess/better-tui (2026-12-21).
 
 The docs' six pictures of the bar and the cards were retaken on better-tui 1.2.0 on 2026-12-20 (#456): the branch reads
 `Branch → main`, the 40-column bar keeps the branch and the whole context meter, and the agent row reads `Ran Subagent →`.
