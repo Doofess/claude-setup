@@ -80,7 +80,7 @@ NO_BUILDER = {
 # Files the user gave a builder on 2026-11-30 (#103): named in its description, scope line, standing seams and row.
 OWNED_FILES = {
     "skill-writer": ("tests/run.py", "tests/test_runner.py"),
-    "installer-dev": ("package.json", "package-lock.json", "biome.json", "ruff.toml"),
+    "installer-dev": ("ruff.toml",),   # #489: the Node package and its linter's config left with the mod (spec #480)
 }
 SKILL_TOOL = ("skill-writer",)
 OMIT_CLAUDE_MD =("test-runner", "merger", "live-checker", "machine-checker")

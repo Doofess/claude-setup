@@ -63,9 +63,8 @@
      own Windows Terminal fragment, already exists
  10. Takes back, in VS Code's (and VS Code Insiders') user settings.json, Campbell's terminal colours earlier installs
      set (terminal/vscode-retired.json), each only while it still holds that value; every other key stays, then
-     installs the linters the builders' check hooks run when missing: ruff (winget) and package.json's Biome (npm ci,
-     in the main checkout when this clone is a worktree), then each of the designer's tools that is missing: Python
-     3.13 (winget, off PATH), rembg under it (pip), Playwright with Chromium in %LOCALAPPDATA%\designer-tools (npm),
+     installs the linter the builders' check hooks run when missing, ruff (winget), then each of the designer's tools
+     that is missing: Python 3.13 (winget, off PATH), rembg under it (pip), Playwright with Chromium in %LOCALAPPDATA%\designer-tools (npm),
      resvg, ImageMagick 7, Inkscape and pastel (winget; the ImageMagick and Inkscape installers are machine-wide, so
      Windows asks for permission; an ImageMagick 7 already there is upgraded in place), svgo (npm) and the vtracer CLI (its pinned release zip, into
      %LOCALAPPDATA%\designer-tools\bin, added to the user Path); never Photoshop. Then installs Matt Pocock's plugin
@@ -82,7 +81,7 @@
  11. Prints the `Same experience` table (the settings file, status line (none of ours; another app's reads kept), Opus
      5.5's auto-compact window, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
-     script, no retired skill folder or agent file, the two plugin copies, ruff, Biome, Matt Pocock's plugin
+     script, no retired skill folder or agent file, the two plugin copies, ruff, Matt Pocock's plugin
      installed and on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's
      settings file, launcher, the file each shell (Windows PowerShell, PowerShell 7, Git Bash, cmd) runs for
      `designer`, the lead launcher and the file each shell runs for `lead`, the taste-notes folder and the designer
@@ -1305,10 +1304,8 @@ function Test-UnderFolder([string]$path, [string]$root) {
 }
 
 # ---- Lint tools ----
-# The builders' check hooks lint every edit: ruff for Python and Biome for the mod's TypeScript, so both are on every PC.
-# ruff comes from winget; Biome is the repo's pinned devDependency, installed into node_modules by `npm ci` (the main
-# checkout's, which every worktree uses). $ruff, $winget, $npm and $biome run the CLIs (scriptblocks that get the
-# arguments; $biome gets the folder whose node_modules it runs first), so the tests pass fakes.
+# The builders' check hooks lint every edit's Python with ruff, so it is on every PC, from winget. $ruff and $winget run
+# the CLIs (scriptblocks that get the arguments), so the tests pass fakes.
 
 # The version $ruff prints ('ruff 0.17.1' gives '0.17.1'), or '' when ruff is missing or fails.
 function Get-RuffVersion([scriptblock]$ruff) {
@@ -1356,59 +1353,6 @@ function Install-Ruff([scriptblock]$ruff, [scriptblock]$winget, [scriptblock]$re
   if ($r.Version) { $r.Action = 'installed' }
   elseif ($code -eq -1978335107) { $r.Action = 'refused'; $r.Error = Get-WingetAdminRefusal 'ruff' $elevated }
   else { $r.Action = 'failed'; $r.Error = "winget install astral-sh.ruff gave no ruff: $(@($out)[-1])" }
-  return $r
-}
-
-# The folder whose node_modules holds the Biome the edit check runs, found as .claude/hooks/check_edit.py's find_biome
-# finds it: the clone's own node_modules\@biomejs\biome\bin\biome, else (a worktree, whose gitignored node_modules is
-# empty) the main checkout's. With neither, the main checkout, where `npm ci` belongs, so a worktree never gets one.
-function Get-BiomeDir([string]$repoDir, [scriptblock]$git = { & git @args }) {
-  $main = Get-MainCheckout $repoDir $git
-  foreach ($dir in @($repoDir, $main)) {
-    if (Test-Path -LiteralPath (Join-Path $dir 'node_modules\@biomejs\biome\bin\biome') -PathType Leaf) { return $dir }
-  }
-  return $main
-}
-
-# Biome in the folder Get-BiomeDir picks (Dir): the version that folder's package.json pins exactly (Want;
-# package-lock.json holds the same one, and its "" key is one ConvertFrom-Json refuses), the one its node_modules runs
-# (Have, read from $biome <Dir> --version), and State: 'ok' (both the same, and the script check_edit.py runs is there),
-# 'differs' or 'missing'. Reads only, so -Check uses it.
-function Get-BiomeState([string]$repoDir, [scriptblock]$biome, [scriptblock]$git = { & git @args }) {
-  $dir = Get-BiomeDir $repoDir $git
-  $s = [pscustomobject]@{ State = 'missing'; Want = ''; Have = ''; Dir = $dir }
-  $deps = (Read-Utf8 (Join-Path $dir 'package.json') | ConvertFrom-Json).devDependencies
-  if ($deps -and $deps.PSObject.Properties['@biomejs/biome']) { $s.Want = [string]$deps.'@biomejs/biome' }
-  $ErrorActionPreference = 'Continue'
-  try {
-    $global:LASTEXITCODE = 0
-    $out = (& $biome $dir --version 2>&1 | Out-String).Trim()
-    $m = [regex]::Match($out, 'Version:\s*(\S+)')
-    if ($LASTEXITCODE -eq 0 -and $m.Success) { $s.Have = $m.Groups[1].Value }
-  } catch { }
-  if (-not $s.Have -or -not (Test-Path -LiteralPath (Join-Path $dir 'node_modules\@biomejs\biome\bin\biome') -PathType Leaf)) { $s.State = 'missing' }
-  elseif ($s.Have -ne $s.Want) { $s.State = 'differs' }
-  else { $s.State = 'ok' }
-  return $s
-}
-
-# Runs `npm ci` in Get-BiomeState's Dir when Biome is not the pinned one (a second run runs nothing). Returns the state it
-# found (State, Want, Have, Dir), Action ('none', 'installed' or 'failed') and Error.
-function Install-Biome([string]$repoDir, [scriptblock]$biome, [scriptblock]$npm, [scriptblock]$git = { & git @args }) {
-  $s = Get-BiomeState $repoDir $biome $git
-  $r = [pscustomobject]@{ State = $s.State; Want = $s.Want; Have = $s.Have; Dir = $s.Dir; Action = 'none'; Error = '' }
-  if ($s.State -eq 'ok') { return $r }
-  $ErrorActionPreference = 'Continue'
-  Push-Location -LiteralPath $s.Dir
-  try {
-    $global:LASTEXITCODE = 0
-    $out = @(& $npm ci --no-audit --no-fund 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
-    $code = $LASTEXITCODE
-  } catch { $out = @($_.Exception.Message); $code = 1 }
-  finally { Pop-Location }
-  $after = Get-BiomeState $repoDir $biome $git
-  if ($code -eq 0 -and $after.State -eq 'ok') { $r.Action = 'installed' }
-  else { $r.Action = 'failed'; $r.Error = "npm ci in $($s.Dir) left Biome $($after.State) (want $($after.Want)): $(@($out)[-1])" }
   return $r
 }
 
@@ -4477,7 +4421,6 @@ $wikiLocalWork = @('dirty', 'ahead', 'diverged', 'detached')   # left as they ar
 $ruffCli = { & ruff @args }
 $wingetCli = { & winget @args }
 $npmCli = { & npm.cmd @args }   # npm.cmd, not npm.ps1, which a strict execution policy blocks
-$biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\.bin\biome.cmd') @args }   # $dir from Get-BiomeDir
 # The designer's tools (#197) in this PC's folders, how the install and its rows find one on PATH, and the vtracer download.
 $designerCliTools = @(Get-DesignerTools $env:LOCALAPPDATA $env:ProgramFiles $env:APPDATA)
 # True when this run holds a full administrator token: an elevated terminal, or any terminal of an administrator with
@@ -4924,10 +4867,9 @@ if (-not $Check) {
   }
   if ($vsTaken -eq 0) { Write-Color '    no retired colour left' 244 }
 
-  # 10b. The lint tools the builders' check hooks run on every edit: ruff (winget, when missing) and the repo's pinned
-  # Biome (`npm ci`, when node_modules does not hold it: this clone's own, or a worktree's main checkout's, as the edit
-  # check finds it). The ruff and Biome rows below fail when either is still missing.
-  Write-Step 'Lint tools (ruff, Biome)'
+  # 10b. The lint tool the builders' check hooks run on every edit: ruff (winget, when missing). The ruff row below fails
+  # while it is still missing.
+  Write-Step 'Lint tool (ruff)'
   try {
     $ruffNow = Install-Ruff $ruffCli $wingetCli { Update-ProcessPath } -elevated $runElevated
   } catch {
@@ -4937,18 +4879,6 @@ if (-not $Check) {
   elseif ($ruffNow.Action -eq 'refused') { Write-Color "    $($ruffNow.Error)" 203 }
   elseif ($ruffNow.Action -eq 'failed') { Write-Color "    $($ruffNow.Error); install it by hand: winget install --id astral-sh.ruff -e" 203 }
   else { Write-Color "    ruff $($ruffNow.Version) is already installed" 244 }
-  if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
-    Write-Color '    npm not found on PATH; install Node (winget install OpenJS.NodeJS), then run this script again' 203
-  } else {
-    try {
-      $biomeNow = Install-Biome $repo $biomeCli $npmCli
-    } catch {
-      $biomeNow = [pscustomobject]@{ Action = 'failed'; Error = $_.Exception.Message }
-    }
-    if ($biomeNow.Action -eq 'installed') { Write-Host "    installed Biome $($biomeNow.Want) into $($biomeNow.Dir)\node_modules (npm ci)" }
-    elseif ($biomeNow.Action -eq 'failed') { Write-Color "    $($biomeNow.Error)" 203 }
-    else { Write-Color "    Biome $($biomeNow.Have) is already installed" 244 }
-  }
 
   # 10b, continued. The designer's local tools (#198), each when missing: Python 3.13 for this user, kept off PATH (winget), rembg
   # under it (pip; its model comes with the first run), and Playwright with Chromium in $designerTools (npm, npx). Their
@@ -5114,12 +5044,9 @@ try { $sameRows += (Remove-RetiredAgents $retiredAgents $agentsDir $backup -DryR
 foreach ($p in $pluginCopies) {
   try { $sameRows += Get-PluginCopyRow $p.Label $repo $p.Path $p.Dest $pluginGit } catch { Add-SameRow "$($p.Label) copy" "the same files as $($p.Path) on main, in $($p.Dest)" "unreadable: $($_.Exception.Message)" $false }
 }
-# The builders' check hooks lint with these two; without them every edit's check fails.
+# The builders' check hooks lint Python with ruff; without it every .py edit's check is silent.
 $ruffVersion = Get-RuffVersion $ruffCli
 Add-SameRow 'ruff' 'ruff found' $(if ($ruffVersion) { "ruff $ruffVersion" } else { 'not found' }) ([bool]$ruffVersion)
-# Biome is read where the edit check finds it, so a worktree's row reads (and names) its main checkout's node_modules.
-try { $biome = Get-BiomeState $repo $biomeCli } catch { $biome = [pscustomobject]@{ State = "unreadable: $($_.Exception.Message)"; Want = ''; Have = ''; Dir = (Get-BiomeDir $repo) } }
-Add-SameRow 'Biome' "@biomejs/biome $($biome.Want) in $($biome.Dir)\node_modules" $(if ($biome.State -eq 'ok' -or $biome.State -eq 'differs') { "$($biome.Have)" } else { $biome.State }) ($biome.State -eq 'ok')
 # The designer's local tools (#198): Python 3.13 (py -3.13), rembg under it, and Playwright with Chromium.
 $sameRows += Get-DesignerToolRows $pyCli $designerTools $nodeCli
 # The designer's command-line tools (#197), found as the install step finds them, and the newest Photoshop ProgID from

@@ -543,8 +543,8 @@ name = "Installer -Check and the Same experience table"
 status = "shipped"
 spec = "#480"
 area = "installer-dev"
-does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing, and takes no lock; every other run, -Project's included, runs itself again whole under the lead plugin's machine-wide lock (feature:lead-machine-lock), in the same engine with the same parameters and ending with that run's exit code, so a second install waits its turn, and a run already under the lock goes straight on (#374). Since #324 there is no status bar check, no colour scheme row, and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row, and #336 the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. Since #418 (spec #409) no row reads the font, the theme or better-tui: the `Nerd Font file`, `Terminal font face`, `Terminal cellHeight`, `Terminal profile overrides`, `VS Code terminal`, `Claude Code theme` and `better-tui plugin` rows are gone, so a PC whose only FAILs were those passes. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
-decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337, #374, #361, #418"
+does = "Ends every run with the `Same experience` table (name, expected, actual, then ok, FAIL or kept) of what decides the screen and the setup, and fails the run on any FAIL row; `-Check` runs only the table, and writes, backs up, fetches and installs nothing, and takes no lock; every other run, -Project's included, runs itself again whole under the lead plugin's machine-wide lock (feature:lead-machine-lock), in the same engine with the same parameters and ending with that run's exit code, so a second install waits its turn, and a run already under the lock goes straight on (#374). Since #324 there is no status bar check, no colour scheme row, and a `Status line command` row that expects none of ours; #337 took out the `No-Nerd-Font switch` row, and #336 the `Session cards mod` row and the `claude plugin validate --strict` of the clone's mod folder before the table. Since #418 (spec #409) no row reads the font, the theme or better-tui: the `Nerd Font file`, `Terminal font face`, `Terminal cellHeight`, `Terminal profile overrides`, `VS Code terminal`, `Claude Code theme` and `better-tui plugin` rows are gone, so a PC whose only FAILs were those passes. #489 (spec #480) took out the `Biome` row with the Biome install. `-Check -Project <clone>` prints that clone's rows alone: its plugins, its shared memory, and for a project with a lead agent the `Lead settings` row first."
+decided = "#17, #47, #92, #285 (#294, #293), #317, #324, #336, #337, #374, #361, #418, #489"
 
 [feature.installer-check-json]
 name = "Installer -Check -Json"
@@ -701,9 +701,9 @@ name = "Installer lint tools"
 status = "shipped"
 spec = "#480"
 area = "installer-dev"
-does = "Installs the linters the builders' edit check runs when missing: ruff through winget, and the Biome package.json pins through npm ci in the clone, or in the main checkout for a worktree. The `ruff` and `Biome` rows fail one missing, or another Biome version."
-needs = ["feature:lint-pins", "winget", "Node, for npm ci"]
-decided = "#75, #80, #220"
+does = "Installs the linter the builders' edit check runs when missing: ruff through winget. The `ruff` row fails while it is missing. The Biome install (npm ci of the clone's package.json pin, in the main checkout for a worktree) and its `Biome` row went with better-tui's move to its own repository (#489, spec #480)."
+needs = ["feature:lint-pins", "winget"]
+decided = "#75, #80, #220, #489"
 
 [feature.installer-matt-plugin]
 name = "Installer Matt Pocock's plugin"
@@ -1127,8 +1127,8 @@ name = "Lint pins"
 status = "shipped"
 spec = "#480"
 area = "installer-dev"
-does = "package.json and package-lock.json pin @biomejs/biome 2.6.11 (2.6.3 until #470); biome.json lints mods/**/*.ts and .tsx on the recommended preset with three rules off and the formatter off; ruff.toml sets line length 120, a py311 target and its ignores, each with its reason, and turns BLE001 (blind except) off only for the last-resort handlers of git_guard.py, notes_guard.py and the pre-merge gate.py."
-decided = "#45, #72, #115, #332, #470"
+does = "ruff.toml sets line length 120, a py311 target and its ignores, each with its reason, and turns BLE001 (blind except) off only for the last-resort handlers of git_guard.py, notes_guard.py and the pre-merge gate.py. package.json and package-lock.json (the @biomejs/biome pin, 2.6.11 at the end) and biome.json (the mod's TypeScript lint) went with better-tui's move to its own repository (#489, spec #480)."
+decided = "#45, #72, #115, #332, #470, #489"
 
 [feature.plugin-designer]
 name = "Designer plugin"
