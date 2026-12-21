@@ -219,8 +219,8 @@ def progress_lines(err):
 
 def private(folder):
     """An environment whose whole runs take a lock in `folder`, so a test never waits on a real whole run on this PC
-    (#282)."""
-    return dict(os.environ, RUN_PY_LOCK=os.path.join(folder, "suite.lock"))
+    (#282), and whose runs keep their run folders in `folder`'s `runs`, so a test never sweeps the real ones (#476)."""
+    return dict(os.environ, RUN_PY_LOCK=os.path.join(folder, "suite.lock"), RUN_PY_TEMP=os.path.join(folder, "runs"))
 
 
 def run(*args, cwd=ROOT, env=None, timeout=300):
@@ -257,12 +257,12 @@ class RunnerTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
         self.env = private(self.folder)
 
-    def hold_the_lock(self):
+    def hold_the_lock(self, env=None):
         """A whole run started and holding the lock until `go` is written; the holder's process, folder and `go`."""
         folder = os.path.join(self.folder, "holder")
         write(folder, "test_hold.py", HOLD)
         go = os.path.join(folder, "go")
-        holder = subprocess.Popen([sys.executable, RUNNER, "-s", folder, "-j", "1"], cwd=ROOT, env=self.env,
+        holder = subprocess.Popen([sys.executable, RUNNER, "-s", folder, "-j", "1"], cwd=ROOT, env=env or self.env,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
 
         def release():
@@ -462,6 +462,36 @@ class RunnerTest(unittest.TestCase):
             self.fail("the nested run waited on its parent's lock")
         self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
 
+    def test_a_whole_run_nested_in_a_one_file_run_waits_on_the_pcs_lock_in_the_callers_temp_folder(self):
+        # #476: the default lock sits in the temp folder, and a worker's temp folder is its own, so a whole run started
+        # by a test would have taken a lock of its own and waited on no other whole run. The caller's TEMP is the test's,
+        # so the default lock is too.
+        temp = os.path.join(self.folder, "caller temp")
+        os.mkdir(temp)
+        env = {k: v for k, v in self.env.items() if k != "RUN_PY_LOCK"}
+        env.update(TEMP=temp, TMP=temp, TMPDIR=temp)
+        holder, _, go = self.hold_the_lock(env)
+        inner = os.path.join(self.folder, "inner")
+        write(inner, "test_green.py", FIXTURE["test_green.py"])
+        outer = os.path.join(self.folder, "outer")
+        write(outer, "test_nests.py", """
+            import subprocess, sys, unittest
+
+            class NestsTest(unittest.TestCase):
+                def test_a_whole_run_inside_waits(self):
+                    p = subprocess.Popen([sys.executable, %r, "-s", %r, "-j", "1"], stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, text=True, encoding="utf-8")
+                    said = p.stderr.readline()
+                    open(%r, "w").close()
+                    out, err = p.communicate(timeout=120)
+                    self.assertIn("waiting", said)
+                    self.assertIn("pid %d", said)
+                    self.assertEqual(p.returncode, 0, said + err)
+        """ % (RUNNER, inner, go, holder.pid))
+        p = run(RUNNER, "-s", outer, "-p", "test_nests.py", env=env, timeout=180)
+        self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
+        self.assertEqual(holder.wait(timeout=120), 0)
+
     def test_a_mod_suite_run_nested_in_a_whole_run_goes_on(self):
         # #345: a mod suite run from a test, or from a script inside a whole run, would wait forever on its parent's lock.
         env = self.stand_in_claude("print('stand-in ran')")
@@ -505,6 +535,26 @@ class RunnerTest(unittest.TestCase):
                     if os.path.isfile(os.path.join(mods, name, ".claude-plugin", "plugin.json"))]
         self.assertTrue(expected)
         self.assertEqual([json.loads(line) for line in p.stdout.splitlines()], expected)
+
+    def test_a_mod_suite_run_keeps_claude_plugin_tests_temp_folders_in_its_run_folder_and_removes_it(self):
+        # #476: `claude plugin test` makes its claude-plugin-test-* folders in the temp folder TEMP names (probed with
+        # 2.1.346 on 2026-12-21), and a killed one leaves them there.
+        env = self.stand_in_claude("""
+            import json, os
+            print(json.dumps([os.environ.get(name) for name in ("TEMP", "TMP", "TMPDIR")]))
+        """)
+        temp = os.path.join(self.folder, "caller temp")
+        os.mkdir(temp)
+        p = run(RUNNER, "--mod", env=dict(env, TEMP=temp, TMP=temp, TMPDIR=temp), timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        parent = os.path.normcase(os.path.abspath(env["RUN_PY_TEMP"]))
+        seen = [json.loads(line) for line in p.stdout.splitlines()]
+        self.assertTrue(seen, p.stdout)
+        for line in seen:
+            self.assertEqual(len(set(line)), 1, line)
+            self.assertEqual(os.path.normcase(os.path.dirname(os.path.abspath(line[0]))), parent, line)
+        self.assertEqual(os.listdir(env["RUN_PY_TEMP"]), [])
+        self.assertEqual(os.listdir(temp), [])
 
     def test_a_mod_suite_run_with_no_claude_on_path_says_so_and_fails(self):
         empty = os.path.join(self.folder, "empty")
@@ -659,6 +709,123 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
                 with open(seen, encoding="utf-8") as f:
                     self.assertEqual(json.load(f), expected)
+
+    def test_each_worker_and_its_children_keep_their_temp_files_in_a_folder_of_their_own_under_the_parent(self):
+        # #476: random-named test folders directly under %TEMP% were 70% of Defender's scan time on the dev PC (wiki
+        # desktop-health-2026-12), so a run's temp files go under a parent Defender skips, and none in the caller's.
+        temp = os.path.join(self.folder, "caller temp")
+        os.mkdir(temp)
+        records = os.path.join(self.folder, "records")
+        os.mkdir(records)
+        source = textwrap.dedent("""
+            import json, os, subprocess, sys, tempfile, unittest
+
+            def record(name):
+                child = subprocess.run([sys.executable, "-c", "import tempfile; print(tempfile.gettempdir())"],
+                                       capture_output=True, text=True, timeout=60).stdout.strip()
+                made = tempfile.mkdtemp()
+                with open(os.path.join(%r, name), "w") as f:
+                    json.dump({"pid": os.getpid(), "seen": [tempfile.gettempdir(), os.environ.get("TEMP"),
+                               os.environ.get("TMP"), os.environ.get("TMPDIR"), child, os.path.dirname(made)]}, f)
+        """ % records)
+        source += "".join("\n\nclass Unit%dTest(unittest.TestCase):\n    def test_records(self):\n"
+                          "        record(%r)\n" % (i, str(i)) for i in range(4))
+        write(self.folder, "test_records.py", source)
+        env = dict(self.env, TEMP=temp, TMP=temp, TMPDIR=temp)
+        p = run(RUNNER, "-s", self.folder, "-j", "2", env=env, timeout=120)
+        self.assertEqual(summary(p.stderr), ("4", "OK"), p.stderr)
+        parent = os.path.normcase(os.path.abspath(self.env["RUN_PY_TEMP"]))
+        folders = {}
+        for name in sorted(os.listdir(records)):
+            with open(os.path.join(records, name), encoding="utf-8") as f:
+                rec = json.load(f)
+            seen = {os.path.normcase(os.path.abspath(path)) for path in rec["seen"]}
+            self.assertEqual(len(seen), 1, rec)
+            folder = seen.pop()
+            self.assertEqual(os.path.commonpath([parent, folder]), parent, rec)
+            self.assertNotEqual(os.path.dirname(folder), parent, "a worker's folder sits inside its run's folder")
+            self.assertEqual(folders.setdefault(rec["pid"], folder), folder, "one folder per worker")
+        self.assertEqual(len(os.listdir(records)), 4)
+        self.assertEqual(len(set(folders.values())), len(folders), "each worker has its own folder")
+        self.assertEqual(os.listdir(temp), [], "nothing landed in the caller's temp folder")
+
+    def test_a_run_removes_its_run_folder_when_it_ends_green_or_red(self):
+        # #476: %TEMP% had grown to 69 GB of test leftovers. Each test module leaves a file, a folder and a read-only file
+        # in its temp folder, as git's objects are, which a plain rmtree leaves on Windows.
+        leaves = textwrap.dedent("""
+            import os, stat, tempfile
+
+            def setUpModule():
+                os.close(tempfile.mkstemp()[0])
+                path = os.path.join(tempfile.mkdtemp(), "object")
+                open(path, "w").close()
+                os.chmod(path, stat.S_IREAD)
+        """)
+        for name, files, args, ok in (("green", ["test_green.py"], [], True),
+                                      ("red", sorted(FIXTURE), [], False),
+                                      ("one file", ["test_green.py"], ["-p", "test_green.py"], True)):
+            with self.subTest(run=name):
+                folder = os.path.join(self.folder, name)
+                os.mkdir(folder)
+                write_fixture(folder, files)
+                for test in files:
+                    if test.startswith("test_"):
+                        with open(os.path.join(folder, test), "r+", encoding="utf-8") as f:
+                            text = f.read()
+                            f.seek(0)
+                            f.write(leaves + text)
+                p = run(RUNNER, "-s", folder, *args, env=self.env, timeout=300)
+                self.assertEqual(p.returncode == 0, ok, p.stderr)
+                self.assertEqual(os.listdir(self.env["RUN_PY_TEMP"]), [], p.stderr)
+
+    def killed_run(self):
+        """The run folder a whole run leaves when its own test ends it (TerminateProcess on Windows: none of its cleanup
+        runs), as a killed run leaves it."""
+        folder = os.path.join(self.folder, "killed")
+        write(folder, "test_ends_its_run.py", """
+            import multiprocessing, os, signal, unittest
+
+            class EndsItsRunTest(unittest.TestCase):
+                def test_ends_the_run(self):
+                    os.kill(multiprocessing.parent_process().pid, signal.SIGTERM)
+                    os._exit(3)
+        """)
+        runs = self.env["RUN_PY_TEMP"]
+        before = set(os.listdir(runs)) if os.path.isdir(runs) else set()
+        p = run(RUNNER, "-s", folder, "-j", "1", env=self.env, timeout=60)
+        self.assertIsNone(summary(p.stderr)[0], "the run ended before its report:\n" + p.stderr)
+        left = set(os.listdir(runs)) - before
+        self.assertEqual(len(left), 1, "a killed run leaves its folder behind")
+        return os.path.join(runs, left.pop())
+
+    def test_a_run_first_removes_a_killed_runs_folder_older_than_a_day_and_no_other(self):
+        # #476: a killed run cannot remove its own folder, so the next run does, once it is a day old; a live run's
+        # stays, a long one's too, as does every folder of another name.
+        runs = self.env["RUN_PY_TEMP"]
+        old_dead = self.killed_run()
+        new_dead = self.killed_run()
+        before = set(os.listdir(runs))
+        self.hold_the_lock()
+        live = os.path.join(runs, (set(os.listdir(runs)) - before).pop())
+        foreign = [os.path.join(runs, name) for name in ("kept", "run-short", "tmpabcd1234")]
+        for path in foreign:
+            os.mkdir(path)
+        two_days_ago = time.time() - 2 * 24 * 3600
+        for path in [old_dead, live, *foreign]:
+            os.utime(path, (two_days_ago, two_days_ago))
+
+        def tree(top):
+            return sorted(os.path.relpath(os.path.join(at, name), top) for at, dirs, files in os.walk(top)
+                          for name in dirs + files)
+
+        live_files = tree(live)
+        self.assertGreater(len(live_files), 1, "the live run's folder holds more than its lock")
+        write_fixture(self.folder, ["test_green.py"])
+        p = run(RUNNER, "-s", self.folder, "-p", "test_green.py", env=self.env, timeout=120)
+        self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
+        self.assertEqual(sorted(os.listdir(runs)), sorted(os.path.basename(path)
+                                                          for path in [new_dead, live, *foreign]))
+        self.assertEqual(tree(live), live_files, "the live run's folder kept every file")
 
     def compare_with_discover(self, names, *args):
         write_fixture(self.folder, names)
