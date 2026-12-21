@@ -206,8 +206,8 @@ class InstallerTest(unittest.TestCase):
         launchers = ("install.cmd", "install.sh")
         for name in launchers:
             self.assertFalse(os.path.exists(os.path.join(ROOT, name)), name)
-        owned = ["install.ps1", "shell_matrix.py", "settings.json", "package.json", "biome.json",
-                 "ruff.toml", os.path.join("tests", "test_shell_matrix.py")]
+        owned = ["install.ps1", "shell_matrix.py", "settings.json", "ruff.toml",
+                 os.path.join("tests", "test_shell_matrix.py")]
         owned += [os.path.join("terminal", f) for f in os.listdir(os.path.join(ROOT, "terminal"))]
         for path in owned:
             text = read(path)
@@ -220,10 +220,11 @@ class InstallerTest(unittest.TestCase):
         # stopped installing any agent file at user level, so the installer reads no agents/ of the repo's.
         for gone in ("mcp-presets", os.path.join("plugins", "photo-edit"), "mcp_off.py", "chrome_off.py"):
             self.assertFalse(os.path.exists(os.path.join(ROOT, gone)), gone)
-        # The root's .claude-plugin holds the marketplace alone (#339, spec #334: it lists better-tui alone), so the
-        # repo itself is no plugin. plugins/ is back since spec #285 for the plugins only a launcher loads, by
-        # --plugin-dir (the lead's, the designer's): it holds no marketplace, so neither can be installed as a plugin.
-        self.assertEqual(os.listdir(os.path.join(ROOT, ".claude-plugin")), ["marketplace.json"])
+        # The root has no .claude-plugin: its marketplace left with better-tui for Doofess/better-tui (#491, spec #480),
+        # so the repo itself is neither a plugin nor a marketplace. plugins/ is back since spec #285 for the plugins only
+        # a launcher loads, by --plugin-dir (the lead's, the designer's): it holds no marketplace, so neither can be
+        # installed as a plugin.
+        self.assertFalse(os.path.exists(os.path.join(ROOT, ".claude-plugin")))
         for dirpath, _, files in os.walk(os.path.join(ROOT, "plugins")):
             self.assertNotIn("marketplace.json", files, dirpath)
         # From global/, only the rules file: the rest of the folder (if any) is not the installer's.
@@ -304,21 +305,6 @@ class InstallerTest(unittest.TestCase):
         for fn in ("Remove-DroppedSkillOverrides", "Save-SkillOverrides"):
             self.assertNotIn(fn, tail)
 
-    def test_nothing_in_the_installer_or_its_tests_names_the_mods_folder(self):
-        # #336: they name the mod by its plugin id alone, never by the folder it is built in, which a rename
-        # changes. Each folder in mods/ is looked for as a path in any spelling, so this test names none either. The
-        # mod's retired folder name, held bare as data for its retirement (RETIRED_MOD, Remove-ClonePluginDirs), is no
-        # path and passes.
-        names = [n for n in os.listdir(os.path.join(ROOT, "mods")) if os.path.isdir(os.path.join(ROOT, "mods", n))]
-        self.assertTrue(names)
-        files = ["install.ps1", "shell_matrix.py"] + [
-            os.path.join("tests", "test_%s.py" % m) for m in ("install", "template", "shell_matrix", "launchers")]
-        for name in names:
-            folder = re.compile(r"""mods(?:[\\/]+|["'],\s*["'])%s\b""" % re.escape(name), re.IGNORECASE)
-            for path in files:
-                if os.path.exists(os.path.join(ROOT, path)):
-                    self.assertEqual(folder.findall(read(path)), [], path)
-
     def test_the_settings_step_takes_the_clones_mod_folders_out_of_the_plugin_dirs(self):
         # #336: after the merge, before settings.json is written (ClonePluginDirsTest); -Check never calls it.
         text = read("install.ps1")
@@ -330,29 +316,28 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(at, sorted(at))
         self.assertEqual(text.count("Remove-ClonePluginDirs $"), 1)
 
-    def test_the_lint_tools_are_installed_once_and_checked_read_only(self):
+    def test_the_lint_tool_is_installed_once_and_checked_read_only(self):
         text = read("install.ps1")
-        for cli in ("$ruffCli = { & ruff @args }", "$wingetCli = { & winget @args }", "$npmCli = { & npm.cmd @args }",
-                    "$biomeCli = { param([string]$dir) & (Join-Path $dir 'node_modules\\.bin\\biome.cmd') @args }"):
+        for cli in ("$ruffCli = { & ruff @args }", "$wingetCli = { & winget @args }"):
             self.assertIn(cli, text)
-        # Biome's folder comes from Get-BiomeDir (the clone's own, else the main checkout's), never a fixed $repo.
-        self.assertNotRegex(text, r"Join-Path \$repo 'node_modules")
-        self.assertNotIn("$repo\\node_modules", text)
         start, tail_at = text.index(INSTALL_BLOCK), text.index("Write-Step 'Same experience'")
         block, tail = text[start:tail_at], text[tail_at:]
         self.assertEqual(len(re.findall(r"(?m)^\s*\$\w+ = Install-Ruff \$ruffCli \$wingetCli \{", block)), 1)
-        self.assertEqual(re.findall(r"(?m)^\s*\$\w+ = Install-Biome (.*)$", block), ["$repo $biomeCli $npmCli"])
-        for fn in ("Install-Ruff", "Install-Biome"):
-            self.assertNotRegex(tail, r"(?<![\w-])%s(?![\w-])" % fn)
+        self.assertNotRegex(tail, r"(?<![\w-])Install-Ruff(?![\w-])")
         self.assertIn("Get-RuffVersion $ruffCli", tail)
-        self.assertIn("Get-BiomeState $repo $biomeCli", tail)
         rows = [l for l in tail.splitlines() if l.startswith("Add-SameRow ")]
-        for name in ("ruff", "Biome"):
-            self.assertEqual(len([l for l in rows if l.startswith("Add-SameRow '%s' " % name)]), 1, name)
-        # The row names the folder it read, so a worktree's FAIL points at the main checkout, not at an npm ci in the worktree.
-        biome = next(l for l in rows if l.startswith("Add-SameRow 'Biome' "))
-        self.assertIn("in $($biome.Dir)\\node_modules", biome)
-        self.assertIn("Dir = (Get-BiomeDir $repo)", tail)   # the unreadable case names it too
+        self.assertEqual(len([l for l in rows if l.startswith("Add-SameRow 'ruff' ")]), 1)
+
+    def test_the_clone_holds_no_node_package_and_the_installer_runs_no_npm_ci(self):
+        # #489 (spec #480): the clone's one Node package, the TypeScript linter of the mod, left with the mod for
+        # Doofess/better-tui, so the clone has no package or lockfile, no install runs `npm ci` and no row reads a
+        # node_modules folder. npm stays for the designer's tools, in their own folder.
+        for name in ("package.json", "package-lock.json"):
+            self.assertFalse(os.path.exists(os.path.join(ROOT, name)), name)
+        text = read("install.ps1")
+        self.assertNotIn("npm ci", text)
+        self.assertNotIn("node_modules", text[text.index("Write-Step 'Same experience'"):])
+        self.assertIn("$npmCli = { & npm.cmd @args }", text)
 
     def test_the_wiki_is_doofess_agent_wiki_through_gh_in_c_dev_wherever_the_clone_is(self):
         # The user chose C:\dev\agent-wiki: one value, whatever folder the claude-setup clone is in. Every function takes
@@ -1695,7 +1680,7 @@ class WorkflowsBase:
 per_engine(WorkflowsBase, globals())
 
 
-LINT_DRIVER = r"""param([string]$Mode, [string]$Repo)
+LINT_DRIVER = r"""param([string]$Mode)
 $ErrorActionPreference = 'Stop'
 {HELPERS}
 function Write-Log($line) { Add-Content -LiteralPath $env:FAKE_LOG -Value $line }
@@ -1712,28 +1697,9 @@ $fakeWinget = {
   if ($env:FAKE_WINGET -eq 'admin') { Write-Output 'Vorgang nicht zulaessig'; $global:LASTEXITCODE = -1978335107; return }
   if ($env:FAKE_WINGET -eq 'ok') { Set-Content -LiteralPath $env:FAKE_RUFF_MARK -Value '0.17.1'; $global:LASTEXITCODE = 0 } else { Write-Output 'No package found'; $global:LASTEXITCODE = 1 }
 }
-$fakeNpm = {
-  Write-Log ('npm ' + ($args -join ' ') + ' in ' + (Get-Location).Path)
-  if ($env:FAKE_NPM -ne 'ok') { Write-Output 'npm ERR! network'; $global:LASTEXITCODE = 1; return }
-  New-Item -ItemType Directory -Force 'node_modules\.bin', 'node_modules\@biomejs\biome\bin' | Out-Null
-  Set-Content -LiteralPath 'node_modules\.bin\biome' -Value '#!/bin/sh'
-  Set-Content -LiteralPath 'node_modules\@biomejs\biome\bin\biome' -Value '#!/usr/bin/env node'   # what check_edit.py runs
-  Set-Content -LiteralPath 'node_modules\fake-version' -Value $env:FAKE_NPM_VERSION
-  $global:LASTEXITCODE = 0
-}
-$fakeBiome = {
-  param([string]$dir)   # the folder whose node_modules Get-BiomeState chose, as $biomeCli gets it
-  Write-Log ('biome ' + ($args -join ' ') + ' in ' + $dir)
-  $v = Join-Path $dir 'node_modules\fake-version'
-  if (-not (Test-Path -LiteralPath $v)) { throw [System.Management.Automation.CommandNotFoundException]::new('biome.cmd') }
-  Write-Output ('Version: ' + (Get-Content -LiteralPath $v)); $global:LASTEXITCODE = 0
-}
-$git = if ($env:FAKE_GIT_WARN) { {WARN_GIT} } else { { & git @args } }
 $r = switch ($Mode) {
   'ruff-version' { [pscustomobject]@{ Version = (Get-RuffVersion $fakeRuff) } }
   'ruff-install' { Install-Ruff $fakeRuff $fakeWinget { Write-Log 'refresh path' } -elevated ($env:FAKE_ELEVATED -eq '1') }
-  'biome-state' { Get-BiomeState $Repo $fakeBiome $git }
-  'biome-install' { Install-Biome $Repo $fakeBiome $fakeNpm $git }
 }
 [Console]::Out.Write(($r | ConvertTo-Json -Compress))
 """
@@ -1755,7 +1721,7 @@ class LintTargetTest(unittest.TestCase):
 
 
 class LintToolsBase:
-    """ruff and Biome, which the builders' check hooks run on every PC: installed when missing, left when present."""
+    """ruff, which the builders' check hooks run on every PC: installed when missing, left when present."""
 
     @classmethod
     def setUpClass(cls):
@@ -1763,13 +1729,7 @@ class LintToolsBase:
         cls.script = os.path.join(cls.tmp, "lint.ps1")
         with open(cls.script, "w", encoding="utf-8") as f:
             f.write(LINT_DRIVER.replace("{HELPERS}", ps_functions(
-                "Read-Utf8", "Invoke-Git", "Get-MainCheckout", "Get-RuffVersion", "Get-WingetAdminRefusal", "Install-Ruff",
-                "Get-BiomeDir",
-                "Get-BiomeState", "Install-Biome")).replace("{WARN_GIT}", WARN_GIT))
-        # The machine's git config stays out, as in WikiBase.
-        cls.gitconfig = os.path.join(cls.tmp, "gitconfig")
-        with open(cls.gitconfig, "w", encoding="utf-8") as f:
-            f.write("[user]\n\tname = Lint Test\n\temail = lint@example.invalid\n[init]\n\tdefaultBranch = main\n")
+                "Get-RuffVersion", "Get-WingetAdminRefusal", "Install-Ruff")))
 
     @classmethod
     def tearDownClass(cls):
@@ -1777,51 +1737,20 @@ class LintToolsBase:
 
     def setUp(self):
         self.work = tempfile.mkdtemp(dir=self.tmp)
-        self.repo = os.path.join(self.work, "claude-setup")   # a fresh clone: the lockfile, no node_modules
-        os.makedirs(self.repo)
-        for name in ("package.json", "package-lock.json"):
-            shutil.copy(os.path.join(ROOT, name), self.repo)
         self.log = os.path.join(self.work, "calls.log")
         open(self.log, "w").close()
-        env = {k: v for k, v in engine_env(self.engine[0]).items() if not k.upper().startswith("GIT_")}
-        self.env = dict(env, FAKE_LOG=self.log, FAKE_RUFF_MARK=os.path.join(self.work, "ruff-installed"),
-                        FAKE_NPM_VERSION=self.pinned(), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=self.gitconfig)
+        self.env = dict(engine_env(self.engine[0]), FAKE_LOG=self.log,
+                        FAKE_RUFF_MARK=os.path.join(self.work, "ruff-installed"))
 
-    def pinned(self):
-        return json.loads(read("package.json"))["devDependencies"]["@biomejs/biome"]
-
-    def run_lint(self, mode, repo=None, **fakes):
+    def run_lint(self, mode, **fakes):
         env = dict(self.env, **fakes)
-        r = run_ps(self.engine[1] + [self.script, mode, repo or self.repo], env)
+        r = run_ps(self.engine[1] + [self.script, mode], env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
     def calls(self, prefix):
         with open(self.log, encoding="utf-8") as f:
             return [l.strip() for l in f if l.startswith(prefix)]
-
-    def git(self, *args, cwd=None):
-        r = subprocess.run(["git", *args], cwd=cwd or self.work, capture_output=True, text=True, encoding="utf-8", env=self.env)
-        self.assertEqual(r.returncode, 0, "git %s: %s%s" % (" ".join(args), r.stdout, r.stderr))
-
-    def worktree(self):
-        """self.repo as a git main checkout, and a worktree of it where the builders' sit: package.json, no node_modules."""
-        self.git("init", "-q", self.repo)
-        self.git("add", "package.json", "package-lock.json", cwd=self.repo)
-        self.git("commit", "-q", "-m", "root", cwd=self.repo)
-        tree = os.path.join(self.repo, ".claude", "worktrees", "t1")
-        self.git("worktree", "add", "-q", tree, cwd=self.repo)
-        return tree
-
-    def assertSamePath(self, got, want):
-        self.assertEqual(os.path.normcase(os.path.realpath(got)), os.path.normcase(os.path.realpath(want)))
-
-    def test_biome_is_pinned_exactly_and_the_lockfile_agrees(self):
-        # Get-BiomeState compares the installed version with package.json's pin, so the pin is one version, not a range.
-        self.assertRegex(self.pinned(), r"^\d+\.\d+\.\d+$")
-        lock = json.loads(read("package-lock.json"))
-        self.assertEqual(lock["packages"]["node_modules/@biomejs/biome"]["version"], self.pinned())
-        self.assertEqual(lock["packages"][""]["devDependencies"]["@biomejs/biome"], self.pinned())
 
     def test_ruffs_version_is_read_and_a_missing_or_failing_ruff_has_none(self):
         self.assertEqual(self.run_lint("ruff-version")["Version"], "")
@@ -1861,96 +1790,6 @@ class LintToolsBase:
         out = self.run_lint("ruff-install", FAKE_WINGET="ok", FAKE_ELEVATED="1")
         self.assertEqual((out["Action"], out["Version"]), ("installed", "0.17.1"), out)
         self.assertEqual(len(self.calls("winget")), 3)
-
-    def test_a_fresh_clone_gets_biome_through_npm_ci_once(self):
-        out = self.run_lint("biome-state")
-        self.assertEqual((out["State"], out["Want"], out["Have"]), ("missing", self.pinned(), ""), out)
-        out = self.run_lint("biome-install", FAKE_NPM="ok")
-        self.assertEqual((out["State"], out["Action"]), ("missing", "installed"), out)
-        [call] = self.calls("npm")
-        args, cwd = call.split(" in ", 1)
-        self.assertEqual(args, "npm ci --no-audit --no-fund")
-        self.assertEqual(os.path.normcase(os.path.realpath(cwd)), os.path.normcase(os.path.realpath(self.repo)))   # in the clone
-        self.assertEqual(self.run_lint("biome-state")["State"], "ok")
-        before = snapshot(self.repo)
-        out = self.run_lint("biome-install", FAKE_NPM="ok")
-        self.assertEqual((out["State"], out["Action"]), ("ok", "none"), out)
-        self.assertEqual(len(self.calls("npm")), 1)   # a second run runs no npm ci
-        self.assertEqual(snapshot(self.repo), before)
-
-    def test_another_biome_version_is_replaced_by_the_pinned_one(self):
-        self.run_lint("biome-install", FAKE_NPM="ok", FAKE_NPM_VERSION="2.5.0")
-        out = self.run_lint("biome-state")
-        self.assertEqual((out["State"], out["Have"]), ("differs", "2.5.0"), out)
-        out = self.run_lint("biome-install", FAKE_NPM="ok")
-        self.assertEqual((out["State"], out["Action"]), ("differs", "installed"), out)
-        self.assertEqual(self.run_lint("biome-state")["State"], "ok")
-
-    def test_biome_without_the_script_the_edit_check_runs_counts_as_missing(self):
-        # check_edit.py's find_biome looks for node_modules\@biomejs\biome\bin\biome and runs it with node.
-        self.run_lint("biome-install", FAKE_NPM="ok")
-        os.remove(os.path.join(self.repo, "node_modules", "@biomejs", "biome", "bin", "biome"))
-        self.assertEqual(self.run_lint("biome-state")["State"], "missing")
-
-    def test_a_worktree_reads_the_main_checkouts_biome(self):
-        # node_modules is gitignored, so a worktree has none: the edit check runs the main checkout's, and so does -Check.
-        tree = self.worktree()
-        self.run_lint("biome-install", FAKE_NPM="ok")   # the main checkout's npm ci
-        before = snapshot(tree)
-        out = self.run_lint("biome-state", repo=tree)
-        self.assertEqual((out["State"], out["Have"]), ("ok", self.pinned()), out)
-        self.assertSamePath(out["Dir"], self.repo)
-        self.assertSamePath(self.calls("biome")[-1].split(" in ", 1)[1], self.repo)
-        self.assertEqual(snapshot(tree), before)
-        self.assertFalse(os.path.exists(os.path.join(tree, "node_modules")))
-
-    def test_a_stderr_warning_from_git_does_not_lose_the_main_checkout(self):
-        tree = self.worktree()
-        self.run_lint("biome-install", FAKE_NPM="ok")
-        out = self.run_lint("biome-state", repo=tree, FAKE_GIT_WARN="1")
-        self.assertEqual(out["State"], "ok", out)
-        self.assertSamePath(out["Dir"], self.repo)
-
-    def test_a_worktree_without_biome_anywhere_gets_it_in_the_main_checkout(self):
-        tree = self.worktree()
-        out = self.run_lint("biome-state", repo=tree)
-        self.assertEqual(out["State"], "missing", out)
-        self.assertSamePath(out["Dir"], self.repo)   # what the row names: the main checkout's node_modules
-        out = self.run_lint("biome-install", repo=tree, FAKE_NPM="ok")
-        self.assertEqual(out["Action"], "installed", out)
-        self.assertSamePath(out["Dir"], self.repo)
-        [call] = self.calls("npm")
-        self.assertSamePath(call.split(" in ", 1)[1], self.repo)   # never an npm ci inside the worktree
-        self.assertFalse(os.path.exists(os.path.join(tree, "node_modules")))
-        self.assertEqual(self.run_lint("biome-state", repo=tree)["State"], "ok")
-        self.assertEqual(self.run_lint("biome-install", repo=tree, FAKE_NPM="ok")["Action"], "none")
-        self.assertEqual(len(self.calls("npm")), 1)
-
-    def test_a_worktrees_own_biome_comes_first(self):
-        # find_biome's order: the worktree's own node_modules (an npm ci run there by hand), then the main checkout's.
-        tree = self.worktree()
-        self.run_lint("biome-install", FAKE_NPM="ok")
-        shutil.copytree(os.path.join(self.repo, "node_modules"), os.path.join(tree, "node_modules"))
-        with open(os.path.join(tree, "node_modules", "fake-version"), "w", encoding="utf-8") as f:
-            f.write("2.5.0\n")
-        out = self.run_lint("biome-state", repo=tree)
-        self.assertEqual((out["State"], out["Have"]), ("differs", "2.5.0"), out)
-        self.assertSamePath(out["Dir"], tree)
-
-    def test_a_folder_that_is_no_git_clone_reads_its_own_biome(self):
-        out = self.run_lint("biome-state")
-        self.assertSamePath(out["Dir"], self.repo)
-
-    def test_a_failed_npm_ci_is_a_failure_with_its_reason(self):
-        out = self.run_lint("biome-install", FAKE_NPM="fail")
-        self.assertEqual(out["Action"], "failed", out)
-        self.assertIn("npm ERR! network", out["Error"])
-
-    def test_the_check_writes_nothing(self):
-        before = snapshot(self.repo)
-        self.assertEqual(self.run_lint("biome-state")["State"], "missing")
-        self.assertEqual(snapshot(self.repo), before)
-        self.assertEqual(self.calls("npm"), [])
 
 
 per_engine(LintToolsBase, globals())
@@ -6222,7 +6061,9 @@ class CheckModeTest(unittest.TestCase):
         for name in InstallerTest.DROPPED_ROWS:
             self.assertNotIn(name, names)
             self.assertFalse([f for f in doc["failures"] if name in f], name)
-        failed = ["same experience: %s: expected %s, got %s" % (row["name"], row["expected"], row["actual"])
+        # #489: no row reads a Node package in the clone (or its main checkout) since the mod's linter left with it.
+        self.assertEqual([row["name"] for row in doc["rows"] if "node_modules" in row["expected"]], [])
+        failed =["same experience: %s: expected %s, got %s" % (row["name"], row["expected"], row["actual"])
                   for row in doc["rows"] if row["status"] == "FAIL"]
         self.assertEqual(doc["failures"], failed)
         self.assertEqual(r.returncode, 1 if failed else 0, r.stdout)
@@ -8328,8 +8169,9 @@ class ModBarInstallStaticTest(unittest.TestCase):
 
 
 # The bare name of the folder the mod was loaded from before it became better-tui@rotemgrinhut: data for its
-# retirement (Remove-ClonePluginDirs), not the mod's folder now, so the folder-name guard
-# (test_nothing_in_the_installer_or_its_tests_names_the_mods_folder) passes it as a bare name.
+# retirement (Remove-ClonePluginDirs). #489 (spec #480) deleted the guard that no installer file or test named the
+# clone's mods/ folders: the mod moved to Doofess/better-tui with them, so there is no folder left to rename, and the
+# tests below prove the cleanup takes any folder in a mods folder (any-mod, other-mod), never one it names.
 RETIRED_MOD = "session-cards"
 
 
@@ -8337,8 +8179,8 @@ class ClonePluginDirsBase:
     """#336 (spec #334): better-tui loads from its marketplace install, and a folder of the same plugin name in
     env.CLAUDE_CODE_PLUGIN_DIRS would win over that copy (2.1.347), so the install takes the clone's mod folder, and each
     worktree's, out of the variable, from the clone or a worktree alike, and an older clone's folder of the mod's retired
-    name (RETIRED_MOD). The PC's other entries stay. No test names the mod's own folder: any folder in the clone's mods/
-    is one."""
+    name (RETIRED_MOD). The PC's other entries stay. Any folder in the clone's mods/ is one, so no test names the mod's
+    own folder."""
 
     @classmethod
     def setUpClass(cls):

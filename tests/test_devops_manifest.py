@@ -200,7 +200,8 @@ class DevopsManifestTest(unittest.TestCase):
         # #250 decisions 1 and 2, each broken in GOOD in one way.
         for old, new, expected in (
             ('status = "shipped"', 'status = "done"', "$.feature.beta.status: 'done' is not one of"),
-            ('area = "mod-dev"', 'area = "merger"', "$.feature.delta.area: 'merger' is not one of"),
+            ('area = "installer-dev"\ndoes = "Does delta."', 'area = "merger"\ndoes = "Does delta."',
+             "$.feature.delta.area: 'merger' is not one of"),
             ("[feature.gamma]", "[feature.Gamma]", "$.feature key 'Gamma': 'Gamma' does not match"),
             ('does = "Will do gamma."', 'does = "Will do gamma."\nowner = "x"', "$.feature.gamma.owner: not allowed"),
             ('spec = "#261"\n', "", "$.feature.alpha: missing required 'spec'"),  # being built
@@ -306,7 +307,7 @@ replaced_by = "feature:beta"
 name = "Delta"
 status = "being removed"
 spec = "#262"
-area = "mod-dev"
+area = "installer-dev"
 does = "Does delta."
 decided = "#2"
 
