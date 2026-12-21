@@ -12,6 +12,10 @@ and exit code at the end, its counts line followed by a line naming each test th
 A run without -p or --list is a whole run, and so is a --mod run: before it finds the tests it takes this PC's
 whole-run lock, a file in the temp folder (RUN_PY_LOCK names another), and while another whole run holds it, it waits,
 saying so each minute.
+
+Every run keeps its temp files in a run folder of its own under %TEMP%\\claude\\claude-setup-tests (RUN_PY_TEMP names
+another parent), each worker in a folder of its own there, and removes it when it ends, red or green; it first removes
+the run folders there that killed runs left, once a day old.
 """
 import argparse
 import contextlib
@@ -20,6 +24,7 @@ import multiprocessing
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -63,6 +68,18 @@ LOCK = os.path.join(tempfile.gettempdir(), "claude-setup-run-py.lock")
 HOLDER = 1024
 HELD = "RUN_PY_LOCK_HELD"  # the lock a run's ancestor holds
 WAIT_LINE = 60  # seconds between the lines a waiting run prints
+# Why a run keeps its temp files under this parent: random-named test folders directly under %TEMP% were 70% of
+# Defender's scan time on the dev PC, and %TEMP% had grown to 69 GB (#476, wiki desktop-health-2026-12). Temp\claude is
+# Claude Code's own temp folder, which that PC's Defender skips; under the temp folder it is the same profile-relative
+# path on every PC, and outside every checkout, as the git guard's tests need their temp folders. RUN_PY_TEMP names
+# another; a run exports the one it uses, so a run nested in it uses that one too.
+TEMP_PARENT = os.path.join(tempfile.gettempdir(), "claude", "claude-setup-tests")
+TEMP_VARS = ("TEMP", "TMP", "TMPDIR")  # Windows reads TMP then TEMP, Python and POSIX tools TMPDIR first
+# The only folders a sweep removes: mkdtemp's names with the "run-" prefix. Why: RUN_PY_TEMP can name any parent, so a
+# sweep must never delete a folder another tool made there.
+RUN_FOLDER = re.compile(r"run-[a-z0-9_]{8}")
+RUN_LOCK = "run.lock"  # in each run folder, locked while its run lives
+STALE = 24 * 3600  # seconds: a run folder older than this whose lock is free is a killed run's
 _units = []
 _marks = None  # this worker's folder for the files that say which units it started
 
@@ -130,9 +147,14 @@ def stand(test):
     return Stand(str(test), test.shortDescription(), dotted_name(test))
 
 
-def start(folder, pattern, marks):
+def start(folder, pattern, marks, temp):
     global _marks
     _marks = marks
+    # Why a folder per worker, its children's too: a test's temp files stay apart from another worker's, and all go
+    # with the run's folder at its end (#476). tempfile cached the run's folder when this module loaded.
+    own = tempfile.mkdtemp(prefix="worker-", dir=temp)
+    os.environ.update(dict.fromkeys(TEMP_VARS, own))
+    tempfile.tempdir = own
     # Why: CutoutTest's rembg model took every CPU, as onnxruntime does unless OMP_NUM_THREADS is set, and at 4 threads
     # still about 7 (#449); a test's children inherit this, and a count the caller set stands. An empty one is no count:
     # OpenMP and onnxruntime read it as unset (PR #453 review).
@@ -198,11 +220,136 @@ def take(fd):
         raise
 
 
+def release(fd):
+    # Why unlock before closing: Windows frees a lock left at close only when it gets round to it.
+    if sys.platform == "win32":
+        os.lseek(fd, HOLDER, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
+def lock_path():
+    return os.path.abspath(os.environ.get("RUN_PY_LOCK") or LOCK)
+
+
+@contextlib.contextmanager
+def environ(values):
+    """os.environ with `values` set for the block, then as it was."""
+    before = {key: os.environ.get(key) for key in values}
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for key, value in before.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def held(folder):
+    """Whether a live run holds this run folder's lock. A folder with no lock file is no live run's: a run makes it
+    first thing, and a sweep reads only folders older than a day."""
+    try:
+        fd = os.open(os.path.join(folder, RUN_LOCK), os.O_RDWR)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        if not take(fd):
+            return True
+        release(fd)
+        return False
+    finally:
+        os.close(fd)
+
+
+def linked(path):
+    """Whether path is a symlink or a junction (any reparse point on Windows), as lstat sees it."""
+    st = os.lstat(path)
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def remove(path):
+    """Remove a folder tree, its read-only files too, leaving what a process still holds open."""
+    # Why the retry with the read-only bit cleared: git makes its object files read-only, and on Windows rmtree cannot
+    # delete one, so the run folder of a run whose tests made a repository stayed whole (#476).
+    # Why only these are retried: rmtree also reports os.open, os.lstat and os.scandir, which take other arguments or
+    # remove nothing (PR #479 review).
+    def writable(function, name, _):
+        try:
+            # Why never through a link: chmod follows one on POSIX, so it would change a file outside the tree.
+            if linked(name):
+                return
+            os.chmod(name, stat.S_IRWXU if os.path.isdir(name) else stat.S_IWRITE)  # a folder keeps its r and x
+            if function in (os.unlink, os.rmdir, os.remove):
+                function(name)
+        except OSError:
+            pass
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=writable)
+    else:
+        shutil.rmtree(path, onerror=writable)
+
+
+def sweep(parent, now):
+    """Remove the run folders in `parent` a killed run left: named as a run folder, older than a day, its lock free."""
+    for name in os.listdir(parent):
+        path = os.path.join(parent, name)
+        if not RUN_FOLDER.fullmatch(name):
+            continue
+        try:
+            # Why a link is left: a run makes a folder, and what a link points at is outside the parent (PR #479 review).
+            if linked(path) or not os.path.isdir(path) or now - os.lstat(path).st_mtime < STALE:
+                continue
+        except OSError:
+            continue
+        if not held(path):
+            remove(path)
+
+
+@contextlib.contextmanager
+def run_temp():
+    """A run folder of this run's own under the parent for the block, as the temp folder of this process and every
+    process it starts, removed at the block's end whatever the run's result. A killed run leaves its folder, so each
+    run first sweeps those."""
+    parent = os.path.abspath(os.environ.get("RUN_PY_TEMP") or TEMP_PARENT)
+    os.makedirs(parent, exist_ok=True)
+    sweep(parent, time.time())
+    folder = tempfile.mkdtemp(prefix="run-", dir=parent)
+    try:
+        # Why a lock of the run folder's own, not the whole-run lock: a -p run takes no whole-run lock, and its folder
+        # is as live. An OS lock, so a run that is killed frees it.
+        fd = os.open(os.path.join(folder, RUN_LOCK), os.O_RDWR | os.O_CREAT, 0o666)
+        try:
+            # Why a run stops without its lock: a sweep would take its folder for a killed run's (PR #479 review).
+            if not take(fd):
+                raise RuntimeError("run.py: another process holds this run folder's lock, %s, so the run stops"
+                                   % os.path.join(folder, RUN_LOCK))
+            before = tempfile.tempdir
+            # Why RUN_PY_LOCK too: a run nested in this one would find its default lock in its temp folder, a worker's,
+            # so it would neither see that its ancestor holds the PC's lock nor wait on another holder of it.
+            values = dict.fromkeys(TEMP_VARS, folder)
+            values.update(RUN_PY_TEMP=parent, RUN_PY_LOCK=lock_path())
+            try:
+                with environ(values):
+                    tempfile.tempdir = folder
+                    yield folder
+            finally:
+                tempfile.tempdir = before
+                release(fd)
+        finally:
+            os.close(fd)
+    finally:
+        remove(folder)
+
+
 @contextlib.contextmanager
 def whole_run(folder, clock):
     """Hold this PC's whole-run lock for the block. A run that has to wait says so on stderr, and for whom, then again
     each minute with the time waited."""
-    path = os.path.abspath(os.environ.get("RUN_PY_LOCK") or LOCK)
+    path = lock_path()
     # Why: a test that runs the runner runs inside a whole run, so it would wait forever on its parent's lock. The
     # holder names its lock in its environment, which its workers and their subprocesses inherit.
     if os.environ.get(HELD) == path:
@@ -238,10 +385,7 @@ def whole_run(folder, clock):
                 del os.environ[HELD]
             else:
                 os.environ[HELD] = before
-            # Why unlock before closing: Windows frees a lock left at close only when it gets round to it.
-            if sys.platform == "win32":
-                os.lseek(fd, HOLDER, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            release(fd)
     finally:
         os.close(fd)
 
@@ -264,8 +408,8 @@ def main(argv=None, clock=time.monotonic):
     # Why the lock comes before discovery: the workers find the tests again once the wait ends, so tests found before
     # a long wait could differ from theirs, and each unit's index would name another unit (PR #283 review).
     whole = args.pattern is None and not args.list
-    with whole_run(os.path.abspath(args.start), clock) if whole else contextlib.nullcontext():
-        return suite(args, clock)
+    with whole_run(os.path.abspath(args.start), clock) if whole else contextlib.nullcontext(), run_temp() as temp:
+        return suite(args, clock, temp)
 
 
 def mod_suite(clock):
@@ -277,7 +421,9 @@ def mod_suite(clock):
         print("run.py: no claude on PATH, so the mod suite did not run", file=sys.stderr)
         return 1
     code = 0
-    with whole_run("the mod suite in " + MODS, clock):
+    # Why in a run folder: `claude plugin test` makes its claude-plugin-test-* folders in the temp folder TEMP names, and
+    # a killed one leaves them (#476).
+    with whole_run("the mod suite in " + MODS, clock), run_temp():
         for mod in sorted(os.listdir(MODS)):
             if os.path.isfile(os.path.join(MODS, mod, ".claude-plugin", "plugin.json")):
                 ended = subprocess.run([claude, "plugin", "test", os.path.join(MODS, mod)]).returncode
@@ -285,8 +431,8 @@ def mod_suite(clock):
     return code
 
 
-def suite(args, clock):
-    """Find the tests and run them in the pool, or list them; the exit code."""
+def suite(args, clock, temp):
+    """Find the tests and run them in the pool, its workers' temp folders in `temp`, or list them; the exit code."""
     folder = os.path.abspath(args.start)
     pattern = args.pattern or "test*.py"
     found = list(units(unittest.defaultTestLoader.discover(folder, pattern)))
@@ -326,11 +472,11 @@ def suite(args, clock):
             broken = []
             # Why an executor, not multiprocessing.Pool: a Pool replaces a worker that dies (os._exit, a native crash,
             # an OOM kill) but never reports its task, so the run waited forever and printed no counts (#98 item 3).
-            with tempfile.TemporaryDirectory(prefix="run_py_", ignore_cleanup_errors=True) as marks:
+            with tempfile.TemporaryDirectory(prefix="marks-", dir=temp, ignore_cleanup_errors=True) as marks:
                 # Why spawn: a forked worker shares the whole-run lock's flock on POSIX, so a worker that outlived its
                 # run would keep the lock (PR #283 review). Windows spawns already.
                 with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn"), initializer=start,
-                                         initargs=(folder, pattern, marks)) as pool:
+                                         initargs=(folder, pattern, marks, temp)) as pool:
                     futures = {}
                     for at, index in enumerate(pending):
                         # Why caught here too: a worker that dies before the run has handed out every unit (on a
