@@ -359,8 +359,10 @@ class InstallerTest(unittest.TestCase):
         ruff = next(l for l in rows if l.startswith("Add-SameRow 'ruff' "))
         self.assertIn("$ruffState.Want", ruff)
         self.assertTrue(ruff.endswith(" ($ruffState.State -eq 'ok')"), ruff)
-        self.assertIn("a differing ruff stays", block)   # the install step names it, Install-Ruff's 'differs'
-        self.assertIn("elseif ($ruffNow.Action -eq 'differs') { Write-Color \"    $($ruffNow.Error)\" 203 }", block)
+        # A ruff of another version is replaced (the owner's decision of 2026-12-21), and the step says from which.
+        self.assertNotIn("$ruffNow.Action -eq 'differs'", block)
+        self.assertIn("elseif ($ruffNow.Action -eq 'replaced') { Write-Host \"    replaced ruff $($ruffNow.Was) with "
+                      "$($ruffNow.Version)\" }", block)
 
     def test_the_wiki_is_doofess_agent_wiki_through_gh_in_c_dev_wherever_the_clone_is(self):
         # The user chose C:\dev\agent-wiki: one value, whatever folder the claude-setup clone is in. Every function takes
@@ -1721,6 +1723,7 @@ $fakeWinget = {
   # The version --version names, else the newest winget holds, as winget installs it.
   $i = [array]::IndexOf($args, '--version')
   $v = if ($i -ge 0) { $args[$i + 1] } else { '0.17.8' }
+  if ($env:FAKE_WINGET -eq 'ok-elsewhere') { $global:LASTEXITCODE = 0; return }   # installed, but not the ruff on PATH
   if ($env:FAKE_WINGET -eq 'ok') { Set-Content -LiteralPath $env:FAKE_RUFF_MARK -Value $v; $global:LASTEXITCODE = 0 } else { Write-Output 'No package found'; $global:LASTEXITCODE = 1 }
 }
 $fakeNpm = {
@@ -1885,16 +1888,32 @@ class LintToolsBase:
         self.assertEqual(out["Action"], "none", out)
         self.assertEqual(len(self.calls("winget")), 1)   # the second run calls no winget
 
-    def test_another_ruff_version_is_named_and_left(self):
-        # The ticket installs the pin only where ruff is missing: one of another version (a pip or uv install, or
-        # winget's newer one) stays, and the install names both and the command that installs the pin.
+    def test_another_ruff_version_is_replaced_by_the_pinned_one(self):
+        # The owner's decision of 2026-12-21 on #470: every PC lints with one ruff, so a full install replaces another
+        # version too (ruff exits 2 on the pin, and the edit check then stays silent). --force, as winget's own help
+        # says an install of an installed package otherwise tries an upgrade, which a lower pin is not.
+        pin = self.ruff_pin()
+        for was in ("0.16.0", "0.17.8"):
+            with self.subTest(was=was):
+                open(self.log, "w").close()
+                self.installed_ruff(was)
+                out = self.run_lint("ruff-install", FAKE_WINGET="ok")
+                self.assertEqual((out["Action"], out["Version"], out["Was"]), ("replaced", pin, was), out)
+                self.assertEqual(self.calls("winget"), [
+                    "winget install --id astral-sh.ruff -e --version %s --force --silent --accept-package-agreements "
+                    "--accept-source-agreements" % pin])
+                self.assertEqual(self.calls("refresh"), ["refresh path"])
+                self.assertEqual(self.run_lint("ruff-install", FAKE_WINGET="ok")["Action"], "none")
+                self.assertEqual(len(self.calls("winget")), 1)   # a second run calls no winget
+
+    def test_a_replacement_that_leaves_another_ruff_first_on_path_fails_and_names_both(self):
+        # A pip or uv ruff earlier on PATH stays what `ruff` runs, whatever winget installed.
         pin = self.ruff_pin()
         self.installed_ruff("0.16.0")
-        out = self.run_lint("ruff-install", FAKE_WINGET="ok")
-        self.assertEqual((out["Action"], out["Version"]), ("differs", "0.16.0"), out)
+        out = self.run_lint("ruff-install", FAKE_WINGET="ok-elsewhere")
+        self.assertEqual((out["Action"], out["Version"]), ("failed", "0.16.0"), out)
         self.assertIn("ruff 0.16.0", out["Error"])
-        self.assertIn("winget install --id astral-sh.ruff -e --version %s" % pin, out["Error"])
-        self.assertEqual(self.calls("winget"), [])
+        self.assertIn("winget install --id astral-sh.ruff -e --version %s --force" % pin, out["Error"])
 
     def test_a_failed_or_missing_winget_is_a_failure_with_its_reason(self):
         for winget in ("fail", "missing"):

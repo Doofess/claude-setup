@@ -669,7 +669,7 @@ decided = "#285 (the user's decisions of 2026-12-12 and 2026-12-13), #294"
 name = "Installer lint tools"
 status = "shipped"
 area = "installer-dev"
-does = "Installs the linters the builders' edit check runs when missing: ruff through winget at the version ruff.toml's required-version pins (winget install --version, since #470; a ruff of another version stays, as it may be a pip or uv install, and the run names it with that command), and the Biome package.json pins through npm ci in the clone, or in the main checkout for a worktree. The `ruff` and `Biome` rows fail one missing or another version (ruff's since #470), and the `ruff` row a ruff.toml that pins none."
+does = "Installs the linters the builders' edit check runs when missing: ruff through winget at the version ruff.toml's required-version pins (winget install --version, since #470), in place of a ruff of another version too (with --force; the owner's decision of 2026-12-21 on #470, so every PC lints the same way: ruff exits 2 on the pin, which leaves the edit check silent), a pip or uv ruff still first on PATH failing the step with its version named, and the Biome package.json pins through npm ci in the clone, or in the main checkout for a worktree. The `ruff` and `Biome` rows fail one missing or another version (ruff's since #470), and the `ruff` row a ruff.toml that pins none."
 needs = ["feature:lint-pins", "winget", "Node, for npm ci"]
 decided = "#75, #80, #220, #470"
 
