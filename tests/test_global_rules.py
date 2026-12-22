@@ -3,7 +3,11 @@ The tests pin contracts: a section per decision, the names a rule must call by, 
 Prose may change freely around the anchors."""
 import os
 import re
+import sys
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
+from support import frontmatter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RULES = os.path.join(ROOT, "global", "CLAUDE.md")
@@ -16,7 +20,7 @@ SKILL = os.path.join(SKILL_DIR, "SKILL.md")
 RULES_BUDGET = 4096   # bytes, UTF-8 with LF line ends
 SKILL_BUDGET = 7168
 
-# The project's rules that redirect an ADR, the same in the skill and the manual. #174 item 2: CLAUDE.md first,
+# The project's rules that redirect an ADR, as the skill names them. #174 item 2: CLAUDE.md first,
 # AGENTS.md only without one, as roster-routing.md reads them.
 # PR #183 review round 1: commas, as the skill's phrase sits inside a bracket already.
 PROJECT_RULES = ("project's own CLAUDE.md, or its AGENTS.md where it has no CLAUDE.md, "
@@ -258,19 +262,6 @@ class RulesAnchorTest(unittest.TestCase):
         scope = sections(read(RULES))["Scope"]
         self.assertTrue(lines_with(scope, "`## The lead`", "lead sessions", "started by `lead`"), scope)
         self.assertTrue(lines_with(scope, "project with one", "every session", "main checkout clean"), scope)
-
-
-def frontmatter(text):
-    """The `key: value` lines between the opening and closing `---`. Skill frontmatter here is flat, one line per key."""
-    lines = text.splitlines()
-    if not lines or lines[0] != "---" or "---" not in lines[1:]:
-        return None
-    out = {}
-    for line in lines[1:lines.index("---", 1)]:
-        key, sep, value = line.partition(":")
-        if sep:
-            out[key.strip()] = value.strip()
-    return out
 
 
 def public_writing():
@@ -712,21 +703,6 @@ class SkillCopyTest(unittest.TestCase):
         # answers, so its tickets need no link to a comment.
         self.assertNotIn("each ticket's body", grill)
         self.assertIn("comment or wiki entry", bullet("The brief"))
-        # Round 2: the manual retells it, pinned against drift as its neighbours are.
-        manual = self.manual_paragraph("`case-pass.md`")
-        for phrase in ("the `chief-of-staff` skill's `case-pass.md`", "adds or reworks a rule, hook, skill or agent file",
-                       "without Edit, Write or NotebookEdit", "its shell kept to reads by its brief",
-                       "grills you on all of them in one round", "before `to-spec`, so the spec carries the answers",
-                       "one decisions comment on the issue, or the work's wiki page",
-                       # Round 3: a SIM attempt has the same skips as any other change.
-                       # #275: only wording that keeps behaviour, and a review fix, skip it; a one-line change to what
-                       # agents do takes at least the clash question, from a fresh agent too.
-                       "A wording change that leaves what agents do the same and a review fix skip it, a SIM attempt's too",
-                       "a one-line change to what agents do (a new line, a new clause or a deleted line) takes at least",
-                       "its clash question, asked by a fresh agent too",
-                       "any other SIM attempt takes it"):
-            self.assertIn(phrase, manual)
-        self.assertNotIn("A one-line fix", manual)
         # Generic: the skill runs in every project.
         self.assertNotRegex(text, r"Doofess|[A-Z]:\\|#\d")
 
@@ -762,90 +738,14 @@ class SkillCopyTest(unittest.TestCase):
         self.assertIn("its `## With the user` now", pointer[0])
         self.assertTrue(os.path.isfile(os.path.join(SKILL_DIR, "lead-sessions.md")))
 
-    def manual_paragraph(self, phrase):
-        # PR #169 review round 1: the manual retells the rules for the user; pinning its key phrases keeps it from
-        # drifting from the skill. #165 item 8: its lines stay within 120 columns.
-        paragraphs = read(os.path.join(ROOT, "docs", "manual.md")).split("\n\n")
-        # A list item's lines are indented, so whitespace runs collapse to one space.
-        found = [p for p in paragraphs if phrase in " ".join(p.split())]
-        self.assertEqual(len(found), 1, phrase)
-        for line in found[0].split("\n"):
-            self.assertLessEqual(len(line), 120, line)
-        return " ".join(found[0].split())
-
-    def manual_bullet(self, head):
-        # PR #251 review round 1: a bullet in a list is the lines from its own "- **" to the next one's, as a paragraph
-        # holds the whole list. Its lines stay within 120 columns too.
-        paragraphs = read(os.path.join(ROOT, "docs", "manual.md")).split("\n\n")
-        bullets = [b for p in paragraphs for b in re.split(r"(?m)^(?=- \*\*)", p)]
-        found = [b for b in bullets if b.startswith("- **" + head)]
-        self.assertEqual(len(found), 1, head)
-        for line in found[0].splitlines():
-            self.assertLessEqual(len(line), 120, line)
-        return " ".join(found[0].split())
-
-    def test_the_manual_carries_the_devops_manifest(self):
-        # #248 item 7: pinned as its neighbours are. Item 3: changing a feature reads it too. Item 6: you learn of the
-        # extra pull requests the manifest costs.
-        manifest = self.manual_bullet("Each project keeps a DevOps manifest**")
-        for phrase in ("at the path its CLAUDE.md or AGENTS.md names",
-                       "before proposing or changing a feature, grilling or briefing",
-                       # PR #251 review round 1: the list and the spec pointer's rule match the global rule's.
-                       "(status, any spec tied to it, owning area",
-                       "on one tied to a spec, it reads that spec first and proposes nothing that conflicts with it",
-                       # #252 decisions 1 to 3: a removed feature may come back; one spec per entry at a time.
-                       # PR #253 review round 3: in the global rule's order, so no clause dangles.
-                       "on one marked as removed, it points at what replaces it and proposes no work",
-                       "proposes no work unless you decide to bring it back through a spec",
-                       "Every entry a spec touches carries that spec's number", "one spec at a time",
-                       "drop or finish that one first",
-                       "`chief-of-staff` skill's `devops-manifest.md`",
-                       # Round 1: a dropped or reversed slice adds a pull request to the spec's one.
-                       "each from its own worktree with its pre-merge review: one per spec",
-                       "one more for each slice dropped or reversed before it lands",
-                       # Round 2: as the skill words it, one may carry several such features. #252 decision 4: they
-                       # ride in the next spec's pull request when one is due soon.
-                       "one for features decided without a slice when no spec is due soon to carry them",
-                       # PR #253 review round 2: the skill's held-up case, and the hold such a pull request keeps.
-                       "or that spec's is held up",
-                       "until such a pull request merges, it holds its features against any other spec"):
-            self.assertIn(phrase, manifest)
-        self.assertNotIn("being changed", manifest)
-        # PR #251 review round 3: the delegation bullet names the manifest-only pull request, as the global rules' The
-        # lead does. #252 items 6 and 9: pinned on its own bullet, as the one exception to delegating, never a trivial
-        # thing, so its worktree and review stay.
-        delegates = self.manual_bullet("It delegates.**")
-        self.assertIn("A lookup or a one-line doc fix it still does itself", delegates)
-        self.assertIn("a manifest-only pull request, the one exception the `chief-of-staff` skill makes to delegating, "
-                      "from its own worktree and with its pre-merge review", delegates)
-
-    def test_the_manual_carries_the_adr_redirect_and_the_pre_run_check(self):
-        paragraph = self.manual_paragraph
-        adr = paragraph("puts decisions somewhere other than `docs/adr/`")
-        for phrase in (PROJECT_RULES, "asks you where when it names no place"):
-            self.assertIn(phrase, adr)
-        roster = paragraph("`roster-routing.md`")
-        # #174 item 5: the file is the skill's, not the project's. Items 1, 3 and 4 as the skill settles them: the
-        # check runs before every brief, and the step goes into the brief on its result alone. PR #183 review round 2:
-        # no qualifier on "every brief", and the fix is offered once, whether you accepted or declined it.
-        for phrase in ("the `chief-of-staff` skill's `roster-routing.md`",
-                       "Before every brief to a builder, whether a ticket",
-                       "start on the integration branch and bring in the integration branch's tip last",
-                       "checks its agent file for both steps", "a review fix or a SIM fix to another builder's file",
-                       "writes each missing step into that brief, the brief for its own fix included",
-                       # Round 3: a decline is a Declined offers line, not an attempt; the attempt is a current one,
-                       # and the match names the project.
-                       ("offers you its fix as a SIM attempt unless the SIM records already hold a current attempt or "
-                        "a declined offer for that step in that file in this project, however worded"),
-                       "each builder the tickets route to",
-                       "until each missing step's fix is on the branch the lead's checkout is on or you decline it"):
-            self.assertIn(phrase, roster)
-        for window in ("end of the `implement-spec` run", "run or after it"):
-            self.assertNotIn(window, roster)
-        # PR #169 review round 3: the resume rule is its own sentence, as in the skill.
-        resumes = [s for s in re.split(r"(?<=\.)\s+", roster) if "spawned before the fix landed" in s]
-        self.assertEqual(len(resumes), 1, roster)
-        self.assertIn("its resumes carry the step even after the fix lands", resumes[0])
+    def test_every_file_the_manual_names_as_the_skills_lies_beside_it(self):
+        # #507 (spec #500, stories 24 and 25): the manual retells the skill for the user, and no agent reads it, so only
+        # its pointers are pinned, never its wording: each file it names as the skill's is one an agent can open.
+        manual = " ".join(read(os.path.join(ROOT, "docs", "manual.md")).split())
+        named = re.findall(r"`chief-of-staff` skill's `([^`]+)`", manual)
+        self.assertTrue(named, "the manual names none of the skill's files")
+        for name in named:
+            self.assertTrue(os.path.isfile(os.path.join(SKILL_DIR, name)), name)
 
     def test_scout_notes_are_a_cited_source_folder_and_only_the_lead_commits(self):
         # The scouts write raw notes into shared/notes/ (a guard hook keeps them there) and never run git in the wiki.

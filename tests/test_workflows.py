@@ -18,8 +18,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
+from support import git_bash
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, "workflows")
@@ -181,20 +185,7 @@ def meta():
     return json.loads(meta_source(read(SETUP_REVIEW)))
 
 
-def git_bash():
-    """Git for Windows' bash (never WSL's bash.exe in System32), or bash elsewhere: the shell the snapshot runs in."""
-    if os.name != "nt":
-        return shutil.which("bash")
-    folder = os.path.dirname(os.path.realpath(shutil.which("git") or ""))
-    for _ in range(3):
-        candidate = os.path.join(folder, "bin", "bash.exe")
-        if os.path.isfile(candidate):
-            return candidate
-        folder = os.path.dirname(folder)
-    return None
-
-
-GIT_BASH = git_bash()
+GIT_BASH = git_bash()  # the shell the snapshot runs in
 
 
 def snap(fp=None, **changes):

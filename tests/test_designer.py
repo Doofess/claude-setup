@@ -6,7 +6,11 @@ shared/notes/claude-code/2026-12-13-designer-as-plugin-engine-facts-2.1.346.md).
 import json
 import os
 import re
+import sys
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
+from support import front_and_body, section, top
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # setup:setup-check, in the project plugin since #296 (spec #285, C10).
@@ -27,35 +31,26 @@ DESIGNER_TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "PowerShell", "Skill"
 KEYS = {"name", "description", "model", "color", "tools"}
 
 
-def front_and_body(path):
+def keys_and_body(path):
+    """A markdown file's frontmatter keys (support.top) and its body."""
     with open(path, encoding="utf-8") as f:
-        text = f.read()
-    assert text.startswith("---\n"), path
-    front, body = text[4:].split("\n---\n", 1)
-    return front, body
-
-
-def top(front):
-    """The frontmatter's top-level keys. A scalar keeps its text; a block (list or map) keeps its lines."""
-    keys, current = {}, None
-    for line in front.splitlines():
-        m = re.match(r"^([A-Za-z]\w*):(?: (.*))?$", line)
-        if m:
-            current = m.group(1)
-            keys[current] = m.group(2) if m.group(2) is not None else []
-        elif line.strip() and not line.lstrip().startswith("#"):
-            keys[current].append(line)
-    return keys
+        front, body = front_and_body(f.read())
+    return top(front), body
 
 
 def agent(name):
-    front, body = front_and_body(os.path.join(AGENTS, name + ".md"))
-    return top(front), body
+    return keys_and_body(os.path.join(AGENTS, name + ".md"))
 
 
 def skill(name):
-    front, body = front_and_body(os.path.join(SKILLS, name, "SKILL.md"))
-    return top(front), body
+    return keys_and_body(os.path.join(SKILLS, name, "SKILL.md"))
+
+
+class BodyCase(unittest.TestCase):
+    """A case on one file's body, self.body, read by its `## ` sections."""
+
+    def section(self, heading):
+        return section(self.body, heading)
 
 
 class PluginLayoutTest(unittest.TestCase):
@@ -182,7 +177,7 @@ class DesignerAgentTest(unittest.TestCase):
         self.assertEqual(skill("loop")[0]["name"], "loop")
 
 
-class DesignCriticTest(unittest.TestCase):
+class DesignCriticTest(BodyCase):
     def setUp(self):
         self.keys, self.body = agent("design-critic")
 
@@ -193,9 +188,6 @@ class DesignCriticTest(unittest.TestCase):
         self.assertEqual(set(self.keys), {"name", "description", "tools"})  # no server, hook or memory adds a tool
         self.assertGreater(len(self.keys["description"]), 60)
         self.assertNotIn(": ", self.keys["description"])
-
-    def section(self, heading):
-        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
 
     def weights(self):
         """The criteria table's rows: each criterion and its weight."""
@@ -233,15 +225,11 @@ class DesignCriticTest(unittest.TestCase):
 BRIEF = os.path.join(SKILLS, "brief")
 
 
-class DesignerBriefTest(unittest.TestCase):
+class DesignerBriefTest(BodyCase):
     """#192: from a thin request to a brief, without the user having to word art."""
 
     def setUp(self):
-        front, self.body = front_and_body(os.path.join(BRIEF, "SKILL.md"))
-        self.keys = top(front)
-
-    def section(self, heading):
-        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+        self.keys, self.body = keys_and_body(os.path.join(BRIEF, "SKILL.md"))
 
     def test_the_skill_resolves_by_the_name_the_loop_calls(self):
         self.assertEqual(self.keys["name"], "brief")
@@ -287,12 +275,9 @@ def bullets(text, *tokens):
             if line.startswith("- ") and all(t.lower() in line.lower() for t in tokens)]
 
 
-class DesignerLoopTest(unittest.TestCase):
+class DesignerLoopTest(BodyCase):
     def setUp(self):
         self.keys, self.body = loop()
-
-    def section(self, heading):
-        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
 
     def test_the_hard_rules_each_hold_their_rule(self):
         rules = self.section("Hard rules")
@@ -355,15 +340,11 @@ class DesignerLoopTest(unittest.TestCase):
 PHOTOSHOP = os.path.join(SKILLS, "photoshop")
 
 
-class DesignerPhotoshopTest(unittest.TestCase):
+class DesignerPhotoshopTest(BodyCase):
     """#195: picture edits through Photoshop's COM interface, on duplicates only, asking before any credit is spent."""
 
     def setUp(self):
-        front, self.body = front_and_body(os.path.join(PHOTOSHOP, "SKILL.md"))
-        self.keys = top(front)
-
-    def section(self, heading):
-        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+        self.keys, self.body = keys_and_body(os.path.join(PHOTOSHOP, "SKILL.md"))
 
     def test_the_skill_resolves_by_the_name_the_loop_calls(self):
         self.assertEqual(self.keys["name"], "photoshop")
@@ -415,20 +396,17 @@ def taste():
     return skill("taste")
 
 
-class DesignerTasteTest(unittest.TestCase):
+class DesignerTasteTest(BodyCase):
     """#193: the taste-notes protocol, what the designer reads first and writes after each pick."""
 
     def setUp(self):
         self.keys, self.body = taste()
 
-    def section(self, heading):
-        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
-
     def test_the_loop_reads_and_records_taste_through_this_skill(self):
         self.assertEqual(self.keys["name"], "taste")
         self.assertGreater(len(self.keys["description"]), 60)
         self.assertNotIn(": ", self.keys["description"])  # an unquoted `: ` would break the YAML
-        method = loop()[1].split("\n## Method\n", 1)[1].split("\n## ", 1)[0]
+        method = section(loop()[1], "Method")
         steps = re.split(r"(?m)^\d+\. ", method)[1:]
         for step in (steps[0], steps[-1]):  # read first, record last
             self.assertIn("`designer:taste`", step)
@@ -462,15 +440,11 @@ class DesignerTasteTest(unittest.TestCase):
 APP_ICONS = os.path.join(SKILLS, "app-icons")
 
 
-class DesignerAppIconsTest(unittest.TestCase):
+class DesignerAppIconsTest(BodyCase):
     """#194: each platform's icon set, from one glyph and one background, checked before it reaches a build."""
 
     def setUp(self):
-        front, self.body = front_and_body(os.path.join(APP_ICONS, "SKILL.md"))
-        self.keys = top(front)
-
-    def section(self, heading):
-        return self.body.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+        self.keys, self.body = keys_and_body(os.path.join(APP_ICONS, "SKILL.md"))
 
     def test_the_skill_resolves_by_the_name_the_loop_calls(self):
         self.assertEqual(self.keys["name"], "app-icons")  # designer:loop's export step names it

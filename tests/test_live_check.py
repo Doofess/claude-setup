@@ -3,14 +3,12 @@ stop-demo.ps1 on stand-in demos, and contrast.py, turn_end.py, hold.py, type_pro
 arguments and input."""
 import contextlib
 import glob
-import importlib.util
 import io
 import json
 import os
 import re
 import shutil
 import stat
-import struct
 import subprocess
 import sys
 import tempfile
@@ -18,8 +16,10 @@ import time
 import typing
 import unittest
 import uuid
-import zlib
 from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
+from support import load, png_file
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHECK_EDIT = os.path.join(ROOT, ".claude", "hooks", "check_edit.py")  # its Windows PowerShell 5.1 parse, run here too
@@ -103,13 +103,6 @@ def app_alias(path, package):
             raise ctypes.WinError(ctypes.get_last_error())
     finally:
         k32.CloseHandle(h)
-
-
-def load(path, name):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 CAPTURE_TEMP = None  # capture.ps1's temp folder in its tests: its demo's settings file and its notes go there
@@ -2025,33 +2018,6 @@ while count() < seen + 2 and os.path.exists(settings) and time.monotonic() < unt
 
 
 CONTRAST = os.path.join(LIVE_CHECK, "contrast.py")
-
-
-def png_file(path, pixels, colour=2, filters=(0,)):
-    """Write pixels, rows of (r, g, b), as an 8-bit PNG of colour type 2 (RGB) or 6 (RGBA, opaque), each scanline
-    filtered by the next of filters (0 none, 1 sub, 2 up, 3 average, 4 Paeth), as a capture's PNG may be."""
-    bpp = 3 if colour == 2 else 4
-    raw, prev = bytearray(), bytes(len(pixels[0]) * bpp)
-    for y, row in enumerate(pixels):
-        line = bytes(v for p in row for v in (p if colour == 2 else (*p, 255)))
-        kind = filters[y % len(filters)]
-        out = bytearray([kind])
-        for i, v in enumerate(line):
-            a, b, c = line[i - bpp] if i >= bpp else 0, prev[i], prev[i - bpp] if i >= bpp else 0
-            if kind == 4:
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                a = a if pa <= pb and pa <= pc else b if pb <= pc else c
-            out.append((v - (0, a, b, (a + b) // 2, a)[kind]) & 255)
-        raw += out
-        prev = line
-
-    def chunk(kind, body):
-        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
-    header = struct.pack(">IIBBBBB", len(pixels[0]), len(pixels), 8, colour, 0, 0, 0)
-    with open(path, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(raw)))
-                + chunk(b"IEND", b""))
 
 
 def hex_rgb(text):

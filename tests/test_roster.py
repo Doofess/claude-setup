@@ -14,6 +14,9 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
+from support import front_and_body, section, top
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTS = os.path.join(ROOT, ".claude", "agents")
 HOOKS = os.path.join(ROOT, ".claude", "hooks")
@@ -119,10 +122,7 @@ SUBAGENT_FOREGROUND_CAP_S = 180
 
 def read(name):
     with open(os.path.join(AGENTS, name + ".md"), encoding="utf-8") as f:
-        text = f.read()
-    assert text.startswith("---\n"), name
-    front, body = text[4:].split("\n---\n", 1)
-    return front, body
+        return front_and_body(f.read())
 
 
 def rules():
@@ -133,7 +133,7 @@ def rules():
 
 def lead_section(heading):
     """A `## <heading>` section of the lead agent's own body, which only the lead's session loads (#505)."""
-    return read(LEAD)[1].split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+    return section(read(LEAD)[1], heading)
 
 
 def repo_skill(name):
@@ -153,19 +153,6 @@ def repo_skill(name):
 def read_skill(name):
     with open(repo_skill(name), encoding="utf-8") as f:
         return f.read()
-
-
-def top(front):
-    """The frontmatter's top-level keys. A scalar keeps its text; a block (list or map) keeps its lines."""
-    keys, current = {}, None
-    for line in front.splitlines():
-        m = re.match(r"^([A-Za-z]\w*):(?: (.*))?$", line)
-        if m:
-            current = m.group(1)
-            keys[current] = m.group(2) if m.group(2) is not None else []
-        elif line.strip() and not line.lstrip().startswith("#"):
-            keys[current].append(line)
-    return keys
 
 
 def browser_args(agents):
@@ -220,7 +207,7 @@ class RosterTest(unittest.TestCase):
         return self.agents[name][1].strip().split("\n\n", 1)[0]
 
     def section(self, name, heading):
-        return self.agents[name][1].split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+        return section(self.agents[name][1], heading)
 
     def test_the_roster_is_exactly_these_9_files(self):
         self.assertEqual(len(ROSTER), 9)
@@ -251,7 +238,7 @@ class RosterTest(unittest.TestCase):
             self.assertNotIn("\n## %s\n" % heading, text, heading)
         self.assertNotIn("\n### Guards\n", text)
         # CLAUDE.md's Agents section holds the roster's intro and its table, none of the lead's bullets.
-        agents = text.split("\n## Agents\n", 1)[1].split("\n## ", 1)[0]
+        agents = section(text, "Agents")
         self.assertEqual([line for line in agents.splitlines() if line.startswith("- ")], [], agents)
         self.assertIn("`CLAUDE.md`", body.split("\n## ", 1)[0])  # the opening points at the table
         # A subagent gets a flow rule in its brief: no roster agent's body sends it to the lead's Flow.
@@ -710,7 +697,7 @@ class RosterTest(unittest.TestCase):
         # took its refusal for git_guard's (2.1.332).
         for name in BUILDERS:
             body = self.agents[name][1]
-            commands = body.split("\n## Commands\n", 1)[1].split("\n## ", 1)[0]
+            commands = section(body, "Commands")
             self.assertIn("one plain git call per shell call", commands, name)
             self.assertIn('"This agent is isolated in the worktree"', commands, name)
             self.assertIn('"Refused by git_guard"', commands, name)
@@ -753,13 +740,18 @@ class RosterTest(unittest.TestCase):
     def test_the_scout_profile_agents_say_to_search_for_git_and_gh_as_g_i_t(self):
         # PR #96 review round 4 (sim 0007 attempt 5): the scout profile counts a git or gh word anywhere too, a
         # search's pattern included, so a search for such text spells it g[i]t / g[h].
+        checked = []
         for name in ROSTER:
             if not self.agents[name][2].count('git_guard.py" scout'):
                 continue
-            guards = self.agents[name][1].split("\n## Guards\n", 1)[1].split("\n## ", 1)[0]
+            checked.append(name)
+            guards = self.section(name, "Guards")
             self.assertIn("anywhere in a command", guards, name)
             self.assertIn("`g[i]t`", guards, name)
             self.assertNotIn("-c user.", self.agents[name][1], name)  # a scratch write takes no -c option
+        # #507: the spelling above finds every agent ROSTER guards with the scout profile, so the loop skips none.
+        self.assertEqual(checked, [name for name, row in ROSTER.items() if SCOUT_GUARD in row[4]])
+        self.assertGreaterEqual(len(checked), 5)  # the two scouts and the three verifiers
 
     def test_only_the_agents_that_need_no_rules_file_skip_them(self):
         # Why (#114): the two CLAUDE.md files and the auto-memory index (2.1.332 drops all three together) are mostly
@@ -947,7 +939,7 @@ class RosterTest(unittest.TestCase):
             for command in commands:
                 self.assertIn(command, self.agents[name][1], name)
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            tests = f.read().split("\n## Tests\n", 1)[1].split("\n## ", 1)[0]
+            tests = section(f.read(), "Tests")
         self.assertIn(plugins, tests)
 
     def test_what_agents_read_names_install_ps1_never_a_removed_launcher(self):
@@ -1112,7 +1104,7 @@ class RosterTest(unittest.TestCase):
         # sits in the Agent skills block, which Matt's skills read, and points at the table (SIM 0006: copies drift).
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             text = f.read()
-        block = text.split("\n## Agent skills\n", 1)[1].split("\n## ", 1)[0]
+        block = section(text, "Agent skills")
         self.assertIn("\n### Ticket routing\n", block)
         rule = block.split("\n### Ticket routing\n", 1)[1].split("\n### ", 1)[0]
         self.assertTrue(lines_with_text(rule, "`## Agents`"), rule)
@@ -1197,7 +1189,7 @@ class RosterTest(unittest.TestCase):
         # step 8 closes tickets as the tracker does); a PR refers to a ticket waiting on a live check and to its spec,
         # the lead fixes the closing lines implement-spec's early draft PR wrote before the review, and closes each
         # such ticket once its own check passes, the spec with the last (review round 3 on PR #125).
-        closes = tracker_doc().split("\n## How work closes\n", 1)[1].split("\n## ", 1)[0]
+        closes = section(tracker_doc(), "How work closes")
         sentences = closes.split(". ")
         for tokens in (("stays open", "integration branch"), ("`Refs #<n>`", "live check", "spec"),
                        ("closing lines", "before the pre-merge review"),
@@ -1365,7 +1357,7 @@ class LeadInClaudeMdTest(unittest.TestCase):
             self.text = f.read()
 
     def section(self, heading):
-        return self.text.split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+        return section(self.text, heading)
 
     def test_what_lives_where_names_the_lead_agent_its_files_and_the_plain_session(self):
         where = self.section("What lives where")
