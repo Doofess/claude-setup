@@ -2,7 +2,7 @@
 
 How the engineering skills should consume this repo's domain documentation when exploring the codebase.
 
-This repo is single-context: one `GLOSSARY.md` at the root, and `docs/adr/` once the first ADR is written.
+This repo is single-context: one `GLOSSARY.md` at the root, and `docs/adr/`.
 
 ## Before exploring, read these
 

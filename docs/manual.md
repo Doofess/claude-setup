@@ -307,19 +307,17 @@ clone's main checkout to start it, and its toolset is:
   - `docs/agents/issue-tracker.md`: GitHub Issues on `Doofess/claude-setup`; pull requests are not a request surface,
     and its "How work closes" says what each pull request closes.
   - `docs/agents/triage-labels.md`: the five default triage labels, all present on GitHub.
-  - `docs/agents/domain.md`: single-context domain docs, one `GLOSSARY.md` at the root and `docs/adr/` once the first
-    decision is recorded.
+  - `docs/agents/domain.md`: single-context domain docs, one `GLOSSARY.md` at the root and `docs/adr/`.
 
   The block's own `### Ticket routing` rule keeps each ticket inside one builder's area of the roster, its title
   starting with that area, so `to-tickets` cuts tickets that one spawn can build.
 
   With them, `/mattpocock-skills:to-spec`, `to-tickets` and `triage` work here.
-- **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the settings merge, the same-experience table,
+- **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the settings merge, the same experience table,
   the gate, a live check, the roster and the rest), so agents and you use the same words.
 - **The roster.** Nine agents in `.claude/agents/`, sized from the repo's merged pull requests: three builders, two
   scouts, three verifiers and a merger. CLAUDE.md's Agents section says what each does and when the lead uses it.
-  Claude Code's built-in agents (Explore, Plan, general-purpose) stay. [The roster](#the-roster) below has each agent's
-  toolset.
+  Claude Code's built-in agents (Explore, Plan, general-purpose) stay. [The roster](#the-roster) below has how they load.
 - **Project trims.** On top of the 13 skills the template turns off everywhere, this repo turns off
   `built-in-browser` and `chrome-browser` (its browser is Playwright) and `claude-api` (nothing here calls the Claude
   API).
@@ -345,25 +343,13 @@ clone's main checkout to start it, and its toolset is:
 ### The roster
 
 The lead and each roster agent load different things, and the two never mix. The lead loads the global rules, the
-`chief-of-staff` skill, and this repo's project toolset (the list above). It has Claude Code's own tools, including web
+`chief-of-staff` skill, and this repo's lead agent (the list above). It has Claude Code's own tools, including web
 search, but no browser and no Microsoft Learn. An agent loads what its own file in `.claude/agents/` declares: its tool
 list, model and effort, preloaded skills, an MCP server of its own that starts and stops with it, and its guard hooks.
 Nothing it declares reaches the lead or another agent. The agent file holds that agent's commands, seams and pitfalls, so
 a brief only names the ticket, the integration branch and pointers.
 
-| Agent | Tools | Skills it preloads | MCP server | Guards (`.claude/hooks/`) |
-|---|---|---|---|---|
-| `installer-dev` (Opus, high) | Read, Edit, Write, Grep, Glob, Bash, PowerShell | `tdd` | none | edit check, builder git guard |
-| `skill-writer` (Opus, high) | `installer-dev`'s plus Skill | `tdd`, `writing-for-agents` | none | edit check, builder git guard |
-| `docs-writer` (Sonnet, medium) | Read, Edit, Write, Grep, Glob, Bash | none | none | builder git guard |
-| `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | none | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard |
-| `platform-scout` (Sonnet, medium) | same as `engine-scout` | none | Microsoft Learn (remote) | notes guard (`shared/notes/windows`), scout git guard |
-| `live-checker` (Sonnet, medium) | Read, Write, Grep, Glob, Bash, PowerShell | `setup:live-check` | Playwright browser, 19 of its tools disallowed | scout git guard |
-| `machine-checker` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell | `setup:setup-check` | none | scout git guard |
-| `test-runner` (Haiku, low) | Bash, Read | none | none | scout git guard |
-| `merger` (Sonnet, medium) | Read, Edit, Grep, Glob, Bash | none | none | edit check, merger git guard |
-
-The builders (the first three rows) run in a worktree of their own, fresh per ticket. The three verifiers and the merger
+The builders run in a worktree of their own, fresh per ticket. The three verifiers and the merger
 skip both CLAUDE.md files and the auto-memory index (`omitClaudeMd`): their own file and preloads carry their job, so
 they spend nothing on the lead's rules. Only skill-writer holds the Skill tool, which brings the whole skill
 listing into a spawn; installer-dev gets its preloaded `tdd` without it. The three verifiers and the merger
@@ -796,8 +782,8 @@ name is one known here, this PC's or one `memory-clashes.txt` records. Any other
 check until a clash has named it here. Also listed: the first sync's clash copies, from either
 PC, that `memory-clashes.txt` records and that are still there. These show `kept`, and deleting a copy once merged
 clears it).
-The install records no flag since #418: every keep flag (`-KeepScheme`, `-KeepFont`, `-SkipFont`) is retired and does
-nothing, so `~/.claude/claude-setup-state.json` holds no `flags`, and the next run takes an older run's record out.
+The install records no flag since #418, so `~/.claude/claude-setup-state.json` holds no `flags`, and the next run takes
+an older run's record out.
 `shell_matrix.py` passes none to the check.
 
 ## Changing something
@@ -839,15 +825,15 @@ git -C C:/dev/claude-setup pull && pwsh -NoProfile -File C:/dev/claude-setup/ins
 | `settings.json` | merged into `~/.claude/settings.json` on every run, into an empty one on a PC with none yet (model and effort, `env`, skill overrides, Opus 5.5's window in `modelSettings`, permissions; see the merge rules below) |
 | `global/CLAUDE.md` | `~/.claude/CLAUDE.md`, the global rules, written on every run when missing or different; the file it replaces goes to the run's backup folder |
 | none (`Doofess/agent-wiki`, a private repo of its own) | cloned to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, through `gh`'s credentials, fast-forwarded on every run when clean; local changes and unpushed commits are left alone |
-| none (the retired `statusbar.py`, deleted from the repo) | an install deletes `~/.claude/statusbar.py` and `~/.claude/statusbar-overflow` and takes our `statusLine` out of `settings.json` (another app's stays, and so does the file while that app's command runs it); a delete Windows refuses is a warning, and the next install deletes it |
+| none (the retired `statusbar.py`, deleted from the repo) | an install deletes `~/.claude/statusbar.py` and `~/.claude/statusbar-overflow` and takes our `statusLine` out of `settings.json` |
 | `skills/<name>/` | `~/.claude/skills/<name>/`, each folder that holds a `SKILL.md` |
 | `plugins/lead/`, `plugins/designer/` | `~/.claude/claude-setup-plugins\lead` and `\designer`, exact copies of the clone's `main` branch that the `lead` and `designer` commands load by `--plugin-dir`; `plugins/lead/skills/pre-merge-review/` also goes to `~/.claude/skills/pre-merge-review/` until it retires at user level |
 | `workflows/*.js` | `~/.claude/workflows/`, each file written when missing or different (`setup-review.js` is `/setup-review`); a workflow you add there yourself is never changed or deleted |
 | none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
 | none (the lead launcher) | `lead.cmd` and `lead` beside the designer launcher, in `%LOCALAPPDATA%\designer-tools\bin`, each written when missing or different |
 | `.claude/agents/claude-setup.md`, `.claude/claude-setup-settings.json`, `.claude/plugin/` | not copied; claude-setup's own lead agent, which `lead` starts in the clone from these files (the roster in `.claude/agents/` and its hooks in `.claude/hooks/` stay in the repo too) |
-| none (better-tui, which lives in [its own repository](https://github.com/Doofess/better-tui)) | `install.ps1` neither installs nor updates it since #418, and takes the mod folders an earlier install set (the clone's, each worktree's and an older clone's) out of `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`, where a folder of the same plugin name would win over an installed copy. It moves no theme; it deletes the retired `~/.claude/themes/clear.json` an older install copied, unless the theme is still `custom:clear` |
-| `terminal/vscode-retired.json` | not copied; each of its Campbell terminal colours that an older install set in VS Code's user `settings.json` is taken back while it still holds that value. No font is set in Windows Terminal or VS Code since #418 (see [`terminal/README.md`](../terminal/README.md)) |
+| none (better-tui, which lives in [its own repository](https://github.com/Doofess/better-tui)) | `install.ps1` neither installs nor updates it since #418; the cleanups of what earlier installs left for it are in the installer's run, above |
+| `terminal/vscode-retired.json` | not copied; each of its Campbell terminal colours that an older install set in VS Code's user `settings.json` is taken back while it still holds that value |
 | none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing, and ImageMagick 7 upgraded in place when winget has a newer one |
 
 Not versioned on purpose: `~/.claude.json` (login state, which the installer backs up and in which it sets one key,
@@ -976,76 +962,3 @@ folder any more. The machine's other folders stay, and the variable goes when no
   what goes with them and why `enableArtifact: false` is not used.
 - Changing a machine back to a fuller setup is a change to the template and `install.ps1`, not a leftover on the PC:
   the merge keeps machine keys the template does not name.
-
-## History
-
-The first visual setup (a custom theme, the readable-session mod, a Windows Terminal "Readable" scheme and an older
-status line) was retired on 2026-10-23 and rebuilt as the status bar and session-cards mod, which has since moved to [Doofess/better-tui](https://github.com/Doofess/better-tui) (its README and manual describe it). Tag `visual-v1` holds
-the old version, and the installer removes it from machines that still have it.
-
-The clean slate on 2026-11-28 removed every plugin, marketplace, custom agent, hook, MCP rule and language server this
-setup installed, and the global `CLAUDE.md`. The photo-edit plugin (the `underwater-photoshop` skill) and its
-marketplace are gone from the repo; the git history before that commit holds them. Everything the reset deletes is in
-the backup the run made.
-
-The agent-workflow overhaul (spec #75, 2026-11-29) built the global layer on the clean slate: the global rules that
-make every main agent a team lead, the `chief-of-staff` skill and the wiki. claude-setup got Matt Pocock's skills at
-project scope, his per-repo setup, the glossary and its roster.
-
-Lead agents (spec #285, ADR 0001, 2026-12-13) moved each project's toolset out of `.claude/settings.json`, which every
-session in the project loaded, into a lead agent started by the `lead` command: a plain `claude` now loads user level and
-nothing else. claude-setup ships the lead plugin (`pre-merge-review` and the gate) and the designer plugin (the designer,
-its critic, its five skills and Recraft, which needs one new `/mcp` sign-in per PC), both loaded from the installer's
-copies. Matt Pocock's plugin moved to user scope and `disableClaudeAiConnectors` into the template, which turns off
-Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions as well. The template also turns Claude
-artifacts off in CLI sessions (ticket #302). claude-setup moved onto its own
-lead agent and project plugin `setup`, and `setup-check` is run through `lead` in the clone.
-
-The status bar moved into the session-cards mod (spec #317, ADR 0002, 2026-12-14), so it follows the terminal's
-background and works on a light one. The mod now draws the bar and the hint line's pieces from one layout, finds the
-terminal background itself and works out every colour from it, and ships the `clear` and `clear-light` themes; the
-installer sets no status line command, takes out the one earlier installs set, maps a plain theme to the plugin's,
-sets no Windows Terminal colour scheme and sets `SESSION_CARDS_NO_NERD_FONT` on a PC with no Nerd Font. `statusbar.py`,
-its tests and the `statusbar-dev` agent are deleted, and the roster stands at 10. The docs' pictures are retaken from
-real demo windows on a dark and a light background. A light-terminal hand check by the owner follows the install.
-
-The mod became better-tui, a plugin of its own, on 2026-12-16 (spec #334, ADR 0003). Anyone installs it with
-`claude plugin install better-tui --marketplace Doofess/claude-setup`, from this repo's marketplace `rotemgrinhut`, and
-updates arrive as numbered releases (first 1.0.0). It recognises a Nerd Font from the terminal's own font setting, so
-the installer's no-Nerd-Font switch is retired, and it ships no themes, so the installer picks no theme and moves the
-retired ones to Claude Code's `dark` and `light`. The owner's PCs install it from the marketplace like any user. The
-Windows install launchers are gone: the install is a clone or a pull, then Claude Code runs `install.ps1`, or
-`pwsh -NoProfile -File install.ps1`. The mod's folder got its own README for people who install it.
-
-better-tui got one look on any terminal background on 2026-12-16 (spec #353, ADR 0004, better-tui 1.1.0). Every colour
-starts from the reference colours, the ones Claude Code's dark theme draws, and colour correction moves each to the
-terminal's background. The mod writes two generated themes, `better-tui-dark` and `better-tui-light`, for you to pick once
-in `/theme`; a host app picks the other with a `--settings` line. The task list's agent rows are drawn as the transcript's
-agent rows. The mod never changes your settings, and its README says to pick another theme before uninstalling.
-
-better-tui needs no setup (spec #409, ADR 0006, 2026-12-19, better-tui 1.2.0), so it can sit in Anthropic's plugin
-directory: it never changes a setting silently and looks right under the font and theme you already have. Where no Nerd
-Font is recognised, the status bar draws Symbol icons, which any font shows, and the branch is the word label
-`Branch → <name>`; word labels use the arrow `→`. Colour correction moved from the generated themes to redraws: the
-mod redraws the Edit and Write diff, the welcome logo in Claude orange, the other tool results, the notices and the folded
-tool line in its own corrected colours, and the spinner stays Claude Code's. Where the theme's kind does not match the
-terminal's background, one line suggests built-in `auto`, which the README and this manual then recommended; the generated
-themes stay as an optional extra. `install.ps1` no longer installs or updates better-tui, installs the Nerd Font or sets
-a terminal font, and `-Check` drops those rows, while `-KeepFont` and `-SkipFont` are still accepted and do nothing.
-The installer undoes nothing an earlier install set but keeps its cleanups of what older installs left, and
-`setup-check`'s repair stops passing font flags. The glossary then named Symbol icons, Nerd Font icons and word labels; those terms went with the mod to Doofess/better-tui (2026-12-21).
-
-The docs' six pictures of the bar and the cards were retaken on better-tui 1.2.0 on 2026-12-20 (#456): the branch reads
-`Branch → main`, the 40-column bar keeps the branch and the whole context meter, and the agent row reads `Ran Subagent →`.
-
-The clean slate was retired on 2026-12-20 (#452), as it had done its one job on every PC: `install.ps1` no longer
-resets a PC on its first run, `clean_slate.py` and its tests are gone, and a new PC's `settings.json` is merged into
-an empty one like any other. The `cleanSlate` and `cleanSlateSteps` keys an earlier run wrote stay in
-`~/.claude/claude-setup-state.json`, and nothing reads them.
-
-better-tui moved to its own repository, [Doofess/better-tui](https://github.com/Doofess/better-tui), on 2026-12-21
-(spec #480, ADR 0007). The mod, its marketplace, its builder `mod-dev` (the roster stands at 9), Biome, the docs' six
-pictures, the mod's sections of this manual, the README and the glossary, and its four ADRs (each now a pointer to the new
-repository's copy) left claude-setup, and the live check lost its better-tui parts. What stayed: the installer's cleanups of
-what earlier installs left for the mod, and the setup check's allowance for the owner's own `better-tui@rotemgrinhut`
-install.
