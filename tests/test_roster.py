@@ -124,6 +124,17 @@ def read(name):
     return front, body
 
 
+def rules():
+    """The project rules, CLAUDE.md, which every session here loads but the four that omit it."""
+    with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+        return f.read()
+
+
+def lead_section(heading):
+    """A `## <heading>` section of the lead agent's own body, which only the lead's session loads (#505)."""
+    return read(LEAD)[1].split("\n## %s\n" % heading, 1)[1].split("\n## ", 1)[0]
+
+
 def repo_skill(name):
     """A preloaded skill's SKILL.md in this repo: a global skill under skills/ by its bare name, a project plugin skill
     under .claude/plugin/skills/ by <the plugin's name>:<skill>; None for a skill from elsewhere."""
@@ -229,6 +240,46 @@ class RosterTest(unittest.TestCase):
             self.assertIn(pointer, body)
         self.assertTrue(os.path.isfile(LEAD_SETTINGS))  # what makes the project one with a lead agent (story 46)
 
+    def test_the_lead_only_sections_load_only_in_the_leads_session(self):
+        # #505 (spec #500, stories 15 to 17): five of the nine agents load CLAUDE.md, so the lead's flow, its notes on
+        # running the roster and the agents' guards live in the lead's own file; CLAUDE.md keeps the one roster table,
+        # which ticket routing and the README and manual point at.
+        text, body = rules(), read(LEAD)[1]
+        for heading in ("Flow", "Roster", "Guards"):
+            self.assertTrue(lead_section(heading).strip(), heading)
+            self.assertNotIn("\n## %s\n" % heading, text, heading)
+        self.assertNotIn("\n### Guards\n", text)
+        # CLAUDE.md's Agents section holds the roster's intro and its table, none of the lead's bullets.
+        agents = text.split("\n## Agents\n", 1)[1].split("\n## ", 1)[0]
+        self.assertEqual([line for line in agents.splitlines() if line.startswith("- ")], [], agents)
+        self.assertIn("`CLAUDE.md`", body.split("\n## ", 1)[0])  # the opening points at the table
+        # A subagent gets a flow rule in its brief: no roster agent's body sends it to the lead's Flow.
+        for name in ROSTER:
+            self.assertNotIn("## Flow", self.agents[name][1], name)
+        # Every pointer at the moved sections follows them: none still finds them in CLAUDE.md.
+        stale = re.compile(r"CLAUDE\.md`?(?:'s)? \(?`?(?:##+ )?(?:Flow|Guards)\b")
+        paths = [os.path.join(ROOT, n) for n in ("CLAUDE.md", "README.md", "GLOSSARY.md", "devops-manifest.toml")]
+        for folder in (".claude", "docs", "global", "plugins", "skills", "workflows"):
+            for dirpath, _, files in os.walk(os.path.join(ROOT, folder)):
+                if "worktrees" in os.path.relpath(dirpath, ROOT).split(os.sep):
+                    continue
+                paths += [os.path.join(dirpath, n) for n in files if n.endswith((".md", ".py", ".ps1", ".js", ".json"))]
+        for path in paths:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                self.assertEqual(stale.findall(f.read()), [], os.path.relpath(path, ROOT))
+
+    def test_every_docs_path_an_agent_file_names_exists_and_none_names_a_history(self):
+        # #505 (spec #500, story 31): docs-writer named a pictures folder that no longer exists, and the manual's
+        # History section, which leaves the manual (story 29).
+        for file in sorted(os.listdir(AGENTS)):
+            with open(os.path.join(AGENTS, file), encoding="utf-8") as f:
+                text = f.read()
+            for path in re.findall(r"\bdocs/[\w.-]+(?:/[\w.<>-]+)*/?", text):
+                path = path.rstrip(".")
+                if "<" not in path:
+                    self.assertTrue(os.path.exists(os.path.join(ROOT, path)), "%s names %s" % (file, path))
+            self.assertNotRegex(text, r"\bHistory\b", file)
+
     def test_each_agent_has_its_name_description_model_effort_and_allowlist(self):
         for name, (model, effort, tools, _, _) in ROSTER.items():
             keys = self.agents[name][0]
@@ -319,14 +370,14 @@ class RosterTest(unittest.TestCase):
         scope = self.scope("docs-writer")
         for token in ("fact-only changes", "writing Project", "report the facts", "`docs/agents/`", "`docs/adr/`"):
             self.assertIn(token, scope)
-        # PR #501 review: its own writing is the agent docs; in public files new prose, a History entry included, is
-        # reported as facts, and it places, cuts and changes facts there.
+        # PR #501 review: its own writing is the agent docs; in public files new prose is reported as facts, and it
+        # places, cuts and changes facts there.
         how = self.section("docs-writer", "How to write here")
         self.assertNotIn(definition, scope + how)
-        history = lines_with_text(how, "History")
-        self.assertEqual(len(history), 1, how)
-        for token in ("a History entry included", "report its facts", "\"Fact-only changes\""):
-            self.assertIn(token, history[0])
+        prose = lines_with_text(how, "New or reworded prose there")
+        self.assertEqual(len(prose), 1, how)
+        for token in ("report its facts", "\"Fact-only changes\""):
+            self.assertIn(token, prose[0])
         self.assertEqual(len(lines_with_text(how, "the outcome first")), 1, how)
         self.assertIn("`docs/agents/`", lines_with_text(how, "the outcome first")[0])
         docs_loop = loop("docs-writer")
@@ -334,17 +385,16 @@ class RosterTest(unittest.TestCase):
         self.assertIn("the facts for a brief", docs_loop[docs_loop.index("7. **Report**"):])
         # Decision 4: a review finding that would reword placed text goes to the user and the Project.
         self.assertTrue(lines_with_text(docs_loop, "goes to the user and the Project"), docs_loop)
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            rules = f.read()
-        row = lines_with_text(rules, "| `docs-writer` |")
+        text = rules()
+        row = lines_with_text(text, "| `docs-writer` |")
         self.assertEqual(len(row), 1, row)
         for token in ("fact-only", "a restructure", "`docs/agents/`", "ADRs"):
             self.assertIn(token, row[0])
-        own = lines_with_text(rules, "code ticket's own doc lines")
+        own = lines_with_text(text, "code ticket's own doc lines")
         self.assertEqual(len(own), 1, own)
         for token in ("cuts and fact-only changes", "`public-writing.md`"):
             self.assertIn(token, own[0])
-        finding = lines_with_text(rules, "- Each finding to fix goes back to the builder")
+        finding = lines_with_text(lead_section("Flow"), "- Each finding to fix goes back to the builder")
         self.assertEqual(len(finding), 1, finding)
         self.assertIn("would change the wording of public text placed from the user's writing Project", finding[0])
         for line in row + own:
@@ -812,8 +862,7 @@ class RosterTest(unittest.TestCase):
             for token in ("`git merge --abort`", "`git reset --hard`", "`git apply`"):
                 self.assertIn(token, resume_clause, name)
             self.assertLess(resume_clause.index("`git reset --hard`"), resume_clause.index("`git apply`"), name)
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            flow = f.read().split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        flow = lead_section("Flow")
         bullet = lines_with_text(flow, "cannot be resumed")
         self.assertEqual(len(bullet), 1, flow)
         for token in ("past the integration tip", "`git -C <old worktree> rev-parse -q --verify MERGE_HEAD`",
@@ -846,8 +895,7 @@ class RosterTest(unittest.TestCase):
             self.assertEqual(body.count("needs a live check"), 1, name)
             self.assertNotIn("real window", report, name)  # the term's meaning lives in GLOSSARY.md (PR #125 review 2)
         # #127 item 3 (the user, 2026-11-30): the lead's Flow rule takes whatever carries the mark, a criterion or not.
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            rule = lines_with_text(f.read(), '"needs a live check":')
+        rule = lines_with_text(lead_section("Flow"), '"needs a live check":')
         self.assertEqual(len(rule), 1)
         self.assertNotIn("criterion", rule[0])
 
@@ -882,8 +930,7 @@ class RosterTest(unittest.TestCase):
         for token in phrases + ("`gh pr list --head <integration branch> --state open --json url`",
                                 "`git push origin <integration branch>`"):
             self.assertIn(token, push)
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            flow = f.read().split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        flow = lead_section("Flow")
         with open(os.path.join(ROOT, "skills", "chief-of-staff", "roster-routing.md"), encoding="utf-8") as f:
             routing = f.read()
         for where, text in (("Flow", flow), ("roster-routing.md", routing)):
@@ -1060,12 +1107,10 @@ class RosterTest(unittest.TestCase):
             # PR #316 review round 1: a module only the ticket named was "outside both" seams step 3 tests at, so the
             # stop and the seam line clashed; the brief and the ticket both name seams.
             self.assertIn("seams the brief or ticket names", step, name)
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            text = f.read()
-        builders = lines_with_text(text, "a seam outside them comes back to you")
+        builders = lines_with_text(lead_section("Roster"), "a seam outside them comes back to you")
         self.assertEqual(len(builders), 1, builders)
         self.assertIn("seams the brief or ticket names", builders[0])
-        rule = text.split("\n### Ticket routing\n", 1)[1].split("\n## ", 1)[0]
+        rule = rules().split("\n### Ticket routing\n", 1)[1].split("\n## ", 1)[0]
         doc_line = lines_with_text(rule, "doc lines stay in that ticket")
         self.assertEqual(len(doc_line), 1, rule)
         lines = rule.splitlines()
@@ -1117,9 +1162,9 @@ class RosterTest(unittest.TestCase):
 
     def test_the_flow_says_once_where_a_live_check_runs_what_stays_open_and_where_a_failure_goes(self):
         # #124 decisions 1 to 3 (the user, 2026-11-30): one rule in `## Flow`, where the lead acts on it (SIM 0006).
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            text = f.read()
-        flow = text.split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        # #505: the Flow is the lead's own file's; the roster table stays in CLAUDE.md.
+        text, lead = rules(), read(LEAD)[1]
+        flow = lead_section("Flow")
         rule = lines_with_text(flow, '"needs a live check"')
         self.assertEqual(len(rule), 1, flow)
         # 1: on the builder's worktree before the merger takes the branch, else after the PR merges and install runs.
@@ -1133,12 +1178,12 @@ class RosterTest(unittest.TestCase):
                       "same ticket", "new integration branch", "from main"):
             self.assertIn(token, rule[0])
         for token in ("Refs #", "Closes #"):
-            self.assertNotIn(token, text)
+            self.assertNotIn(token, text + lead)
         # Work goes to a fresh builder on three routes only, all the lead's, in Flow: a builder that cannot be resumed,
         # a check that fails after the merge (#129, PR #130 review round 3), and a stopped builder with no worktree
         # left (#276 decision 17). Every clause naming one is one of them.
         routes = set()
-        for clause in re.split(r"[;.] |\n", text):
+        for clause in re.split(r"[;.] |\n", text + "\n" + lead):
             if "fresh builder" in clause:
                 self.assertIn(clause, flow, clause)
                 route = [r for r in ("cannot be resumed", "new integration branch", "no worktree left") if r in clause]
@@ -1193,9 +1238,7 @@ class RosterTest(unittest.TestCase):
     def test_review_fixes_resume_the_tickets_own_builder_whose_worktree_stays_until_the_pr_merges(self):
         # #129 item 1 (SIM 0017): each fix round went to a fresh builder, about 50k tokens to re-read the ticket and change
         # a few lines, against "one ticket, one spawn". The rule is the Flow bullet that names the engine's resume lever.
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            text = f.read()
-        flow = text.split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        text, flow = rules(), lead_section("Flow")
         rule = [line for line in flow.splitlines() if line.startswith("- ") and "SendMessage" in line]
         self.assertEqual(len(rule), 1, flow)
         # On a PR with several tickets, each finding goes to the builder of the ticket whose change it touches (round 2).
@@ -1219,7 +1262,7 @@ class RosterTest(unittest.TestCase):
         # #131 item 2: a builder whose resume check finds the wrong worktree or branch stops and reports (its ticket
         # loop's opening), and that report takes the same fallback.
         self.assertIn("resume check", fallback[:fallback.index("fresh builder")])
-        builders = next(line for line in text.splitlines() if line.startswith("- **Builders**"))
+        builders = next(line for line in lead_section("Roster").splitlines() if line.startswith("- **Builders**"))
         self.assertIn("one ticket, one spawn", builders)
         # #127 item 1: Flow's fresh-builder routes give a ticket a second spawn, so the bullet points there.
         self.assertIn("`## Flow`", builders)
@@ -1233,10 +1276,8 @@ class RosterTest(unittest.TestCase):
     def test_a_stopped_builder_with_no_worktree_left_gives_way_to_a_fresh_builder_briefed_with_the_answer(self):
         # #276 (SIM 0050), decisions 17 to 20 (the owner, 2026-12-10): the engine removes a builder worktree holding no
         # commit, untracked file or edit, and a resume then runs in the lead's checkout (wiki engine facts, 2.1.341).
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            text = f.read()
-        flow = text.split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
-        rule = [line for line in flow.splitlines() if line.startswith("- ") and "no worktree left" in line]
+        flow = lead_section("Flow")
+        rule =[line for line in flow.splitlines() if line.startswith("- ") and "no worktree left" in line]
         self.assertEqual(len(rule), 1, flow)
         # 17: a bullet of its own, beside the resume rule, which keeps the engine's resume lever to itself.
         self.assertNotIn("SendMessage", rule[0])
@@ -1308,20 +1349,23 @@ class RosterTest(unittest.TestCase):
             for retired in ("statusbar.py", "statusbar-dev"):
                 self.assertFalse(retired in text, "%s names %s" % (os.path.relpath(path, ROOT), retired))
 
-    def test_claude_md_lists_every_agent_and_every_guard(self):
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            text = f.read()
+    def test_claude_md_holds_the_one_roster_table_and_the_leads_file_every_guard(self):
+        text = rules()
         # #326: each roster count CLAUDE.md states is the roster's (it said 11 after statusbar-dev retired).
         counts = re.findall(r"\b(\d+)-agent roster\b|\bThe roster: (\d+) agents\b", text)
         self.assertEqual(len(counts), 2, counts)
         self.assertEqual({a or b for a, b in counts}, {str(len(ROSTER))})
         section = text.split("\n## Agents\n", 1)[1]
         self.assertNotIn("\n## ", section)  # the last section of the file
-        for name in (*ROSTER, LEAD):
-            self.assertIn("`%s`" % name, section)
+        # #505 (spec #500, story 17): one row per roster agent, in the one table, in CLAUDE.md.
+        rows = re.findall(r"^\| `([\w-]+)` \| [^|]+ \| .+ \|$", text, re.MULTILINE)
+        self.assertEqual(sorted(rows), sorted(ROSTER))
+        self.assertEqual(rows, re.findall(r"^\| `([\w-]+)` \| [^|]+ \| .+ \|$", section, re.MULTILINE))
+        self.assertIn("`%s`" % LEAD, lead_section("Roster"))
+        guards = lead_section("Guards")
         for script in sorted(os.listdir(HOOKS)):
             if script.endswith(".py"):
-                self.assertIn("`" + script, section)
+                self.assertIn("`" + script, guards)
 
 
 class LeadInClaudeMdTest(unittest.TestCase):
@@ -1349,7 +1393,7 @@ class LeadInClaudeMdTest(unittest.TestCase):
         self.assertNotIn("`.claude/settings.json`", self.text)
 
     def test_the_flow_runs_the_lead_plugins_review_behind_its_gate(self):
-        flow = self.section("Flow")
+        flow = lead_section("Flow")  # #505: the lead's own file
         self.assertIn("`lead:pre-merge-review`", flow)
         hooks = "plugins/lead/hooks/hooks.json"
         self.assertTrue(os.path.isfile(os.path.join(ROOT, hooks)))
@@ -1362,8 +1406,9 @@ class LeadInClaudeMdTest(unittest.TestCase):
         agents = self.section("Agents")
         rows = re.findall(r"^\| `([\w-]+)` \|", agents, re.MULTILINE)
         self.assertEqual(sorted(rows), sorted(ROSTER))  # the table stays the roster (story 54)
-        lead = [line for line in agents.splitlines() if line.startswith("- **The lead agent**")]
-        self.assertEqual(len(lead), 1, agents)
+        roster = lead_section("Roster")  # #505: the lead's notes on the roster are its own file's
+        lead = [line for line in roster.splitlines() if line.startswith("- **The lead agent**")]
+        self.assertEqual(len(lead), 1, roster)
         # The rows above keep it outside the roster and its frontmatter gives it every tool; the line names the lead agent
         # and the Agent tool only it holds.
         for token in ("`%s`" % LEAD, "Agent tool"):
@@ -1380,7 +1425,7 @@ class IntegrationWorktreeTest(unittest.TestCase):
         checkout = self.section("The main checkout")
         for token in ("Every session", "main checkout", "`main`", "clean", "ADR 0005"):
             self.assertIn(token, checkout)
-        flow = self.section("Flow")
+        flow = lead_section("Flow")
         writes = [line for line in flow.splitlines() if line.startswith("- ") and "index lock" in line]
         self.assertEqual(len(writes), 1, flow)
         # The only ones: a pull of main, adding or removing worktrees and deleting their branches (the Flow's
@@ -1390,7 +1435,7 @@ class IntegrationWorktreeTest(unittest.TestCase):
             self.assertIn(token, writes[0])
 
     def test_the_lead_adds_each_specs_integration_worktree_at_implement_spec_step_3_and_removes_it_at_its_end(self):
-        flow = self.section("Flow")
+        flow = lead_section("Flow")
         rule = [line for line in flow.splitlines() if line.startswith("- ") and "`implement-spec`'s step 3" in line]
         self.assertEqual(len(rule), 1, flow)
         add, _, end = rule[0].partition("Once")
@@ -1418,7 +1463,7 @@ class IntegrationWorktreeTest(unittest.TestCase):
             self.assertIn(token, intro)
         self.assertNotIn("lead's checkout", body)
         # One merger per spec at a time: mergers of different specs work in different worktrees.
-        merger = [line for line in self.section("Agents").splitlines() if line.startswith("- **The merger**")]
+        merger = [line for line in lead_section("Roster").splitlines() if line.startswith("- **The merger**")]
         self.assertEqual(len(merger), 1)
         for token in ("integration worktree", "brief", "one merger per spec"):
             self.assertIn(token, merger[0])

@@ -161,18 +161,6 @@ class ProjectConfigTest(unittest.TestCase):
         self.assertIn("# Issue tracker: GitHub", text)
         self.assertIn("**PRs as a request surface: no.**", text)  # the flag /triage reads
 
-    def test_the_lead_only_sections_say_whose_they_are(self):
-        # Ten of the 11 agents load this CLAUDE.md, and these sections address the lead as "you". The user chose a
-        # marker in place (2026-11-30) over moving the text out or omitClaudeMd, which drops every CLAUDE.md at once.
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            claude_md = f.read()
-        for heading in ("Flow", "Agents"):
-            marker = "\n## %s\n" % heading
-            self.assertIn(marker, claude_md)
-            first = claude_md.split(marker, 1)[1].splitlines()[0]
-            for token in ("lead", '"you"', "subagent"):
-                self.assertIn(token, first, heading)
-
     def test_the_tracker_closes_work_through_pull_requests(self):
         # Matt's implement-spec asks whether "the issue tracker closes work through PRs": yes opens one PR that closes
         # the spec and its tickets; no closes each ticket with gh issue close and stops on the integration branch.
