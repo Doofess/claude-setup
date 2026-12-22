@@ -313,7 +313,7 @@ clone's main checkout to start it, and its toolset is:
   starting with that area, so `to-tickets` cuts tickets that one spawn can build.
 
   With them, `/mattpocock-skills:to-spec`, `to-tickets` and `triage` work here.
-- **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the settings merge, the same-experience table,
+- **The glossary.** `GLOSSARY.md` names this repo's own things (the template, the settings merge, the same experience table,
   the gate, a live check, the roster and the rest), so agents and you use the same words.
 - **The roster.** Nine agents in `.claude/agents/`, sized from the repo's merged pull requests: three builders, two
   scouts, three verifiers and a merger. CLAUDE.md's Agents section says what each does and when the lead uses it.
@@ -343,7 +343,7 @@ clone's main checkout to start it, and its toolset is:
 ### The roster
 
 The lead and each roster agent load different things, and the two never mix. The lead loads the global rules, the
-`chief-of-staff` skill, and this repo's project toolset (the list above). It has Claude Code's own tools, including web
+`chief-of-staff` skill, and this repo's lead agent (the list above). It has Claude Code's own tools, including web
 search, but no browser and no Microsoft Learn. An agent loads what its own file in `.claude/agents/` declares: its tool
 list, model and effort, preloaded skills, an MCP server of its own that starts and stops with it, and its guard hooks.
 Nothing it declares reaches the lead or another agent. The agent file holds that agent's commands, seams and pitfalls, so

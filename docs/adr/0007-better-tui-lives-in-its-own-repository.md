@@ -27,7 +27,7 @@ repositories.
 - **Stayed in claude-setup:** the installer's cleanups of what earlier installs left for the mod (the retired status
   line, the theme file, the mod folders in `CLAUDE_CODE_PLUGIN_DIRS`), the setup check's allowance for the owner's own
   `better-tui@rotemgrinhut` install, the live check for claude-setup's own lead and designer sessions, the glossary
-  terms claude-setup still uses (live check, demo window, burst, lead name, machine-wide lock, verifier, and
+  terms claude-setup still uses (live check, demo window, lead name, machine-wide lock, verifier, and
   marketplace, release and mod, each reworded for claude-setup's own sense), and one README
   line that links to the new repository. Each repository's copy of the live-check code is independent from the day it
   is copied.

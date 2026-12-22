@@ -33,10 +33,7 @@ _Avoid_: dry run
 **Drift**:
 A difference between what the repo says a PC should have and what the PC has.
 
-**Keep flags**:
-Install options kept so older command lines still run; since #409 the installer sets no font or scheme, so they change nothing.
-
-**Same-experience table**:
+**Same experience**:
 The table every install ends with: one row for each thing that decides what the screen looks like, each with what was expected, what was found, and whether they match.
 
 **Shell matrix**:
@@ -61,10 +58,6 @@ _Avoid_: smoke test, manual test
 
 **Demo window**:
 The separate Claude Code window a live check of Claude Code starts, captures and closes; never the user's own session.
-
-**Burst**:
-Several frames of the demo window taken a set time apart, during a running turn, so a live check can see an animation (a shimmer, a spinner word).
-_Avoid_: sequence, video
 
 **Engine**:
 Claude Code itself, as the program this setup builds on and probes.
@@ -110,9 +103,6 @@ _Avoid_: interview, Q&A
 **Frontier**:
 Every question in a grilling whose prerequisites are settled: what can be asked now without guessing at answers not yet heard.
 
-**Plan lines**:
-The three rules every plan follows, in the order of the global rules' Plans section: extremely concise, naming the agent for each step and which steps run in parallel, and ending with the questions still unresolved. The first and last are Matt Pocock's two, kept verbatim; the agent rule is this setup's own.
-
 **Environment fix**:
 A change to the setup itself (a rule, a skill, a hook, an agent) that removes friction a session hit, made only after the lead offers it and the user agrees.
 _Avoid_: workaround
@@ -129,7 +119,7 @@ The private repo of dated decisions, findings and lessons the lead keeps, with a
 _Avoid_: memory, notes, docs
 
 **DevOps manifest**:
-One file in a project's repo that lists every feature with its lifecycle status (planned, being built, shipped, being removed, removed), any spec tied to it, owning area, what it does and needs, where it was decided and what replaces it, in an industry-standard format the project settles by research; every session reads it before proposing or changing a feature, grilling or briefing, and the workflow keeps it current.
+One file in a project's repo that lists every feature with its lifecycle status (planned, being built, shipped, being removed, removed), any spec tied to it, owning area, what it does, where it was decided and what replaces it, in an industry-standard format the project settles by research; every session reads it before proposing or changing a feature, grilling or briefing, and the workflow keeps it current.
 _Avoid_: feature list, roadmap (the manifest records each feature's state, not the plan), glossary (that holds words; the manifest uses them as feature names)
 
 **Advisor**:
@@ -170,9 +160,6 @@ _Avoid_: preferences, memory (auto-memory is Claude Code's own)
 
 ### The project toolset
 
-**Project toolset**:
-Everything a lead agent loads that other sessions don't: its settings, its project plugin, the lead plugin and the roster.
-
 **Lead agent**:
 A project's own team lead: its agent file, its settings file and its project plugin, started by the lead launcher.
 _Avoid_: project lead, main agent
@@ -198,9 +185,6 @@ claude-setup's skills every lead agent loads.
 
 **Project plugin**:
 A project's own skills, loaded only by its lead agent.
-
-**Matt's plugin**:
-Matt Pocock's skills, on in every CLI session.
 
 **Project trims**:
 The skills a project's lead agent turns off for its own sessions, on top of the ones the template turns off everywhere.
