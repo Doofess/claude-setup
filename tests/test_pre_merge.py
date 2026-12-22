@@ -797,7 +797,8 @@ class LockedMergeTest(GateCase):
     merges to main take turns, and the gate still finds, checks and pins the merge the lock command wraps."""
 
     def flow_merge(self):
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+        # #505: the Flow is the lead agent's own file's.
+        with open(os.path.join(ROOT, ".claude", "agents", "claude-setup.md"), encoding="utf-8") as f:
             flow = f.read().split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
         (command,) = [c for c in re.findall(r"`([^`]+)`", flow) if "gh pr merge <PR url>" in c]
         return command

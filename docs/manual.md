@@ -802,7 +802,7 @@ nothing, so `~/.claude/claude-setup-state.json` holds no `flags`, and the next r
 
 ## Changing something
 
-`main` is protected: a change reaches it only through a reviewed pull request, as CLAUDE.md's Flow says.
+`main` is protected: a change reaches it only through a reviewed pull request.
 
 1. Work in a worktree under `.claude/worktrees/`, on a branch of its own, and commit there.
 2. Push the branch and open a pull request.

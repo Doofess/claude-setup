@@ -931,7 +931,7 @@ def merger_problem(command, cwd, esc):
             if len(names) >= 2 and writes_main(names[1]):
                 problem = "moving to main (git symbolic-ref %s); the merger stays on the integration branch" % names[1]
         # Why (REMOVES, after main's checks): a review fix resumes the ticket's builder in its worktree on its branch
-        # until the PR merges (CLAUDE.md `## Flow`), so the lead removes both then; any update-ref of a branch deletes
+        # until the PR merges (the lead's `## Flow`), so the lead removes both then; any update-ref of a branch deletes
         # or moves it (refs are case-insensitive on NTFS), and the merger's steps write no branch ref that way.
         elif sub == "worktree" and option_parts(args, WORKTREE_VALUE)[0][:1] != ["list"]:
             problem = REMOVES % "worktree"

@@ -10,15 +10,15 @@ status = "shipped"
 spec = "#500"
 area = "skill-writer"
 does = "The roster's hook scripts in .claude/hooks/ (check_edit.py, git_guard.py in its builder, merger and scout modes, and notes_guard.py) refuse an agent's push, gh write, history change on main or write outside its notes, failing closed, and hand back lint findings after each edit."
-decided = "#45, #75, #81, #100, #109, #112, #114, #131, #487, #488"
+decided = "#45, #75, #81, #100, #109, #112, #114, #131, #487, #488, #505"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
 status = "shipped"
 spec = "#500"
 area = "skill-writer"
-does = "The main session `lead` starts in this repo, .claude/agents/claude-setup.md with .claude/claude-setup-settings.json, the one agent with the Agent tool, starting builder worktrees at its HEAD and turning off three skills on top of the template's."
-decided = "#74, #75, #273, #285, #317, #326, #487"
+does = "The main session `lead` starts in this repo, .claude/agents/claude-setup.md with .claude/claude-setup-settings.json, the one agent with the Agent tool and the one file holding the merge flow, the notes on running the roster and the agent guards, starting builder worktrees at its HEAD and turning off three skills on top of the template's."
+decided = "#74, #75, #273, #285, #317, #326, #487, #505"
 
 [feature.devops-manifest]
 name = "claude-setup's DevOps manifest"
@@ -178,7 +178,7 @@ status = "shipped"
 spec = "#500"
 area = "skill-writer"
 does = "Each change goes from a builder's worktree through the spec's integration branch and the merger to one pull request, reviewed by the pre-merge review and squash-merged to main under the machine-wide lock, the main checkout staying clean on main."
-decided = "#75, #124, #129, #276, #361, #390, #432, #487, #499"
+decided = "#75, #124, #129, #276, #361, #390, #432, #487, #499, #505"
 
 [feature.merge-gate]
 name = "Merge gate"
@@ -245,7 +245,7 @@ status = "shipped"
 spec = "#500"
 area = "skill-writer"
 does = "Nine agents in .claude/agents/ (three builders, two scouts, three verifiers and the merger), each with its model, effort, tools and guards, the builders running the ticket loop in a worktree of their own."
-decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504"
+decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504, #505"
 
 [feature.shell-matrix]
 name = "Shell matrix"

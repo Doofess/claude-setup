@@ -403,7 +403,7 @@ class MergerGitGuardTest(GuardCase):
 
     def test_removing_a_builder_worktree_or_branch_is_refused(self):
         # #131 item 4: a review fix resumes the ticket's builder in its worktree on its branch until the PR merges, and
-        # the lead removes both then (CLAUDE.md `## Flow`); the merger's Tidy step is gone. PR #133 review: any
+        # the lead removes both then (the lead's `## Flow`); the merger's Tidy step is gone. PR #133 review: any
         # `update-ref` of a branch deletes it (`-d`, the null sha) or moves it from under a resumable worktree, refs are
         # case-insensitive on NTFS, and the merger's steps write no branch ref that way.
         on_branch = self.repo_on("worktree-matt-bootstrap")
