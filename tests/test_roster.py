@@ -297,6 +297,26 @@ class RosterTest(unittest.TestCase):
                       "\"Placing it unchanged\""):
             self.assertIn(token, line[0])
 
+    def test_a_builder_makes_only_fact_only_changes_in_a_public_file_and_reports_new_prose(self):
+        # #499 decisions 2 and 5 (the lead's ruling of 2026-12-22): a subagent writes no new or reworded prose in a
+        # README or the manual; it makes fact-only changes and reports the facts for the lead's brief.
+        for name in CODE_BUILDERS:
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            step = loop[loop.index("5. **Docs.**"):loop.index("6. **")]
+            for token in ("fact-only", "report the facts", "lead's brief"):
+                self.assertIn(token, step, name)
+        scope = self.scope("docs-writer")
+        for token in ("fact-only", "writing Project", "report the facts"):
+            self.assertIn(token, scope)
+        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+            rules = f.read()
+        row = lines_with_text(rules, "| `docs-writer` |")
+        self.assertEqual(len(row), 1, row)
+        self.assertIn("fact-only", row[0])
+        own = lines_with_text(rules, "code ticket's own doc lines")
+        self.assertEqual(len(own), 1, own)
+        self.assertIn("fact-only", own[0])
+
     def test_matts_plugin_comes_from_user_level_and_nothing_here_turns_it_off(self):
         # #291: install.ps1 turns it on at user scope (MattPluginTest in tests/test_install.py); a project file that
         # set it false would drop every code builder's preloaded tdd, with only a debug-log warning.

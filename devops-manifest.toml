@@ -22,7 +22,7 @@ decided = "#182, #190, #285"
 name = "docs-writer builder"
 status = "shipped"
 area = "skill-writer"
-does = "The roster's Sonnet medium builder for docs-led tickets (README.md, docs/, terminal/README.md, docs/images), in a worktree of its own per ticket; a code ticket's own doc lines stay with its builder. A public-writing ticket's text, from the user's writing Project, it places unchanged by public-writing.md's \"Placing it unchanged\"."
+does = "The roster's Sonnet medium builder for docs-led tickets (README.md, docs/, terminal/README.md, docs/images), in a worktree of its own per ticket; a code ticket's own doc lines stay with its builder. The docs are public writing: it makes fact-only changes and cuts, places a public-writing ticket's text from the user's writing Project unchanged by public-writing.md's \"Placing it unchanged\", and reports the facts for the lead's brief where new or reworded prose is needed."
 needs = ["feature:builder-ticket-loop", "feature:guard-git-builder", "feature:skill-chief-of-staff-public-writing"]
 decided = "#75, #78, #345, #487, #499"
 
@@ -126,9 +126,9 @@ replaced_by = "the roster's builders in .claude/agents (the agent-*-dev, agent-s
 name = "Builders' ticket loop"
 status = "shipped"
 area = "skill-writer"
-does = "Each builder's file's loop: read the ticket, building only from its body and owner, member or collaborator comments; on a clean worktree on its own branch, reset to the integration tip whatever HEAD holds, before any commit of its own, then merge the branch its brief names and apply the patch it names with git apply --3way, stopping on a failed or conflicting hunk (a resume checks its worktree and branch and goes on from where it stopped, redoing a base step it stopped inside, after aborting its unfinished merge or resetting its unfinished apply); red then green at its standing seams, listing under them a new test module the brief or ticket names or the lead agreed; fix the doc lines the change makes false; run the whole suite once, unpiped, a result counting only with its counts line; commit with Refs #n; merge the integration tip; report under 150 words. It changes files with Edit or Write and never pushes."
+does = "Each builder's file's loop: read the ticket, building only from its body and owner, member or collaborator comments; on a clean worktree on its own branch, reset to the integration tip whatever HEAD holds, before any commit of its own, then merge the branch its brief names and apply the patch it names with git apply --3way, stopping on a failed or conflicting hunk (a resume checks its worktree and branch and goes on from where it stopped, redoing a base step it stopped inside, after aborting its unfinished merge or resetting its unfinished apply); red then green at its standing seams, listing under them a new test module the brief or ticket names or the lead agreed; fix the doc lines the change makes false, in a README or the manual only by fact-only changes, reporting the facts for the lead's brief where new or reworded prose is needed; run the whole suite once, unpiped, a result counting only with its counts line; commit with Refs #n; merge the integration tip; report under 150 words. It changes files with Edit or Write and never pushes."
 needs = ["feature:suite-runner", "feature:guard-git-builder"]
-decided = "#75, #101, #111, #222, #256, #273, #278, #314, #345, #390"
+decided = "#75, #101, #111, #222, #256, #273, #278, #314, #345, #390, #499"
 
 [feature.claude-md-agent-skills-block]
 name = "Agent skills block"
@@ -150,9 +150,9 @@ decided = "#75, #124, #129, #276, #361, #390, #432, #487"
 name = "Ticket routing"
 status = "shipped"
 area = "skill-writer"
-does = "Each ticket stays inside one builder's area, its title starting with that area; a slice that crosses areas becomes one ticket per area joined by Blocked by edges, the last carrying the end-to-end check; a file no builder owns routes by NO_BUILDER in tests/test_roster.py; research is no ticket."
+does = "Each ticket stays inside one builder's area, its title starting with that area; a slice that crosses areas becomes one ticket per area joined by Blocked by edges, the last carrying the end-to-end check; a code ticket's own doc lines stay with its builder, fact-only in a public file, new prose going to the lead as facts for its brief; a file no builder owns routes by NO_BUILDER in tests/test_roster.py; research is no ticket."
 needs = ["feature:claude-md-agent-skills-block"]
-decided = "#120, #122, #487"
+decided = "#120, #122, #487, #499"
 
 [feature.devops-manifest]
 name = "claude-setup's DevOps manifest"

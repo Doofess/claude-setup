@@ -35,7 +35,7 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/` from the first ADR on
 
 Each ticket stays inside one builder's area, as the roster table under `## Agents` draws the areas, so one spawn builds it. Its title starts with that area ("Installer:", "Skills:", "Docs:"). Slice vertically within an area; a slice that crosses areas becomes one ticket per area, each green at its own seams on the integration branch, joined by "Blocked by" edges.
 - The slice's end-to-end check is an acceptance criterion of its last ticket, the one the others block, checked at that builder's seams.
-- A code ticket's own doc lines stay in that ticket, with its builder.
+- A code ticket's own doc lines stay in that ticket, with its builder: in a public file (a README, the manual), only fact-only changes; new or reworded prose there goes to the lead as facts for its brief (`public-writing.md` in the `chief-of-staff` skill).
 - So does its new test module's seam line, under that builder's own `## Standing seams`.
 - A file no builder owns goes where `NO_BUILDER` in `tests/test_roster.py` sends it, by the reason beside it.
 - Research is no ticket: the lead does it or has it done (a scout for a Claude Code or Windows fact, an Explore agent for the codebase, WebSearch or the `web-fetch` agent for the web), and files what lasts in the wiki.
@@ -79,7 +79,7 @@ The roster: 9 agents in `.claude/agents/`, each made for a job that recurs in th
 |---|---|---|
 | `installer-dev` | Opus, high | for a ticket on `install.ps1`, the template (`settings.json`), `terminal/`, `shell_matrix.py` or the lint config (`ruff.toml`) |
 | `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), a plugin (`plugins/`: the lead plugin `plugins/lead/`, the designer plugin `plugins/designer/`), a hook script, a saved workflow (`workflows/`), the suite runner (`tests/run.py`, `tests/test_runner.py`), `global/CLAUDE.md` or this file (`CLAUDE.md`) |
-| `docs-writer` | Sonnet, medium | when the docs are the ticket (`README.md`, `docs/`: a rewrite, a restructure, pictures); a code ticket's own doc lines belong to its builder |
+| `docs-writer` | Sonnet, medium | when the docs are the ticket (`README.md`, `docs/`: fact-only changes, cuts, placing the writing Project's text, pictures); a code ticket's doc lines belong to its builder |
 | `engine-scout` | Sonnet, medium | before a design leans on something Claude Code does, after an engine update, or when an agent lever misbehaves |
 | `platform-scout` | Sonnet, medium | before the installer leans on Windows Terminal, PowerShell, Git Bash, VS Code or winget behaviour, or when the two PCs differ |
 | `live-checker` | Sonnet, medium | when a builder reports "needs a live check" (when and where: `## Flow`; its brief names your session's name, as its project folders are yours, in `C:\dev\livecheck-scratch\<lead name>`, one check needing them at a time, as `empty_scratch.py` empties all of it), and for docs pictures |
