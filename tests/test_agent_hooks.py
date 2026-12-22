@@ -2019,11 +2019,11 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         write(folder, "claude.cmd", "@echo off\r\n" + script)
         return folder + os.pathsep + os.environ["PATH"]
 
-    def capture_command(self, args, window, env, shell):
-        """The command line, environment and PNG path of a capture with args."""
+    def capture_command(self, args, window, env, shell, out="a.png"):
+        """The command line, environment and PNG path of a capture with args, its -Out out within a fresh folder."""
         folder = tempfile.mkdtemp(prefix="capture test ")
         self.addCleanup(shutil.rmtree, folder, True)
-        png = os.path.join(folder, "a.png")
+        png = os.path.join(folder, out)
         wait = "" if "-Wait" in args else "-Wait 2 "  # a -Wait of the test's own, else 2
         command = self.QUIET_WINDOW + "& '%s' -Out '%s' %s%s; exit $LASTEXITCODE" % (CAPTURE, png, wait, " ".join(args))
         # Why a scratch config folder by default: capture.ps1 reads the installed plugins and agents there, never the
@@ -2055,15 +2055,15 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
             env["PATH"] = self.fake_claude("echo %s\r\n" % self.TOP_USAGE)
         return [shell, "-NoProfile", "-NonInteractive", "-Command", command], env, png
 
-    def run_capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
-        command, env, png = self.capture_command(args, window, env, shell)
+    def run_capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None, out="a.png"):
+        command, env, png = self.capture_command(args, window, env, shell, out)
         # Why twice GIVE_UP and 2 min more: a -Then capture waits it out at most twice, once a turn, then stops its demo.
         p = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True,
                            timeout=2 * int(self.GIVE_UP[1]) + 120, creationflags=OWN_CONSOLE)
         return p, png
 
-    def capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
-        p, png = self.run_capture(*args, window=window, env=env, shell=shell, cwd=cwd)
+    def capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None, out="a.png"):
+        p, png = self.run_capture(*args, window=window, env=env, shell=shell, cwd=cwd, out=out)
         token = re.search(r"livecheck-([0-9a-f]{32})", p.stdout)
         self.assertIsNotNone(token, p.stdout + p.stderr)
         settings = os.path.join(CAPTURE_TEMP, "livecheck-%s.json" % token.group(1))
@@ -2101,6 +2101,17 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertIn("closed its window, LIVECHK", out)
         self.assertFalse(os.path.exists(settings))
         self.assertIn(" --permission-mode bypassPermissions ", out)  # no prompt, no turn: it renders as before
+
+    def test_a_picture_in_a_folder_not_there_yet_makes_that_folder_and_is_saved(self):
+        # #496: two live checks on 2026-12-22 each lost a run to an -Out whose folder did not exist yet. One frame and a
+        # burst's frames, saved beside -Out, each make the picture's missing folders and are saved there.
+        for frames, names in (("1", ["a.png"]), ("2", ["a-01.png", "a-02.png"])):
+            with self.subTest(frames=frames):
+                code, out, png, settings = self.capture("-Frames", frames, out=os.path.join("new", "deeper", "a.png"))
+                self.assertEqual(code, 0, out)
+                for name in names:
+                    self.assertIn("saved " + os.path.join(os.path.dirname(png), name), out)
+                self.assertEqual(sorted(os.listdir(os.path.dirname(png))), names, out)
 
     def test_a_prompted_demo_runs_outside_bypass(self):
         # #113 (SIM 0009 attempt 3): a prompt runs a turn in a session with none of the calling agent's guards.

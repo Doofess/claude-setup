@@ -1469,6 +1469,11 @@ try {
     # that many, frame k at k x -Interval ms from the first, whatever saving one takes, each beside -Out as
     # <name>-01.png, <name>-02.png and on, in order. One frame is -Out itself, as before.
     if ($Frames -gt 1) { Write-Output "burst: $Frames frames, $Interval ms apart" }
+    # Why made here (#496): GDI+ saves into no folder that is not there, and two live checks lost a run to it. A burst's
+    # frames go beside -Out, so its folder is theirs; .NET's own path, as Save resolves a relative one, and only once a
+    # picture is to be taken, so a refused or failed capture makes none.
+    $outFolder = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Out))
+    if ($outFolder) { [void][IO.Directory]::CreateDirectory($outFolder) }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     # Why both ends are read (#388, PR #399 review): with -BurstAfter a frame shows the second turn running only when
     # its prompt's user row reached the transcript before the frame was taken (no Stop marker alone proves a turn ran:

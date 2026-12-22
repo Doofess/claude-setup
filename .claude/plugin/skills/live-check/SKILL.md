@@ -11,6 +11,7 @@ Three scripts, run from the repo root with `pwsh -NoProfile -File`, and two run 
 
 `.claude/plugin/skills/live-check/capture.ps1 -Out <png> [-Columns 120] [-Rows 30] [-Prompt <word>] [-Agent <name> | -Launcher lead|designer] [-Then <prompt>] [-Keys <names>] [-TurnWait 180] [-Flags <claude flags>] [-Worktree <path>] [-Lead <lead name> -Project <name>] [-Tools [-Shell] [-ForegroundAgents]] [-Background <hex>] [-Theme <name> | -NoColor] [-Profile <name> | [-Font <face>] [-FontSize <pt>]] [-Mode <permission mode>] [-PluginDir <probe plugin>] [-Frames <n> [-Interval <ms>] [-BurstAfter <s>]] [-Keep]`
 
+- `-Out` may name a folder that is not there yet: the capture makes it, and each missing folder above it, as it saves the picture (a burst's frames too).
 - Every demo runs with `--no-chrome`: in any mode but bypass, startup otherwise stops on the Claude in Chrome dialog, whose answer is written to the global `~/.claude.json` and so reaches the user's own sessions.
 - Every demo's settings file sets `remoteControlAtStartup: false`, over the user's and a launcher's, so a demo never registers as a Remote Control peer (#448).
 - `-Agent <name>` starts the demo as `claude --agent <name>`: that agent is the session's main agent, and its `initialPrompt`, if it has one, runs as the first turn.
