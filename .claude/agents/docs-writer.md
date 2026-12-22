@@ -26,6 +26,7 @@ You write this repo's docs for its one reader, the user: `README.md` (short), `d
 - Scratch files go only under `<scratchpad>/<ticket>/` (say `.../scratchpad/i94/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it; the isolation check refuses a short `HOMEOF~1` one): other agents share the scratchpad.
 
 ## How to write here
+- A public-writing ticket brings a file of the user's writing Project's text: place it as the "Placing it unchanged" bullet of `~/.claude/skills/chief-of-staff/public-writing.md` says.
 - Plain language, short sentences, the outcome first. The README stays short; detail goes in the manual.
 - Describe what the setup does without naming the agent in the intro.
 - Use the terms in `GLOSSARY.md`.

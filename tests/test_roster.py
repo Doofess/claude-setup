@@ -288,6 +288,15 @@ class RosterTest(unittest.TestCase):
                 self.assertIn("`codebase-design`", self.section(name, "Pitfalls"), name)
         self.assertNotIn("skills", self.agents["docs-writer"][0])  # prose has no red-green loop
 
+    def test_the_docs_writer_places_the_writing_projects_text_unchanged(self):
+        # #499 decision 12: a public-writing ticket brings the user's writing Project's text, placed by the procedure's
+        # "Placing it unchanged" bullet, which the writer reads by its path (it has no Skill tool).
+        line = lines_with_text(self.section("docs-writer", "How to write here"), "public-writing ticket")
+        self.assertEqual(len(line), 1, line)
+        for token in ("writing Project", "`~/.claude/skills/chief-of-staff/public-writing.md`",
+                      "\"Placing it unchanged\""):
+            self.assertIn(token, line[0])
+
     def test_matts_plugin_comes_from_user_level_and_nothing_here_turns_it_off(self):
         # #291: install.ps1 turns it on at user scope (MattPluginTest in tests/test_install.py); a project file that
         # set it false would drop every code builder's preloaded tdd, with only a debug-log warning.
