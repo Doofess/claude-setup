@@ -169,10 +169,9 @@ function Get-WtEnd([string]$t, [int]$open) {
   }
   return $t.Length
 }
-# The lists a capture adds to: profiles.list, or profiles itself in the older layout.
-$profileLists = '/profiles/list', '/profiles'
-# The index of the [ that opens the first of the lists $paths names that the text holds; -1 where it holds none.
-function Find-WtList([string]$t, [string[]]$paths) {
+# The index of the [ that opens the text's profiles list: profiles.list, or profiles itself in the older layout; -1 where
+# it holds none.
+function Find-WtProfileList([string]$t) {
   $path = New-Object Collections.Generic.List[string]
   $str = ''; $key = ''; $i = 0
   while ($i -lt $t.Length) {
@@ -183,17 +182,17 @@ function Find-WtList([string]$t, [string[]]$paths) {
     elseif ($c -eq ',') { $key = '' }
     elseif ($c -eq '{' -or $c -eq '[') {
       $path.Add($key); $key = ''
-      if ($c -eq '[' -and $paths -ccontains ($path -join '/')) { return $i }
+      if ($c -eq '[' -and '/profiles/list', '/profiles' -ccontains ($path -join '/')) { return $i }
     }
     elseif (($c -eq '}' -or $c -eq ']') -and $path.Count) { $path.RemoveAt($path.Count - 1) }
     $i++
   }
   return -1
 }
-# The text without the entry of the list $paths names whose $key is $value (a profile's guid, a scheme's name), and the
-# whitespace and comma that set it apart, as the capture added it; $null where no entry there has it.
-function Remove-WtEntry([string]$t, [string[]]$paths, [string]$key, [string]$value) {
-  $open = Find-WtList $t $paths
+# The text without the profile whose $key (guid or name) is $value, and the whitespace and comma that set it apart, as the
+# capture added it; $null where no profile in the list has it.
+function Remove-WtProfile([string]$t, [string]$key, [string]$value) {
+  $open = Find-WtProfileList $t
   if ($open -lt 0) { return $null }
   $end = Get-WtEnd $t $open
   $i = $open + 1
@@ -225,37 +224,13 @@ function Update-WtFile([scriptblock]$edit) {
   if ($null -ne $done.Text) { [IO.File]::WriteAllText($wtFile, $done.Text, (New-Object Text.UTF8Encoding ([bool]$skip))) }
   return $done
 }
-# Each temporary entry a capture adds to Terminal's settings is one record (#440): its Kind (a profile), the Lists it
-# goes in (the first of them the file holds), the Key and Value it is found by, its Text and the Indent before it, its
-# Name in what the capture says, and as the capture goes whether it was Added and whether it stays in the file (Left).
-function New-WtRecord([string]$kind, [string[]]$lists, [string]$key, [string]$value, [string]$text, [string]$indent,
-    [string]$name) {
-  [pscustomobject]@{ Kind = $kind; Lists = $lists; Key = $key; Value = $value; Text = $text; Indent = $indent
-    Name = $name; Added = $false; Left = $false }
-}
-# The text $t with each record's entry added where its list opens, the later first so an earlier one's index holds, as
-# Text; or no Text and the list the file lacks as Missing. The list is found in the very text the entry goes into, so a
-# file changed since it was read gets nothing outside a list.
-function Add-WtEntries([string]$t, [object[]]$records) {
+# The text $t with the profile $json added first in its profiles list; $null where it has none. The list is found in the
+# very text the profile goes into, so a file changed since it was read gets nothing outside a list.
+function Add-WtProfile([string]$t, [string]$json) {
+  $open = Find-WtProfileList $t
+  if ($open -lt 0) { return $null }
   $nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
-  $inserts = @{}   # each list's opening index: the text to insert after it
-  foreach ($record in $records) {
-    $open = Find-WtList $t $record.Lists
-    if ($open -lt 0) { return @{ Missing = "$($record.Kind)s list" } }
-    $inserts[$open] = $nl + $record.Indent + $record.Text + ','
-  }
-  foreach ($open in @($inserts.Keys | Sort-Object -Descending)) { $t = $t.Insert($open + 1, $inserts[$open]) }
-  return @{ Text = $t }
-}
-# The text $t without each record's entry, as the capture added it, as Text ($null where nothing changed); the records
-# no entry there matches any more as Gone (someone took it out or changed it).
-function Remove-WtEntries([string]$t, [object[]]$records) {
-  $u = $t; $gone = @()
-  foreach ($record in $records) {
-    $v = Remove-WtEntry $u $record.Lists $record.Key $record.Value
-    if ($null -eq $v) { $gone += $record } else { $u = $v }
-  }
-  return @{ Text = $(if ($u -cne $t) { $u }); Gone = $gone }
+  return $t.Insert($open + 1, $nl + '            ' + $json + ',')
 }
 # Why the Terminal wt starts, and only its file (PR #352 review): Stable, Preview and an unpackaged build each keep a
 # settings.json, and wt opens only the one it belongs to: the package its app alias names (the reparse data's first
@@ -733,7 +708,7 @@ $themesLeft = $false
 # Why under the machine-wide lock (#375, spec #361): an install and other captures edit Terminal's settings too, so a
 # capture holds the lead plugin's lock for each of its two edits, the add and the removal, and one that comes second
 # waits its turn. Why only while it edits (#431, C16; a profile too since #440): a merge or an install waits for an
-# edit, never a whole capture, and captures started together run together, each in entries of its own.
+# edit, never a whole capture, and captures started together run together, each in a profile of its own.
 # lock_hold.py, run under machine_lock.py, holds it until its input closes: here, once the edit is done, or as this
 # process ends, a crash included.
 $lockProcess = $null
@@ -776,7 +751,7 @@ function Get-OwnerNote([string]$name) { Join-Path ([IO.Path]::GetTempPath()) "$n
 $ownerNote = Get-OwnerNote "livecheck-$token"
 # A capture's own profile name: livecheck- and its 32-hex token.
 $captureName = '^livecheck-[0-9a-f]{32}$'
-# The lines of the note of the capture whose entries are named $name, or none.
+# The lines of the note of the capture whose profile is named $name, or none.
 function Read-OwnerNote([string]$name) {
   try { return @(([IO.File]::ReadAllText((Get-OwnerNote $name))).Trim() -split '\r?\n') } catch { return @() }
 }
@@ -789,19 +764,17 @@ function Test-InUse([string]$name) {
 }
 # Whether a gone capture's note says its removal left its profile in (a second line, "left").
 function Test-LeftByNote([string]$name) { "$(@(Read-OwnerNote $name)[1])" -match '^left\b' }
-# The temporary profiles in Terminal's settings $doc, each as @{ Kind; Name }, whose names are a capture's: those whose
-# capture still runs (InUse), else those whose capture's note says its removal left them (Stranded), else the rest.
-function Get-WtCaptureEntries($doc) {
+# The temporary profiles in Terminal's settings $doc whose names are a capture's, each as its Name and whether its capture
+# still runs (InUse) or is gone and its note says its removal left it (Stranded).
+function Get-WtCaptureProfiles($doc) {
   if (-not $doc) { return @() }
-  $found = @(@(if ($doc.profiles -is [array]) { $doc.profiles } else { $doc.profiles.list }) |
-    ForEach-Object { @{ Kind = 'profile'; Name = "$($_.name)" } })
-  return @($found | Where-Object { $_.Name -cmatch $captureName } | ForEach-Object {
-    $_.InUse = Test-InUse $_.Name
-    $_.Stranded = -not $_.InUse -and (Test-LeftByNote $_.Name)
-    $_ })
+  $names = @(if ($doc.profiles -is [array]) { $doc.profiles } else { $doc.profiles.list }) | ForEach-Object { "$($_.name)" }
+  return @($names | Where-Object { $_ -cmatch $captureName } | ForEach-Object {
+    $inUse = Test-InUse $_
+    @{ Name = $_; InUse = $inUse; Stranded = -not $inUse -and (Test-LeftByNote $_) } })
 }
 $tabProfile = ''
-$entries = @()   # the records of the temporary entries this capture adds (New-WtRecord)
+$profileLeft = $false   # whether this capture could not take its temporary profile out itself
 if ($tempProfile) {
   Write-Output "-Background edits ${wtFile}: taking this PC's machine-wide lock first"
   $why = Lock-Terminal
@@ -810,7 +783,7 @@ if ($tempProfile) {
     exit 1
   }
   $wtDoc = try { ConvertFrom-Wt ([IO.File]::ReadAllText($wtFile)) } catch { $null }   # unread, the add below fails
-  $found = @(Get-WtCaptureEntries $wtDoc)
+  $found = @(Get-WtCaptureProfiles $wtDoc)
   # Why refused (PR #352 review): another capture's profile whose capture is gone, and whose note does not say its
   # removal left it, stopped before taking it out (killed, or cut off), and is named for the lead to take out. Why
   # another running capture's is no refusal (#440, over the owner's case 2 of 2026-12-19): each tab draws from a
@@ -818,13 +791,12 @@ if ($tempProfile) {
   $left = @($found | Where-Object { -not $_.InUse -and -not $_.Stranded })
   if ($left.Count) {
     Unlock-Terminal
-    Write-Output ("refused: $wtFile already holds a capture's temporary $($left[0].Kind) $($left[0].Name), whose capture " +
+    Write-Output ("refused: $wtFile already holds a capture's temporary profile $($left[0].Name), whose capture " +
       'is gone: it stopped before taking it out. Report it to the lead.')
     exit 1
   }
-  # The profiles a gone capture's removal left in, taken out in this capture's own write (Test-LeftByNote).
-  $stranded = @($found | Where-Object { $_.Stranded } | ForEach-Object {
-    New-WtRecord $_.Kind $profileLists 'name' $_.Name '' '' $_.Name })
+  # The names of the profiles a gone capture's removal left in, taken out in this capture's own write (Test-LeftByNote).
+  $stranded = @($found | Where-Object { $_.Stranded } | ForEach-Object { $_.Name })
   # Noted before the add, under the lock, so no other capture sees a profile without its note.
   $me = Get-Process -Id $PID
   [IO.File]::WriteAllText($ownerNote, "$PID $($me.StartTime.ToUniversalTime().Ticks)")
@@ -833,33 +805,28 @@ if ($tempProfile) {
   $ownTab = [ordered]@{ guid = $profileGuid; name = "livecheck-$token"; colorScheme = $scheme
     tabTitle = $title   # the title the capture and stop-demo.ps1 find the window by, should wt's --title go
     suppressApplicationTitle = $true }
-  $entries += New-WtRecord 'profile' $profileLists 'guid' $profileGuid ($ownTab | ConvertTo-Json -Compress) `
-    '            ' "livecheck-$token ($profileGuid)"
   # Why refused here (PR #352 review): a file without a profiles list, or changed since it was read above, gets nothing
-  # written rather than an entry outside any list, and wt is never asked for a profile its settings lack. The leftovers'
+  # written rather than a profile outside any list, and wt is never asked for a profile its settings lack. The leftovers'
   # removal and the add go in one write.
   $added = Update-WtFile {
     param($t)
-    $taken = Remove-WtEntries $t $stranded
-    $done = Add-WtEntries $(if ($null -ne $taken.Text) { $taken.Text } else { $t }) $entries
-    $done.Taken = $taken
-    return $done
+    $taken = @()
+    foreach ($name in $stranded) {
+      $without = Remove-WtProfile $t 'name' $name   # $null where someone else took it out meanwhile
+      if ($null -ne $without) { $t = $without; $taken += $name }
+    }
+    return @{ Text = Add-WtProfile $t ($ownTab | ConvertTo-Json -Compress); Taken = $taken }
   }
   if ($null -eq $added.Text) {
     Remove-Item -LiteralPath $ownerNote -ErrorAction SilentlyContinue
     Unlock-Terminal
-    Write-Output "refused: $wtFile has no $($added.Missing) for -Background to add its temporary entry to; nothing was written."
+    Write-Output "refused: $wtFile has no profiles list for -Background to add its temporary entry to; nothing was written."
     exit 1
   }
-  foreach ($record in $stranded) {
-    if (@($added.Taken.Gone) -contains $record) { continue }   # someone else took it out meanwhile
-    Write-Output ("took temporary $($record.Kind) $($record.Name) out of ${wtFile}: a capture's removal had left it, " +
-      'its note said')
+  foreach ($name in $added.Taken) {
+    Write-Output "took temporary profile $name out of ${wtFile}: a capture's removal had left it, its note said"
   }
-  foreach ($name in @($stranded | ForEach-Object { $_.Name } | Select-Object -Unique)) {
-    Remove-Item -LiteralPath (Get-OwnerNote $name) -ErrorAction SilentlyContinue
-  }
-  foreach ($record in $entries) { $record.Added = $true }
+  foreach ($name in $stranded) { Remove-Item -LiteralPath (Get-OwnerNote $name) -ErrorAction SilentlyContinue }
   $tabProfile = $profileGuid
   $expectGuid = $profileGuid
   Write-Output "temporary profile livecheck-$token, scheme $scheme, in $wtFile"
@@ -975,43 +942,41 @@ try {
     # Why caught: the PNG is the result. A stop that goes wrong is reported, and the capture still counts.
     try { & $stopScript -Token "livecheck-$token" } catch { Write-Output "stop-demo.ps1 failed: $($_.Exception.Message)" }
   }
-  # After the stop, so the demo never draws without its entries; all of them in one write, under the lock again.
-  $added = @($entries | Where-Object { $_.Added })
-  if ($added.Count) {
+  # After the stop, so the demo never draws without its profile; under the lock again.
+  if ($tempProfile) {
     # Why bounded (PR #439 review): a merge or an install can hold the lock past the caller's tool timeout, which would
     # kill this capture mid-wait with nothing said; the skill states the bound, so a caller sets its timeout past it.
     # Why 900 s (PR #493 review): a whole python tests/run.py holds the lock its run (#487), up to about 10 minutes under
     # load, so the removal outlasts one with margin. LIVECHECK_LOCK_WAIT, in seconds, sets another (the tests' short one).
     $lockWait = if ("$env:LIVECHECK_LOCK_WAIT" -match '^[1-9][0-9]{0,4}$') { [int]$env:LIVECHECK_LOCK_WAIT } else { 900 }
-    $names = @($added | ForEach-Object { "temporary $($_.Kind) $($_.Name)" }) -join ' and '
-    Write-Output "taking this PC's machine-wide lock, waiting at most $lockWait s, to take $names out of $wtFile"
+    $named = "temporary profile livecheck-$token ($tabProfile)"
+    Write-Output "taking this PC's machine-wide lock, waiting at most $lockWait s, to take $named out of $wtFile"
     $why = Lock-Terminal $lockWait
-    $taken = @{ Gone = @() }
-    if (-not $why) { try { $taken = Update-WtFile { param($t) Remove-WtEntries $t $added } } catch { $why = $_.Exception.Message } }
-    foreach ($record in $added) {
-      $named = "temporary $($record.Kind) $($record.Name)"
-      # Why a miss a failure, said as it is (PR #352 review; PR #439 review): this capture wrote the entry, so where it
-      # is not found someone took it out or changed it, which leaves nothing of the capture's, so "stays in" is said
-      # only of an entry that does.
-      if ($why) {
-        $record.Left = $true
-        Write-Output ("$named stays in ${wtFile}: $why. The next capture that edits Terminal's settings takes it out, " +
-          'as this capture notes; report it to the lead.')
-      } elseif (@($taken.Gone) -contains $record) {
-        $record.Left = $true
-        Write-Output ("$named is not in $wtFile any more: someone took it out or changed its $($record.Key), so the " +
-          "capture took no $($record.Kind) out. Report it to the lead.")
-      } else { Write-Output "took $named out of $wtFile" }
+    if (-not $why) {
+      try { $removed = Update-WtFile { param($t) @{ Text = Remove-WtProfile $t 'guid' $tabProfile } } } catch { $why = $_.Exception.Message }
     }
     if ($why) {
+      $profileLeft = $true
+      Write-Output ("$named stays in ${wtFile}: $why. The next capture that edits Terminal's settings takes it out, " +
+        'as this capture notes; report it to the lead.')
       # Noted for the next capture (Test-LeftByNote): the profile stays in, as added.
       try { [IO.File]::AppendAllText($ownerNote, "`nleft profile") } catch { }
-    } else { Remove-Item -LiteralPath $ownerNote -ErrorAction SilentlyContinue }   # an entry left now is a leftover
+    } else {
+      # Why a miss a failure, said as it is (PR #352 review; PR #439 review): this capture wrote the profile, so where it
+      # is not found someone took it out or changed it, which leaves nothing of the capture's, so "stays in" is said
+      # only of a profile that does.
+      if ($null -eq $removed.Text) {
+        $profileLeft = $true
+        Write-Output ("$named is not in $wtFile any more: someone took it out or changed its guid, so the " +
+          'capture took no profile out. Report it to the lead.')
+      } else { Write-Output "took $named out of $wtFile" }
+      Remove-Item -LiteralPath $ownerNote -ErrorAction SilentlyContinue   # a profile left now is a leftover
+    }
   }
-  Unlock-Terminal   # after the removals, so no entry outlives the lock
+  Unlock-Terminal   # the removal's lock, where it was taken
   # After the stop, so the demo writes no theme after the files are put back; a kept demo runs on, and draws in them.
   Restore-ThemeFiles
   if ($Keep) { Write-Output 'the kept demo now draws in the theme files as they were before it, and in those it left' }
 }
-if (-not $saved -or ($Then -and -not $thenEnded) -or $rowsShort -or @($entries | Where-Object { $_.Left }).Count -or $themesLeft) { exit 1 }
+if (-not $saved -or ($Then -and -not $thenEnded) -or $rowsShort -or $profileLeft -or $themesLeft) { exit 1 }
 exit 0

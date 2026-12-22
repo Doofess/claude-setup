@@ -34,6 +34,16 @@ def load(path, name):
     return mod
 
 
+def write(folder, rel, text):
+    """Write text, with its newlines as they are, to the file at rel (its parts split by /) under folder, making the
+    folders it needs; returns its path."""
+    path = os.path.join(folder, *rel.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", newline="\n") as f:
+        f.write(text)
+    return path
+
+
 def front_and_body(text):
     """A markdown file's frontmatter (the lines between its opening `---` line and the next) and the body after it."""
     assert text.startswith("---\n") and "\n---\n" in text[4:], "no frontmatter: %r" % text[:80]
