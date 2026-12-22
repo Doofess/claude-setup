@@ -60,6 +60,14 @@ def lines_with(text, *words):
     return [l for l in text.splitlines() if all(w.lower() in l.lower() for w in words)]
 
 
+def bold_bullet(case, text, head):
+    """The one line of `text` that starts `- **<head>`, failing `case` unless exactly one does. A head may carry its
+    closing `.**`, so no longer head starting with the same words matches."""
+    found = [l for l in text.splitlines() if l.startswith("- **" + head)]
+    case.assertEqual(len(found), 1, head)
+    return found[0]
+
+
 # Each spec decision (#75) and the tokens its section must carry. A token is a name or a quote, not prose.
 RULE_ANCHORS = {
     "Scope": ["main session", "subagent", "brief", "re-delegate", "agent definition"],
@@ -73,6 +81,8 @@ RULE_ANCHORS = {
     # #499: every session, subagents included, reads the steps by a path, as a builder has no Skill tool.
     "Public writing": [
         "outside the repo", "the user's writing Project", "if any", "`~/.claude/skills/chief-of-staff/public-writing.md`",
+        # PR #501 review: the moment to read it.
+        "before writing it",
     ],
     "Plans": [
         # Matt Pocock's two plan lines, verbatim from aihero.dev/my-agents-md-file-for-building-plans-you-actually-read
@@ -512,9 +522,7 @@ class SkillCopyTest(unittest.TestCase):
 
         def bullet(head):
             # #252: one bullet per branch the pointer names, plus the steps every manifest-only pull request shares.
-            found = [l for l in text.splitlines() if l.startswith("- **" + head)]
-            self.assertEqual(len(found), 1, head)
-            return found[0]
+            return bold_bullet(self, text, head)
 
         spec = bullet("When the user runs `to-spec`")
         self.assertIn("adds, changes or removes", spec)
@@ -667,9 +675,7 @@ class SkillCopyTest(unittest.TestCase):
         text = read(os.path.join(SKILL_DIR, "case-pass.md"))
 
         def bullet(head):
-            found = [l for l in text.splitlines() if l.startswith("- **" + head + ".**")]
-            self.assertEqual(len(found), 1, head)
-            return found[0]
+            return bold_bullet(self, text, head + ".**")
 
         # When it applies, so a one-line fix doesn't pay for it. Round 2: a SIM attempt is a rule change too.
         when = bullet("When")
@@ -749,6 +755,9 @@ class SkillCopyTest(unittest.TestCase):
         for token in ("**Lead sessions**", "first wiki read", "wiki commit", "spec starts", "ends or is dropped",
                       "merge to `main`", "install", "advisor switch", "relaunch"):
             self.assertIn(token, pointer[0])
+        # PR #501 review: a lone lead meets none of those moments early, so the lines every lead keeps all session are
+        # read when the skill loads.
+        self.assertIn("its `## With the user` now", pointer[0])
         self.assertTrue(os.path.isfile(os.path.join(SKILL_DIR, "lead-sessions.md")))
 
     def manual_paragraph(self, phrase):
@@ -1013,9 +1022,7 @@ class PublicWritingTest(unittest.TestCase):
     public-writing.md beside the skill, which the global rules' Public writing section points at by its path."""
 
     def bullet(self, head):
-        found = [l for l in public_writing().splitlines() if re.match(r"- \*\*%s(\.\*\*|\*\*)" % re.escape(head), l)]
-        self.assertEqual(len(found), 1, head)
-        return found[0]
+        return bold_bullet(self, public_writing(), head)
 
     def test_the_steps_serve_every_project_and_every_user(self):
         # Decision 10: the repo is public and the skill global, so the file names no owner, repo, path or issue, and a
@@ -1048,19 +1055,23 @@ class PublicWritingTest(unittest.TestCase):
                       "comment on the ticket", "`/send-to-project`", "only the user sends", "a file the user points to",
                       "fresh builder of the area that holds the file"):
             self.assertIn(token, steps)
+        # PR #501 review: the names kept out are the brief's, the repo's own rules' among them, so no list is assumed.
+        self.assertIn("the names to keep out of the text, those the repository's own rules keep out among them", steps)
 
     def test_the_text_is_placed_unchanged_but_for_the_four_fixes_and_every_change_is_reported(self):
         # Decision 4: any other wording change, a review finding's too, goes back through the user.
         place = self.bullet("Placing it unchanged")
-        for token in ("a wrong fact", "line wrapping", "markdown", "private-name list", "review findings included",
-                      "back to the Project through the user", "user's own name","only where the brief asks",
-                      "Report every change"):
+        for token in ("a wrong fact", "line wrapping", "markdown", "a name the brief lists to keep out",
+                      "review findings included", "back to the Project through the user", "user's own name",
+                      "only where the brief asks", "Report every change"):
             self.assertIn(token, place)
+        self.assertNotIn("private-name list", public_writing())
 
-    def test_a_fact_only_fix_or_a_cut_needs_no_project_and_new_prose_does(self):
-        # Decision 5.
-        fix = self.bullet("Fact-only fixes")
-        for token in ("a command, a flag, a path", "need no Project", "new or reworded prose", "Cutting text"):
+    def test_a_fact_only_change_or_a_cut_needs_no_project_and_new_prose_does(self):
+        # Decision 5, and PR #501 review: the one definition of a fact-only change, which every other file points at.
+        fix = self.bullet("Fact-only changes.**")
+        for token in ("a command, a flag, a path or a name that changed", "need no Project", "new or reworded prose",
+                      "Cutting text"):
             self.assertIn(token, fix)
 
     def test_the_returned_file_is_outside_text(self):

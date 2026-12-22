@@ -60,6 +60,8 @@ ROSTER = {
 # better-tui, which Doofess/better-tui builds now.
 BUILDERS = ("installer-dev", "skill-writer", "docs-writer")
 CODE_BUILDERS = BUILDERS[:2]
+# #499: the public-writing procedure, which a builder (no Skill tool) reads by the skill's installed path.
+PUBLIC_WRITING = "`~/.claude/skills/chief-of-staff/public-writing.md`"
 SCOUTS = ("engine-scout", "platform-scout")
 # The agents that can run a live-check demo: two preload live-check, and one holds the Skill tool, which loads it as it
 # is model-invocable (#286, PR #288 review round 3).
@@ -293,29 +295,60 @@ class RosterTest(unittest.TestCase):
         # "Placing it unchanged" bullet, which the writer reads by its path (it has no Skill tool).
         line = lines_with_text(self.section("docs-writer", "How to write here"), "public-writing ticket")
         self.assertEqual(len(line), 1, line)
-        for token in ("writing Project", "`~/.claude/skills/chief-of-staff/public-writing.md`",
-                      "\"Placing it unchanged\""):
+        for token in ("writing Project", PUBLIC_WRITING, "\"Placing it unchanged\""):
             self.assertIn(token, line[0])
 
-    def test_a_builder_makes_only_fact_only_changes_in_a_public_file_and_reports_new_prose(self):
+    def test_a_builder_makes_only_cuts_and_fact_only_changes_in_a_public_file_and_reports_new_prose(self):
         # #499 decisions 2 and 5 (the lead's ruling of 2026-12-22): a subagent writes no new or reworded prose in a
-        # README or the manual; it makes fact-only changes and reports the facts for the lead's brief.
+        # README or the manual; it cuts or makes fact-only changes and reports the facts for the lead's brief.
+        # PR #501 review: public-writing.md holds the one definition of a fact-only change; every other file points.
+        definition = "a command, a flag, a path"
+
+        def loop(name):
+            return self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+
         for name in CODE_BUILDERS:
-            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
-            step = loop[loop.index("5. **Docs.**"):loop.index("6. **")]
-            for token in ("fact-only", "report the facts", "lead's brief"):
+            step = loop(name)[loop(name).index("5. **Docs.**"):loop(name).index("6. **")]
+            for token in ("Any README and docs/manual.md", "cut a line your change made false", "fact-only change",
+                          PUBLIC_WRITING, "\"Fact-only changes\"", "report the facts for the lead's brief"):
                 self.assertIn(token, step, name)
+            self.assertNotIn(definition, step, name)
+            # Decision 4's report: the facts for a brief.
+            report = loop(name)[loop(name).index("9. **Report**"):]
+            self.assertIn("the facts for a brief", report, name)
         scope = self.scope("docs-writer")
-        for token in ("fact-only", "writing Project", "report the facts"):
+        for token in ("fact-only changes", "writing Project", "report the facts", "`docs/agents/`", "`docs/adr/`"):
             self.assertIn(token, scope)
+        # PR #501 review: its own writing is the agent docs; in public files new prose, a History entry included, is
+        # reported as facts, and it places, cuts and changes facts there.
+        how = self.section("docs-writer", "How to write here")
+        self.assertNotIn(definition, scope + how)
+        history = lines_with_text(how, "History")
+        self.assertEqual(len(history), 1, how)
+        for token in ("a History entry included", "report its facts", "\"Fact-only changes\""):
+            self.assertIn(token, history[0])
+        self.assertEqual(len(lines_with_text(how, "the outcome first")), 1, how)
+        self.assertIn("`docs/agents/`", lines_with_text(how, "the outcome first")[0])
+        docs_loop = loop("docs-writer")
+        self.assertIn("every change you made while placing", docs_loop[docs_loop.index("7. **Report**"):])
+        self.assertIn("the facts for a brief", docs_loop[docs_loop.index("7. **Report**"):])
+        # Decision 4: a review finding that would reword placed text goes to the user and the Project.
+        self.assertTrue(lines_with_text(docs_loop, "goes to the user and the Project"), docs_loop)
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
             rules = f.read()
         row = lines_with_text(rules, "| `docs-writer` |")
         self.assertEqual(len(row), 1, row)
-        self.assertIn("fact-only", row[0])
+        for token in ("fact-only", "a restructure", "`docs/agents/`", "ADRs"):
+            self.assertIn(token, row[0])
         own = lines_with_text(rules, "code ticket's own doc lines")
         self.assertEqual(len(own), 1, own)
-        self.assertIn("fact-only", own[0])
+        for token in ("cuts and fact-only changes", "`public-writing.md`"):
+            self.assertIn(token, own[0])
+        finding = lines_with_text(rules, "- Each finding to fix goes back to the builder")
+        self.assertEqual(len(finding), 1, finding)
+        self.assertIn("would change the wording of public text placed from the user's writing Project", finding[0])
+        for line in row + own:
+            self.assertNotIn(definition, line)
 
     def test_matts_plugin_comes_from_user_level_and_nothing_here_turns_it_off(self):
         # #291: install.ps1 turns it on at user scope (MattPluginTest in tests/test_install.py); a project file that
@@ -1225,7 +1258,8 @@ class RosterTest(unittest.TestCase):
     def test_a_resumed_builder_fixes_review_findings_from_its_seams_step_in_the_same_worktree(self):
         # #129 item 2: the loop's opening points a resumed run at its own steps, so the fix is built, run, committed,
         # merged with the integration tip and reported as the first run was. A code builder starts at Seams, which
-        # reports a seam outside the standing ones (PR #130 review, finding 2); docs-writer, with no seams, at Write.
+        # reports a seam outside the standing ones (PR #130 review, finding 2); docs-writer, with no seams, at its
+        # docs step, named "Change the docs" since #499, as it writes no public prose.
         for name in BUILDERS:
             loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
             opening = loop[:loop.index("1. **Ticket.**")]
@@ -1237,7 +1271,7 @@ class RosterTest(unittest.TestCase):
                 self.assertIn(token, opening, name)
             heading = re.search(r"^%s\. \*\*([^*]+)\*\*" % steps[0], loop, re.MULTILINE)
             self.assertIsNotNone(heading, name)
-            self.assertEqual(heading.group(1), "Seams." if name in CODE_BUILDERS else "Write", name)
+            self.assertEqual(heading.group(1), "Seams." if name in CODE_BUILDERS else "Change the docs", name)
 
     def test_a_resume_redoes_the_base_step_only_when_it_stopped_inside_it(self):
         # PR #280 review round 2: step 2 resets whatever HEAD holds (#273), and the opening sent only a resume with
