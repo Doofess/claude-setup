@@ -249,7 +249,9 @@ class RosterTest(unittest.TestCase):
             self.assertTrue(lead_section(heading).strip(), heading)
             self.assertNotIn("\n## %s\n" % heading, text, heading)
         self.assertNotIn("\n### Guards\n", text)
-        self.assertIn("\n## Agents\n", text)
+        # CLAUDE.md's Agents section holds the roster's intro and its table, none of the lead's bullets.
+        agents = text.split("\n## Agents\n", 1)[1].split("\n## ", 1)[0]
+        self.assertEqual([line for line in agents.splitlines() if line.startswith("- ")], [], agents)
         self.assertIn("`CLAUDE.md`", body.split("\n## ", 1)[0])  # the opening points at the table
         # A subagent gets a flow rule in its brief: no roster agent's body sends it to the lead's Flow.
         for name in ROSTER:
