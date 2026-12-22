@@ -1,6 +1,5 @@
 """The roster's hook scripts (.claude/hooks): each is fed the JSON Claude Code gives a hook on stdin.
 Exit 2 with a reason on stderr is a refusal (a guard) or feedback (the edit check); exit 0 lets the call through."""
-import importlib.util
 import io
 import json
 import os
@@ -12,19 +11,15 @@ import tempfile
 import unittest
 from unittest import mock
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
+from support import load
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOKS = os.path.join(ROOT, ".claude", "hooks")
 CHECK_EDIT = os.path.join(HOOKS, "check_edit.py")
 GIT_GUARD = os.path.join(HOOKS, "git_guard.py")
 NOTES_GUARD = os.path.join(HOOKS, "notes_guard.py")
 PR = "gh pr "  # joined below, so no line of this file holds a whole PR command
-
-
-def load(path, name):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 HOOK_TEMP = None  # the hooks' temp folder, the scouts' scratch root: a fresh folder that holds no checkout

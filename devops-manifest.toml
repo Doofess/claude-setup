@@ -318,7 +318,7 @@ status = "shipped"
 spec = "#500"
 area = "skill-writer"
 does = "tests/run.py runs the Python suite across a pool of worker processes sized to leave the PC usable, in a temp folder of its own, a whole run under the machine-wide lock."
-decided = "#91, #104, #281, #282, #345, #449, #461, #476, #487, #506"
+decided = "#91, #104, #281, #282, #345, #449, #461, #476, #487, #506, #507"
 
 [feature.superpowers-era]
 name = "Superpowers-era workflow"

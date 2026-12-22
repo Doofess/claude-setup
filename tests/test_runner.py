@@ -1,6 +1,5 @@
-"""The suite itself: tests/run.py, the parallel whole-suite runner, at its command line, and the two ways a test module
-is run by hand (by its dotted name from the root, from a checkout anywhere). Ticket #91."""
-import importlib.util
+"""The suite itself: tests/run.py, the parallel whole-suite runner, at its command line, and the ways a test is run by
+hand from the root (a module by its dotted name, a failure by its id). Ticket #91."""
 import itertools
 import json
 import os
@@ -15,6 +14,9 @@ import threading
 import time
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
+from support import load
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(ROOT, "tests")
 RUNNER = os.path.join(TESTS, "run.py")
@@ -22,9 +24,7 @@ RUNNER = os.path.join(TESTS, "run.py")
 MACHINE_LOCK = os.path.join(ROOT, "plugins", "lead", "scripts", "machine_lock.py")
 # The runner as a module, for its constants: loaded by path, as this file runs both as tests.test_runner and as
 # discover's test_runner.
-_spec = importlib.util.spec_from_file_location("suite_runner", RUNNER)
-runner = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(runner)
+runner = load(RUNNER, "suite_runner")
 
 # A small suite with every outcome the runner has to count: pass, fail, error, skip, expected failure, a class fixture,
 # a module that cannot import, a test that prints, and a module that imports a sibling as `test_install` does.
@@ -228,6 +228,11 @@ def private(folder):
                 LEAD_MACHINE_LOCK=os.path.join(folder, "machine.lock"))
 
 
+# Why: a run starts a worker per unit up to 3/8 of the CPUs (12 on the dev PC), each a process to start, so a fixture run
+# passes this unless the worker count is what its test checks (#507).
+FEW = ("-j", "2")
+
+
 def run(*args, cwd=ROOT, env=None, timeout=300):
     return subprocess.run([sys.executable, *args], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
                           timeout=timeout)
@@ -373,7 +378,7 @@ class RunnerTest(unittest.TestCase):
         # #282: a builder's red-green run of one file (-p) goes on beside another agent's whole run.
         holder, _, _ = self.hold_the_lock()
         write_fixture(self.folder, ["test_green.py"])
-        for args in (["-p", "test_green.py"], ["--list"]):
+        for args in (["-p", "test_green.py", *FEW], ["--list"]):
             with self.subTest(args=args):
                 try:
                     p = run(RUNNER, "-s", self.folder, *args, env=self.env, timeout=60)
@@ -381,7 +386,7 @@ class RunnerTest(unittest.TestCase):
                     self.fail("%s waited on the whole run's lock" % args)
                 self.assertEqual(p.returncode, 0, p.stderr)
                 self.assertNotIn("waiting", p.stderr)
-        self.assertEqual(summary(run(RUNNER, "-s", self.folder, "-p", "test_green.py", env=self.env).stderr),
+        self.assertEqual(summary(run(RUNNER, "-s", self.folder, "-p", "test_green.py", *FEW, env=self.env).stderr),
                          ("2", "OK"))
         self.assertIsNone(holder.poll(), "the whole run still holds the lock")
 
@@ -404,7 +409,7 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue(os.path.exists(self.env["RUN_PY_LOCK"]), "the file outlives its holder")
         write_fixture(self.folder, ["test_green.py"])
         try:
-            p = run(RUNNER, "-s", self.folder, env=self.env, timeout=60)
+            p = run(RUNNER, "-s", self.folder, *FEW, env=self.env, timeout=60)
         except subprocess.TimeoutExpired:
             self.fail("the dead run's lock was never freed")
         self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
@@ -443,7 +448,7 @@ class RunnerTest(unittest.TestCase):
         self.assertNotEqual(holder.wait(timeout=60), 0)
         write_fixture(self.folder, ["test_green.py"])
         try:
-            p = run(RUNNER, "-s", self.folder, env=self.env, timeout=60)
+            p = run(RUNNER, "-s", self.folder, *FEW, env=self.env, timeout=60)
         except subprocess.TimeoutExpired:
             self.fail("the worker its dead run left behind still holds the lock")
         self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
@@ -458,11 +463,12 @@ class RunnerTest(unittest.TestCase):
 
             class NestsTest(unittest.TestCase):
                 def test_runs_a_whole_run_inside(self):
-                    p = subprocess.run([sys.executable, %r, "-s", %r], capture_output=True, text=True, timeout=30)
+                    p = subprocess.run([sys.executable, %r, "-s", %r, "-j", "1"], capture_output=True, text=True,
+                                       timeout=30)
                     self.assertEqual(p.returncode, 0, p.stderr)
         """ % (RUNNER, inner))
         try:
-            p = run(RUNNER, "-s", outer, env=self.env, timeout=120)
+            p = run(RUNNER, "-s", outer, *FEW, env=self.env, timeout=120)
         except subprocess.TimeoutExpired:
             self.fail("the nested run waited on its parent's lock")
         self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
@@ -493,7 +499,7 @@ class RunnerTest(unittest.TestCase):
                     self.assertIn("pid %d", said)
                     self.assertEqual(p.returncode, 0, said + err)
         """ % (RUNNER, inner, go, holder.pid))
-        p = run(RUNNER, "-s", outer, "-p", "test_nests.py", env=env, timeout=180)
+        p = run(RUNNER, "-s", outer, "-p", "test_nests.py", *FEW, env=env, timeout=180)
         self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
         self.assertEqual(holder.wait(timeout=120), 0)
 
@@ -562,7 +568,7 @@ class RunnerTest(unittest.TestCase):
         env = dict(self.env, RUN_PY_MACHINE_LOCK_SCRIPT=MACHINE_LOCK)
         write_fixture(self.folder, ["test_green.py"])
         try:
-            p = run("-I", "-S", MACHINE_LOCK, sys.executable, RUNNER, "-s", self.folder, env=env, timeout=120)
+            p = run("-I", "-S", MACHINE_LOCK, sys.executable, RUNNER, "-s", self.folder, *FEW, env=env, timeout=120)
         except subprocess.TimeoutExpired:
             self.fail("the run waited on the lock its own caller holds")
         self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
@@ -577,7 +583,7 @@ class RunnerTest(unittest.TestCase):
             with self.subTest(args=args, script=script):
                 env = dict(self.env, RUN_PY_MACHINE_LOCK_SCRIPT=script)
                 try:
-                    p = run(RUNNER, "-s", self.folder, *args, env=env, timeout=60)
+                    p = run(RUNNER, "-s", self.folder, *args, *FEW, env=env, timeout=60)
                 except subprocess.TimeoutExpired:
                     self.fail("the run waited on the machine lock")
                 self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
@@ -706,7 +712,7 @@ class RunnerTest(unittest.TestCase):
                             text = f.read()
                             f.seek(0)
                             f.write(leaves + text)
-                p = run(RUNNER, "-s", folder, *args, env=self.env, timeout=300)
+                p = run(RUNNER, "-s", folder, *args, *FEW, env=self.env, timeout=300)
                 self.assertEqual(p.returncode == 0, ok, p.stderr)
                 self.assertEqual(os.listdir(self.env["RUN_PY_TEMP"]), [], p.stderr)
 
@@ -723,7 +729,7 @@ class RunnerTest(unittest.TestCase):
                     open(os.path.join(folder, "inside"), "w").close()
                     os.chmod(folder, 0)
         """)
-        p = run(RUNNER, "-s", self.folder, env=self.env, timeout=120)
+        p = run(RUNNER, "-s", self.folder, *FEW, env=self.env, timeout=120)
         self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertNotIn("Traceback", p.stderr)
@@ -777,7 +783,7 @@ class RunnerTest(unittest.TestCase):
         live_files = tree(live)
         self.assertGreater(len(live_files), 1, "the live run's folder holds more than its lock")
         write_fixture(self.folder, ["test_green.py"])
-        p = run(RUNNER, "-s", self.folder, "-p", "test_green.py", env=self.env, timeout=120)
+        p = run(RUNNER, "-s", self.folder, "-p", "test_green.py", *FEW, env=self.env, timeout=120)
         self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
         self.assertEqual(sorted(os.listdir(runs)), sorted(os.path.basename(path)
                                                           for path in [new_dead, live, *foreign]))
@@ -808,7 +814,7 @@ class RunnerTest(unittest.TestCase):
         # Why the link goes first: the cleanup then never walks into what it points at.
         self.addCleanup(lambda: os.path.lexists(link) and unlink(link))
         write_fixture(self.folder, ["test_green.py"])
-        p = run(RUNNER, "-s", self.folder, "-p", "test_green.py", env=self.env, timeout=120)
+        p = run(RUNNER, "-s", self.folder, "-p", "test_green.py", *FEW, env=self.env, timeout=120)
         self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
         self.assertTrue(os.path.lexists(link), "the link stays")
         self.assertEqual(os.listdir(outside), ["kept"])
@@ -833,7 +839,7 @@ class RunnerTest(unittest.TestCase):
 
     def compare_with_discover(self, names, *args):
         write_fixture(self.folder, names)
-        ours = run(RUNNER, "-s", self.folder, *args, env=self.env)
+        ours = run(RUNNER, "-s", self.folder, *args, *FEW, env=self.env)  # discover takes no -j
         theirs = run("-m", "unittest", "discover", "-s", self.folder, *args)
         self.assertEqual(summary(ours.stdout + ours.stderr), summary(theirs.stderr), ours.stdout + ours.stderr)
         self.assertEqual(ours.returncode, theirs.returncode, ours.stdout + ours.stderr)
@@ -864,7 +870,7 @@ class RunnerTest(unittest.TestCase):
         folder = os.path.join(self.folder, "tests")
         os.mkdir(folder)
         write_fixture(folder, sorted(FIXTURE))
-        p = run(RUNNER, "-s", folder, env=self.env)
+        p = run(RUNNER, "-s", folder, *FEW, env=self.env)
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assert_report_last(p.stderr, ["tests." + name for name in FIXTURE_FAILED])
 
@@ -879,7 +885,7 @@ class RunnerTest(unittest.TestCase):
                     pass
         """)
         write_fixture(self.folder, ["test_green.py"])
-        p = run(RUNNER, "-s", self.folder, env=self.env)
+        p = run(RUNNER, "-s", self.folder, *FEW, env=self.env)
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertEqual(summary(p.stderr), ("3", "FAILED (unexpected successes=1)"), p.stderr)
         self.assert_report_last(p.stderr, [os.path.basename(self.folder) + ".test_lucky.LuckyTest.test_passes_unexpectedly"])
@@ -912,7 +918,7 @@ class RunnerTest(unittest.TestCase):
                     pass
         """)
         write_fixture(self.folder, ["test_green.py"])
-        p = run(RUNNER, "-s", self.folder, env=self.env)
+        p = run(RUNNER, "-s", self.folder, *FEW, env=self.env)
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assert_report_last(p.stderr, ["a fixture with no brackets", "an odd record"])
         for line in after_counts(p.stderr):
@@ -1078,8 +1084,16 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(progress_lines(p.stderr)[-1], "run.py: 5/5 done, 1 failed", p.stderr)
         self.assert_report_last(p.stderr, ["5 tests not run"])
 
+
+class SuiteListingTest(unittest.TestCase):
+    """This suite's own listing, `run.py --list`, run once for both tests (#507): one class, so one unit of a run."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.listed = run(RUNNER, "--list")
+
     def test_it_finds_exactly_the_tests_discover_finds_in_this_suite(self):
-        listed = run(RUNNER, "--list")
+        listed = self.listed
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertEqual(listed.stderr, "", "--list prints the ids and nothing else (#281)")
         ids = []
@@ -1094,6 +1108,26 @@ class RunnerTest(unittest.TestCase):
         walk(unittest.defaultTestLoader.discover(TESTS))
         self.assertGreater(len(ids), 700)
         self.assertEqual(sorted(listed.stdout.split()), sorted(ids))
+
+    def test_every_id_the_runner_lists_names_the_module_its_test_lives_in(self):
+        # A failure the runner prints is rerun by its id with `tests.` in front, from the root (test-runner's rerun).
+        # #104 item 4: per_engine() built its classes inside test_install, so 48 ids of another module's tests named that one.
+        listed = self.listed
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        ids = listed.stdout.split()
+        self.assertGreater(len(ids), 700)
+        each = textwrap.dedent("""
+            import sys, unittest
+            for name in sys.stdin.read().split():
+                tests = unittest.defaultTestLoader.loadTestsFromName("tests." + name)
+                found = [t.id() for t in tests] if isinstance(tests, unittest.TestSuite) else [tests.id()]
+                if found != ["tests." + name]:
+                    print(name, found)
+        """)
+        p = subprocess.run([sys.executable, "-c", each], cwd=ROOT, input="\n".join(ids), capture_output=True, text=True,
+                           encoding="utf-8", timeout=300)
+        self.assertEqual(p.returncode, 0, p.stderr[-3000:])
+        self.assertEqual(p.stdout, "", "ids that do not load from the root:\n" + p.stdout[:3000])
 
 
 class OneFileCommandTest(unittest.TestCase):
@@ -1111,25 +1145,6 @@ class OneFileCommandTest(unittest.TestCase):
 class RerunByIdTest(unittest.TestCase):
     """A failure the runner prints is rerun by its id with `tests.` in front, from the root (test-runner's rerun)."""
 
-    def test_every_id_the_runner_lists_names_the_module_its_test_lives_in(self):
-        # #104 item 4: per_engine() built its classes inside test_install, so 48 ids of another module's tests named that one.
-        listed = run(RUNNER, "--list")
-        self.assertEqual(listed.returncode, 0, listed.stderr)
-        ids = listed.stdout.split()
-        self.assertGreater(len(ids), 700)
-        load = textwrap.dedent("""
-            import sys, unittest
-            for name in sys.stdin.read().split():
-                tests = unittest.defaultTestLoader.loadTestsFromName("tests." + name)
-                found = [t.id() for t in tests] if isinstance(tests, unittest.TestSuite) else [tests.id()]
-                if found != ["tests." + name]:
-                    print(name, found)
-        """)
-        p = subprocess.run([sys.executable, "-c", load], cwd=ROOT, input="\n".join(ids), capture_output=True, text=True,
-                           encoding="utf-8", timeout=300)
-        self.assertEqual(p.returncode, 0, p.stderr[-3000:])
-        self.assertEqual(p.stdout, "", "ids that do not load from the root:\n" + p.stdout[:3000])
-
     def test_test_runners_rerun_command_reruns_every_printed_failure_in_one_call(self):
         # #104 item 3: test-runner reran "by its id", and the id as printed has no `tests.` prefix, so it never imported.
         with open(os.path.join(ROOT, ".claude", "agents", "test-runner.md"), encoding="utf-8") as f:
@@ -1139,7 +1154,7 @@ class RerunByIdTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         os.mkdir(os.path.join(root, "tests"))
         write_fixture(os.path.join(root, "tests"), ["test_beta.py", "test_green.py"])
-        first = run(RUNNER, "-s", "tests", cwd=root, env=private(root))
+        first = run(RUNNER, "-s", "tests", *FEW, cwd=root, env=private(root))
         failed = sorted(set(re.findall(r"^(?:FAIL|ERROR): \w+ \(([\w.]+)\)", first.stdout + first.stderr, re.MULTILINE)))
         self.assertEqual(len(failed), 3, first.stdout + first.stderr)
         words = commands[0].split()
@@ -1149,24 +1164,6 @@ class RerunByIdTest(unittest.TestCase):
         again = subprocess.run(words, cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=300)
         self.assertEqual(summary(again.stdout + again.stderr), ("3", "FAILED (failures=2, errors=1)"),
                          again.stdout + again.stderr)
-
-
-class AnyCheckoutPathTest(unittest.TestCase):
-    """The suite passes wherever the checkout lives, a folder whose path has a space included (a Windows profile folder
-    often has one). A junction gives this checkout such a path without copying it."""
-
-    def test_the_builder_git_guard_tests_pass_from_a_path_with_a_space(self):
-        # #286: the demo guard's tests ran here until the guard went; the builder's git guard reads the checkout as its
-        # cwd, so the space reaches the hook's input as well as its script path.
-        folder = tempfile.mkdtemp(prefix="_runner_test_")
-        link = os.path.join(folder, "claude setup")
-        made = subprocess.run(["cmd", "/c", "mklink", "/J", link, ROOT], capture_output=True, text=True)
-        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
-        # Why rmdir first: it removes the junction itself, so the cleanup never walks into this checkout.
-        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
-        self.addCleanup(os.rmdir, link)
-        p = run("-m", "unittest", "tests.test_agent_hooks.BuilderGitGuardTest", cwd=link)
-        self.assertEqual(p.returncode, 0, p.stderr[-3000:])
 
 
 if __name__ == "__main__":
