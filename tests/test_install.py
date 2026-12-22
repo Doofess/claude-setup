@@ -6050,6 +6050,11 @@ class CheckModeTest(unittest.TestCase):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
+        # #494: Claude Code's own file, without the key that turns the language-server recommendation off. Not among
+        # the seeded files: the claude CLI that -Check runs (claude --version) writes it itself, on this home.
+        claude_json = os.path.join(home, ".claude.json")
+        with open(claude_json, "w", encoding="utf-8") as f:
+            f.write('{\n  "numStartups": 1\n}\n')
         env = dict(os.environ, USERPROFILE=home, HOME=home, LOCALAPPDATA=local, APPDATA=roaming)
         for name in ("OneDrive", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CONFIG_DIR", "LEAD_MACHINE_LOCK_HELD"):
             env.pop(name, None)
@@ -6058,6 +6063,8 @@ class CheckModeTest(unittest.TestCase):
         doc = json.loads(r.stdout)
         names = [row["name"] for row in doc["rows"]]
         self.assertIn("Claude Code settings", names)
+        lsp = [(row["status"], row["actual"]) for row in doc["rows"] if row["name"] == "LSP recommendation"]
+        self.assertEqual(lsp, [("FAIL", "no lspRecommendationDisabled")])
         for name in InstallerTest.DROPPED_ROWS:
             self.assertNotIn(name, names)
             self.assertFalse([f for f in doc["failures"] if name in f], name)
@@ -6070,6 +6077,8 @@ class CheckModeTest(unittest.TestCase):
         for path, text in seeded.items():   # -Check writes nothing, the state file included
             with open(path, encoding="utf-8") as f:
                 self.assertEqual(f.read(), text)
+        with open(claude_json, encoding="utf-8") as f:   # nor the key, which only a full run sets
+            self.assertNotIn("lspRecommendationDisabled", json.load(f))
         return names
 
     def test_check_skips_the_install_steps(self):
@@ -6841,6 +6850,145 @@ class RetiredResetKeysBase(ScratchFunctionsBase):
 
 
 per_engine(RetiredResetKeysBase, globals())
+
+
+class LspRecommendationBase(ScratchFunctionsBase):
+    """#494: a full install turns Claude Code's language-server plugin recommendation off for the whole PC, with
+    lspRecommendationDisabled true in ~/.claude.json, Claude Code's own live file: only that key changes, the rest of
+    the file keeps its bytes, the write replaces the file whole, and a file that is not a JSON object is refused and
+    left as it is. The `LSP recommendation` row reads the file and writes nothing."""
+
+    FUNCTIONS = ("Read-Utf8", "Test-IsObject", "Test-IsArray", "ConvertTo-ExactObject", "ConvertFrom-JToken",
+                 "ConvertFrom-JsonExact", "Get-ExactProperties", "Get-ExactProperty", "Find-JsonTopKeys",
+                 "Write-FileReplacing", "Get-LspRecommendationState", "Set-LspRecommendationOff",
+                 "Get-LspRecommendationRow")
+    # As Claude Code writes it (JSON.stringify with an indent of 2), with a project path that is not ASCII.
+    CONFIG = ('{\n  "numStartups": 12,\n  "projects": {\n    "C:/dev/caf\u00e9": {\n      "allowedTools": [],\n'
+              '      "lspRecommendationDisabled": false\n    }\n  },\n  "lspRecommendationIgnoredCount": 3\n}\n')
+    LINE = '  "lspRecommendationDisabled": true,'
+
+    def put(self, data):
+        """A ~/.claude.json holding exactly these bytes, alone in a fresh folder."""
+        path = self.scratch(".claude.json")
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def install(self, path, code_page=None):
+        return self.run_fn(self.FUNCTIONS, "Set-LspRecommendationOff $in.path", code_page=code_page, path=path)
+
+    def row(self, path):
+        return self.run_fn(self.FUNCTIONS, "Get-LspRecommendationRow $in.path", path=path)
+
+    def bytes_of(self, path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def test_a_missing_key_is_added_and_every_other_byte_stays(self):
+        for nl in ("\n", "\r\n"):
+            with self.subTest(newline=repr(nl)):
+                before = self.CONFIG.replace("\n", nl).encode("utf-8")
+                path = self.put(before)
+                self.assertEqual(self.install(path, code_page=437)["Action"], "set")
+                after = self.bytes_of(path)
+                # The key's own line, as the file's first key, in the file's indent and newline; nothing else moves.
+                head = ("{" + nl).encode()
+                self.assertEqual(after, before.replace(head, head + (self.LINE + nl).encode(), 1))
+                self.assertEqual(json.loads(after), dict(json.loads(before), lspRecommendationDisabled=True))
+                self.assertEqual(os.listdir(os.path.dirname(path)), [".claude.json"])   # no temp file left
+
+    def test_a_second_run_writes_nothing(self):
+        path = self.put(self.CONFIG.encode("utf-8"))
+        self.install(path)
+        first = snapshot(os.path.dirname(path))
+        self.assertEqual(self.install(path)["Action"], "same")
+        self.assertEqual(snapshot(os.path.dirname(path)), first)
+
+    def test_a_value_that_is_not_true_becomes_true(self):
+        for value in ("false", "null", '"yes"', "0", "{}"):
+            with self.subTest(value=value):
+                before = '{"a": 1, "lspRecommendationDisabled": %s, "b": [2]}' % value
+                path = self.put(before.encode())
+                self.assertEqual(self.install(path)["Action"], "set")
+                self.assertEqual(self.bytes_of(path), b'{"a": 1, "lspRecommendationDisabled": true, "b": [2]}')
+
+    def test_an_empty_object_gets_the_key(self):
+        path = self.put(b"{}")
+        self.assertEqual(self.install(path)["Action"], "set")
+        self.assertEqual(json.loads(self.bytes_of(path)), {"lspRecommendationDisabled": True})
+
+    def test_a_key_in_another_case_is_not_the_key_and_stays(self):
+        # Claude Code's config keys are case-sensitive: LspRecommendationDisabled turns nothing off.
+        path = self.put(b'{"LspRecommendationDisabled": false}')
+        self.assertEqual(self.install(path)["Action"], "set")
+        self.assertEqual(json.loads(self.bytes_of(path)),
+                         {"lspRecommendationDisabled": True, "LspRecommendationDisabled": False})
+
+    def test_a_byte_order_mark_stays(self):
+        before = b"\xef\xbb\xbf" + self.CONFIG.encode("utf-8")
+        path = self.put(before)
+        self.install(path)
+        self.assertEqual(self.bytes_of(path), before.replace(b"{\n", ("{\n" + self.LINE + "\n").encode(), 1))
+
+    def test_a_file_that_is_not_a_json_object_is_refused_and_left_as_it_is(self):
+        for text in ('{"numStartups": 1', "", " \n", "[]", '"x"', "{} {}"):
+            with self.subTest(text=text):
+                path = self.put(text.encode())
+                before = snapshot(os.path.dirname(path))
+                out = self.install(path)
+                self.assertEqual(out["Action"], "refused")
+                self.assertEqual(snapshot(os.path.dirname(path)), before)
+                row = self.row(path)
+                self.assertEqual(row["Status"], "FAIL")
+                self.assertTrue(row["Actual"].startswith("unreadable: "), row)
+
+    def test_a_missing_file_is_not_made(self):
+        # Claude Code makes its own file on its first run, which the manual puts before the install.
+        path = self.scratch(".claude.json")
+        self.assertEqual(self.install(path)["Action"], "missing")
+        self.assertFalse(os.path.exists(path))
+        row = self.row(path)
+        self.assertEqual(row["Status"], "FAIL")
+        self.assertIn("run claude once", row["Actual"])
+
+    def test_a_file_windows_will_not_replace_is_left_as_it_is_with_no_temp_file(self):
+        path = self.put(b'{"a": 1}')
+        os.chmod(path, 0o444)
+        self.addCleanup(os.chmod, path, 0o666)
+        out = self.install(path)
+        self.assertEqual(out["Action"], "failed")
+        self.assertTrue(out["Detail"], out)
+        self.assertEqual(self.bytes_of(path), b'{"a": 1}')
+        self.assertEqual(os.listdir(os.path.dirname(path)), [".claude.json"])
+
+    def test_the_row_is_ok_only_when_the_key_is_true_and_reads_only(self):
+        cases = (('{"lspRecommendationDisabled": true}', "ok", "lspRecommendationDisabled true"),
+                 ('{"a": 1}', "FAIL", "no lspRecommendationDisabled"),
+                 ('{"lspRecommendationDisabled": false}', "FAIL", "lspRecommendationDisabled false"),
+                 ('{"LspRecommendationDisabled": true}', "FAIL", "no lspRecommendationDisabled"))
+        for text, status, actual in cases:
+            with self.subTest(text=text):
+                path = self.put(text.encode())
+                before = snapshot(os.path.dirname(path))
+                row = self.row(path)
+                self.assertEqual((row["Name"], row["Status"], row["Actual"]), ("LSP recommendation", status, actual))
+                self.assertEqual(row["Expected"], "lspRecommendationDisabled true in ~/.claude.json")
+                self.assertEqual(snapshot(os.path.dirname(path)), before)
+
+
+per_engine(LspRecommendationBase, globals())
+
+
+class LspRecommendationStaticTest(unittest.TestCase):
+    def test_a_full_run_sets_it_after_the_backup_and_every_run_shows_its_row(self):
+        # #494: step 1 backs ~/.claude.json up first; -Check only reads it (CheckModeTest runs it on a scratch PC).
+        text = read("install.ps1")
+        block = text[text.index(INSTALL_BLOCK):text.index("# 11. Verify")]
+        self.assertEqual(re.findall(r"Set-LspRecommendationOff (\S+)", block), ["$claudeJson"])
+        self.assertLess(block.index("Backup-ClaudeConfig $claudeDir $claudeJson $backup"),
+                        block.index("Set-LspRecommendationOff $claudeJson"))
+        self.assertNotIn("Set-LspRecommendationOff", verify_tail())
+        self.assertEqual(re.findall(r"Get-LspRecommendationRow (\S+)", verify_tail()), ["$claudeJson"])
 
 
 class NewPcBase(ScratchFunctionsBase):
@@ -8774,11 +8922,13 @@ class OneDriveSyncStaticTest(unittest.TestCase):
         labels = re.findall(r"(?m)^ {0,2}# (\d+[a-z]?)\. ", text[text.index(INSTALL_BLOCK):])
         # 6b, the no-Nerd-Font switch, went with #337; 10e, the mod from its marketplace, came with #336 and went with
         # #418, which left 6 a step that says there is none, so the numbers stay.
-        self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "4c", "5", "6", "7", "8", "9", "10",
+        # 4d, the language-server recommendation in ~/.claude.json, came with #494.
+        self.assertEqual(labels, ["1", "2", "3", "3b", "3c", "3d", "4", "4b", "4c", "4d", "5", "6", "7", "8", "9", "10",
                                   "10b", "10c", "10d", "11"])
         block = text[text.index(INSTALL_BLOCK):]
         for label, words in (("2", "No reset step"), ("4", "Merge settings.json"), ("4b", "The OneDrive sync"), ("4c", "The designer"),
-                             ("5", "The visual setup"), ("6", "No font step"), ("11", "Verify")):
+                             ("4d", "The language-server plugin recommendation"), ("5", "The visual setup"),
+                             ("6", "No font step"), ("11", "Verify")):
             self.assertIn("# %s. %s" % (label, words), block)
         help4 = text[text.index("\n  4. "):text.index("\n  5. ")]
         help5 = text[text.index("\n  5. "):text.index("\n  6. ")]

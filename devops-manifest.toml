@@ -577,6 +577,14 @@ does = "Installs the linter the builders' edit check runs when missing: ruff thr
 needs = ["feature:lint-pins", "winget"]
 decided = "#75, #80, #220, #489"
 
+[feature.installer-lsp-recommendation-off]
+name = "Installer language-server recommendation off"
+status = "shipped"
+area = "installer-dev"
+does = "Every full run turns Claude Code's language-server plugin recommendation off for the whole PC: lspRecommendationDisabled true in ~/.claude.json (a key of Claude Code's own config file, not a settings key), the key's value replaced or the key added as the file's first, every other byte kept, the new text written to a new file that replaces the old in one step, after step 1's backup; a run that finds it true writes nothing, and a file that is missing, empty or not a JSON object is left as it is. The `LSP recommendation` row is ok only while the key is true; -Check only reads."
+needs = ["feature:installer-backup"]
+decided = "#494 (the owner's decision of 2026-12-22)"
+
 [feature.installer-matt-plugin]
 name = "Installer Matt Pocock's plugin"
 status = "shipped"

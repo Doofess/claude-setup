@@ -43,7 +43,10 @@
      and runs claude --agent <name> --settings <that file> [--plugin-dir .claude\plugin when there] --plugin-dir
      <step 3's lead plugin copy> --name <name>-lead-<a first word @x's x, else 4 random hex> with the other arguments
      typed after it; none, several, a missing agent file, a worktree, a typed --agent, --settings, --plugin-dir, --name
-     or -n, or an @ name of anything but lowercase letters, digits and hyphens stops it with one line
+     or -n, or an @ name of anything but lowercase letters, digits and hyphens stops it with one line. Then turns the
+     language-server plugin recommendation off for the whole PC (#494): lspRecommendationDisabled true in
+     ~/.claude.json, that one key changed and the rest of the file kept, written to a new file that replaces it; a file
+     that is missing or not a JSON object is left as it is, and its row fails
   5. Removes the retired visual setup (custom theme, status line, readable-session mod, keybinding, Windows Terminal
      Readable scheme) from the machine, then the retired status bar: our statusLine (statusbar.py, --labels or not),
      ~/.claude/statusbar.py and ~/.claude/statusbar-overflow (both in step 1's backup). Another app's status line stays
@@ -78,8 +81,8 @@
      the installer neither installs nor updates it. Step 4 still takes the clone's mod folder, each worktree's and an
      older clone's out of env.CLAUDE_CODE_PLUGIN_DIRS, where a folder of the same plugin name would win over the copy
      the user installed; the PC's other entries stay
- 11. Prints the `Same experience` table (the settings file, status line (none of ours; another app's reads kept), Opus
-     5.5's auto-compact window, tool versions and the native Claude Code install, the global rules file,
+ 11. Prints the `Same experience` table (the settings file, the language-server recommendation, status line (none
+     of ours; another app's reads kept), Opus 5.5's auto-compact window, tool versions and the native Claude Code install, the global rules file,
      the saved workflows, the agent-wiki clone, this clone's and the wiki's commit identities, the pre-merge gate
      script, no retired skill folder or agent file, the two plugin copies, ruff, Matt Pocock's plugin
      installed and on at user scope, the designer's tools and the newest Photoshop ProgID, the designer's
@@ -954,6 +957,131 @@ function Backup-ClaudeConfig([string]$claudeDir, [string]$claudeJson, [string]$b
     if (Test-Path -LiteralPath $p) { New-Item -ItemType Directory -Force (Join-Path $backup 'plugins') | Out-Null; Copy-Item -LiteralPath $p (Join-Path $backup 'plugins') }
   }
   if (Test-Path -LiteralPath $claudeJson) { Copy-Item -LiteralPath $claudeJson (Join-Path $backup 'claude.json') }
+}
+
+# ---- ~/.claude.json: the language-server plugin recommendation, off for the whole PC (#494) ----
+# Claude Code's own config file, which every running session writes. lspRecommendationDisabled is a key of this file,
+# not a settings key (Doofess/better-tui#5; agent-wiki shared/notes/claude-code/2026-12-21-ci-for-the-mod-and-
+# typescript-lsp-2.1.353.md): the recommendation once installed typescript-lsp at user scope by itself, and a lead that
+# wants a language server turns its plugin on in its own settings file (the owner's decision of 2026-12-22). So the
+# install changes that one key as text, and nothing else in the file: only once a parser has read the file as a JSON
+# object, replacing the file whole (Write-FileReplacing), and never creating it, as Claude Code makes it on its first run.
+
+# Each top-level key of $t named $key in the same case (Claude Code's keys are case-sensitive), as { KeyStart;
+# ValueStart; ValueEnd } (ValueEnd exclusive), in file order. Only for text a parser read as a JSON object: one regex
+# finds its strings and brackets, as the file runs to hundreds of KB, too long to walk a character at a time.
+function Find-JsonTopKeys([string]$t, [string]$key) {
+  $tokens = [regex]::Matches($t, '"(?:[^"\\]|\\.)*"|[{}\[\]:,]')
+  $depth = 0; $cur = $null
+  $out = New-Object System.Collections.ArrayList
+  for ($n = 0; $n -lt $tokens.Count; $n++) {
+    $m = $tokens[$n]; $v = $m.Value
+    if ($depth -eq 1) {
+      if ($cur -and ($v -eq ',' -or $v -eq '}')) {   # the end of the key's value
+        $e = $m.Index
+        while ($e -gt $cur.ValueStart -and [char]::IsWhiteSpace($t[$e - 1])) { $e-- }
+        $cur.ValueEnd = $e; [void]$out.Add($cur); $cur = $null
+      } elseif ($v[0] -eq '"' -and $n + 1 -lt $tokens.Count -and $tokens[$n + 1].Value -eq ':' -and $v.Substring(1, $v.Length - 2) -ceq $key) {
+        $s = $tokens[$n + 1].Index + 1
+        while ($s -lt $t.Length -and [char]::IsWhiteSpace($t[$s])) { $s++ }
+        $cur = [pscustomobject]@{ KeyStart = $m.Index; ValueStart = $s; ValueEnd = -1 }
+      }
+    }
+    if ($v -eq '{' -or $v -eq '[') { $depth++ } elseif ($v -eq '}' -or $v -eq ']') { $depth-- }
+  }
+  return $out.ToArray()   # one at a time: callers wrap it in @()
+}
+
+# Writes $text (UTF-8, with a byte order mark when $bom) to a new file beside $path, then puts it in $path's place in
+# one step ([IO.File]::Replace, which keeps $path's attributes and permissions), so a program reading $path meanwhile
+# finds the old file or the new one, never half of one. The new file goes, whatever happens.
+function Write-FileReplacing([string]$path, [string]$text, [bool]$bom) {
+  $tmp = Join-Path (Split-Path -Parent $path) ((Split-Path -Leaf $path) + '.claude-setup-' + [guid]::NewGuid().ToString('N') + '.tmp')
+  try {
+    [IO.File]::WriteAllText($tmp, $text, (New-Object Text.UTF8Encoding $bom))
+    [IO.File]::Replace($tmp, $path, [NullString]::Value)   # no backup file: $null would reach .NET as ''
+  } finally {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+  }
+}
+
+# The recommendation as ~/.claude.json ($path) sets it: State disabled (lspRecommendationDisabled is true), enabled
+# (missing, or another value), missing (no file) or unreadable (empty, not JSON, not a JSON object); Detail says which,
+# and Text and Bom hold the file as read, for Set-LspRecommendationOff. Reads only.
+function Get-LspRecommendationState([string]$path) {
+  $key = 'lspRecommendationDisabled'
+  $r = [pscustomobject]@{ State = 'missing'; Detail = ''; Text = ''; Bom = $false }
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $r }
+  $r.State = 'unreadable'
+  try {
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $r.Bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+    $skip = if ($r.Bom) { 3 } else { 0 }
+    $r.Text = [Text.Encoding]::UTF8.GetString($bytes, $skip, $bytes.Length - $skip)
+    # Only JSON's whitespace (space, tab, CR, LF), as Read-SettingsForMerge reads blank.
+    if (-not $r.Text.Trim([char[]](32, 9, 13, 10))) { $r.Detail = 'the file is empty'; return $r }
+    $o = ConvertFrom-JsonExact $r.Text
+  } catch {
+    $e = $_.Exception
+    while ($e.InnerException) { $e = $e.InnerException }
+    $r.Detail = $e.Message
+    return $r
+  }
+  if (-not (Test-IsObject $o)) { $r.Detail = 'not a JSON object'; return $r }
+  $p = Get-ExactProperty $o $key
+  if ($p -and $p.Value -is [bool] -and $p.Value) { $r.State = 'disabled'; $r.Detail = "$key true"; return $r }
+  $r.State = 'enabled'
+  if (-not $p) { $r.Detail = "no $key"; return $r }
+  $k = @(Find-JsonTopKeys $r.Text $key)[-1]   # the last, as Claude Code reads a key written twice
+  $r.Detail = "$key " + $r.Text.Substring($k.ValueStart, $k.ValueEnd - $k.ValueStart)
+  return $r
+}
+
+# Sets lspRecommendationDisabled to true in ~/.claude.json ($path): the value of each such top-level key replaced, or the
+# key added as the object's first, in the indent and newline of the key after it; every other byte stays, a byte order
+# mark included. Action: set, same (already true: nothing is written), missing (no file: none is made), refused (the
+# file is not a JSON object: left as it is) or failed (Detail: why; left as it is). Just before the write the file is
+# read again, and a change a running session made since starts the edit over, up to three times.
+function Set-LspRecommendationOff([string]$path) {
+  $key = 'lspRecommendationDisabled'
+  for ($try = 0; $try -lt 3; $try++) {
+    $s = Get-LspRecommendationState $path
+    if ($s.State -eq 'missing') { return [pscustomobject]@{ Action = 'missing'; Detail = '' } }
+    if ($s.State -eq 'unreadable') { return [pscustomobject]@{ Action = 'refused'; Detail = $s.Detail } }
+    if ($s.State -eq 'disabled') { return [pscustomobject]@{ Action = 'same'; Detail = '' } }
+    $t = $s.Text
+    $found = @(Find-JsonTopKeys $t $key)
+    if ($found.Count) {
+      for ($i = $found.Count - 1; $i -ge 0; $i--) { $t = $t.Substring(0, $found[$i].ValueStart) + 'true' + $t.Substring($found[$i].ValueEnd) }
+    } else {
+      $open = $t.IndexOf('{')   # the root's: a JSON object's text starts with it, after whitespace
+      $j = $open + 1
+      while ($j -lt $t.Length -and [char]::IsWhiteSpace($t[$j])) { $j++ }
+      if ($t[$j] -eq '}') { $t = $t.Insert($open + 1, '"' + $key + '": true') }
+      else { $t = $t.Insert($j, '"' + $key + '": true,' + $t.Substring($open + 1, $j - $open - 1)) }
+    }
+    try {
+      $p = Get-ExactProperty (ConvertFrom-JsonExact $t) $key
+      if (-not ($p -and $p.Value -is [bool] -and $p.Value)) { return [pscustomobject]@{ Action = 'failed'; Detail = "the edit did not set $key" } }
+      $now = Get-LspRecommendationState $path
+      if ($now.Text -cne $s.Text -or $now.Bom -ne $s.Bom) { continue }   # a session wrote it meanwhile
+      Write-FileReplacing $path $t $s.Bom
+    } catch {
+      return [pscustomobject]@{ Action = 'failed'; Detail = $_.Exception.Message }
+    }
+    return [pscustomobject]@{ Action = 'set'; Detail = '' }
+  }
+  return [pscustomobject]@{ Action = 'failed'; Detail = 'the file changed on each of three tries' }
+}
+
+# The `LSP recommendation` row: ok only while ~/.claude.json ($path) holds lspRecommendationDisabled true. Reads only.
+function Get-LspRecommendationRow([string]$path) {
+  $s = Get-LspRecommendationState $path
+  $actual = $s.Detail
+  if ($s.State -eq 'missing') { $actual = "no ${path}: run claude once, then the install again" }
+  elseif ($s.State -eq 'unreadable') { $actual = "unreadable: $($s.Detail)" }
+  $status = if ($s.State -eq 'disabled') { 'ok' } else { 'FAIL' }
+  [pscustomobject]@{ Name = 'LSP recommendation'; Expected = 'lspRecommendationDisabled true in ~/.claude.json'; Actual = $actual; Status = $status }
 }
 
 # ---- The state file and the marketplaces ----
@@ -4687,6 +4815,19 @@ if (-not $Check) {
     elseif (-not $syncDir) { Write-Color '    no OneDrive here (OneDrive is unset): no taste-notes folder' 228 }
   } catch { Write-Color "    taste notes folder: $($_.Exception.Message)" 203 }
 
+  # 4d. The language-server plugin recommendation, off for the whole PC (#494): lspRecommendationDisabled true in
+  # ~/.claude.json, which step 1 backed up, that one key changed (Set-LspRecommendationOff). A file that is missing or
+  # not a JSON object is left as it is. A failure is the `LSP recommendation` row's.
+  Write-Step 'Language-server recommendation (~/.claude.json)'
+  try { $lsp = Set-LspRecommendationOff $claudeJson } catch { $lsp = [pscustomobject]@{ Action = 'failed'; Detail = $_.Exception.Message } }
+  switch ($lsp.Action) {
+    'set' { Write-Host "    set lspRecommendationDisabled to true in $claudeJson (a copy is in $backup)" }
+    'same' { Write-Color '    already off' 244 }
+    'missing' { Write-Color "    no ${claudeJson}: run claude once, then the install again" 203 }
+    'refused' { Write-Color "    $claudeJson is not a JSON object ($($lsp.Detail)), so it is left as it is" 203 }
+    default { Write-Color "    could not write ${claudeJson}: $($lsp.Detail); left as it is" 203 }
+  }
+
   # 5. The visual setup (theme, status line, readable-session mod, Windows Terminal Readable scheme) is retired, and
   # so is statusbar.py (#324): the better-tui mod draws the bar (Remove-RetiredStatusBar; another app's status line
   # stays, and so does the file while that app's command still runs it). The settings merge keeps machine keys the repo
@@ -4982,6 +5123,8 @@ function Add-SameRow([string]$name, [string]$expected, [string]$actual, [bool]$o
 }
 $wtLook = if (@($wtSettings).Count -gt 0) { Read-TerminalLook @($wtSettings)[0] } else { $null }
 Add-SameRow 'Claude Code settings' '~/.claude/settings.json, a JSON object' $settingsRead.State ($settingsRead.State -eq 'ok')
+# The language-server plugin recommendation, off (#494): it once installed typescript-lsp at user scope by itself.
+try { $sameRows += Get-LspRecommendationRow $claudeJson } catch { Add-SameRow 'LSP recommendation' 'lspRecommendationDisabled true in ~/.claude.json' "unreadable: $($_.Exception.Message)" $false }
 $slRow = Get-StatusLineRow $installed
 Add-SameRow 'Status line command' $slRow.Expected $slRow.Actual $slRow.Ok $slRow.Kept
 $windowRow = Get-AutoCompactRow $installed $template ([string]$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)

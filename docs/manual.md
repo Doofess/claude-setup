@@ -442,6 +442,14 @@ also:
   `custom:clear`: then it stays, so the theme keeps its file, and the run says so. Every theme stays as the PC has it,
   one an earlier install set included, and `-Check` has no theme row;
 
+- turns Claude Code's language-server plugin recommendation off for the whole PC (#494): it sets
+  `lspRecommendationDisabled` to `true` in `~/.claude.json`, Claude Code's own config file (a key of that file, not a
+  settings key). The recommendation once installed `typescript-lsp` at user scope by itself; a lead that wants a
+  language server turns its plugin on in its own settings file. Only that key changes: its value becomes `true`, or it
+  is added as the file's first key, and every other byte stays. The new text goes to a new file that then replaces
+  `~/.claude.json` in one step, after the run's backup has copied it, and a run that finds the key `true` writes
+  nothing. A file that is missing (run `claude` once first), empty or not a JSON object is left as it is, and the
+  `LSP recommendation` row, `ok` only while the key is `true`, fails;
 - writes `global/CLAUDE.md` as `~/.claude/CLAUDE.md` when that file is missing or differs, the file it replaces into the
   run's backup;
 - copies each saved workflow, `workflows/*.js`, into `~/.claude/workflows/` when it is missing or differs: Claude Code
@@ -836,7 +844,8 @@ git -C C:/dev/claude-setup pull && pwsh -NoProfile -File C:/dev/claude-setup/ins
 | `terminal/vscode-retired.json` | not copied; each of its Campbell terminal colours that an older install set in VS Code's user `settings.json` is taken back while it still holds that value. No font is set in Windows Terminal or VS Code since #418 (see [`terminal/README.md`](../terminal/README.md)) |
 | none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing, and ImageMagick 7 upgraded in place when winget has a newer one |
 
-Not versioned on purpose: `~/.claude.json` (login state, which the installer only backs up), `.credentials.json`,
+Not versioned on purpose: `~/.claude.json` (login state, which the installer backs up and in which it sets one key,
+`lspRecommendationDisabled`), `.credentials.json`,
 `history.jsonl`. Synced plugins, synced skills and claude.ai connectors follow the account. The template keeps the synced
 plugins and skills and the connectors out of Claude Code sessions (see
 [User level vs project level](#user-level-vs-project-level)).
