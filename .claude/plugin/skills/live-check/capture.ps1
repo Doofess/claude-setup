@@ -9,6 +9,18 @@ param([Parameter(Mandatory)][string]$Out, [int]$Columns = 120, [int]$Rows = 30, 
 # Starts a demo claude.exe in its own Windows Terminal window, captures it with PrintWindow, then stops only that
 # claude.exe through stop-demo.ps1 (with -Keep, prints the stop command instead).
 $ErrorActionPreference = 'Stop'
+# Why -Out read once, as PowerShell reads a path (PR #498 review): .NET and GDI+ read one against .NET's current folder,
+# not the caller's location, and take ~ or a drive such as HKCU: as a folder's name, so the picture's folder, made as it
+# is saved, would land where no one asked. $picture is the one path the folder, the save and a burst's frames come from.
+$outProvider = $null; $outDrive = $null
+$picture = try {
+  $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out, [ref]$outProvider, [ref]$outDrive)
+} catch { $null }
+if (-not $picture -or "$($outProvider.Name)" -cne 'FileSystem') {
+  Write-Output "refused: -Out takes a file path, as PowerShell reads one (~, a relative path or a drive's), not '$Out'."
+  exit 1
+}
+$pictureFolder = [IO.Path]::GetDirectoryName($picture)
 # Why not both (spec #285, C31): a launcher names its own agent, as `lead` and `designer` refuse a typed --agent.
 if ($Launcher -and $Agent) {
   Write-Output "refused: -Launcher $Launcher starts its own agent, as the $Launcher command does. Drop -Agent."
@@ -1470,10 +1482,9 @@ try {
     # <name>-01.png, <name>-02.png and on, in order. One frame is -Out itself, as before.
     if ($Frames -gt 1) { Write-Output "burst: $Frames frames, $Interval ms apart" }
     # Why made here (#496): GDI+ saves into no folder that is not there, and two live checks lost a run to it. A burst's
-    # frames go beside -Out, so its folder is theirs; .NET's own path, as Save resolves a relative one, and only once a
-    # picture is to be taken, so a refused capture, or one whose window or tab profile was missed, makes none.
-    $outFolder = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Out))
-    if ($outFolder) { [void][IO.Directory]::CreateDirectory($outFolder) }
+    # frames go beside -Out, so its folder is theirs; only once a picture is to be taken, so a refused capture, or one
+    # whose window or tab profile was missed, makes none.
+    if ($pictureFolder) { [void][IO.Directory]::CreateDirectory($pictureFolder) }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     # Why both ends are read (#388, PR #399 review): with -BurstAfter a frame shows the second turn running only when
     # its prompt's user row reached the transcript before the frame was taken (no Stop marker alone proves a turn ran:
@@ -1488,9 +1499,9 @@ try {
       if ($turnsBefore -ge 0 -and -not $seenStart) { $seenStart = Test-ThenRow $thenTranscript $thenFrom }
       $at = $clock.Elapsed.TotalSeconds
       $path = if ($Frames -gt 1) {
-        [IO.Path]::Combine([IO.Path]::GetDirectoryName($Out), ('{0}-{1:D2}{2}' -f
-          [IO.Path]::GetFileNameWithoutExtension($Out), ($k + 1), [IO.Path]::GetExtension($Out)))
-      } else { $Out }
+        [IO.Path]::Combine($pictureFolder, ('{0}-{1:D2}{2}' -f
+          [IO.Path]::GetFileNameWithoutExtension($picture), ($k + 1), [IO.Path]::GetExtension($picture)))
+      } else { $picture }
       $r = New-Object LiveW+RECT; [void][LiveW]::GetWindowRect($h, [ref]$r)
       $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
       $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
