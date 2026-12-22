@@ -14,7 +14,7 @@ Several lead sessions may run in one project at once, each driving its own spec.
 
 ## With the user
 
-Every lead session, one or several, keeps these for the whole session.
+Every session the global rules' `## The lead` binds keeps these all session, a lone one too.
 
 - When a task recurs, offer a recurring job (`/loop` or `/schedule`).
 - On Windows, `!` runs Git Bash: hand the user POSIX syntax or `pwsh -NoProfile -Command '...'`.
