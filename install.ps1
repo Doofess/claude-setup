@@ -964,11 +964,49 @@ function Backup-ClaudeConfig([string]$claudeDir, [string]$claudeJson, [string]$b
 # not a settings key (Doofess/better-tui#5; agent-wiki shared/notes/claude-code/2026-12-21-ci-for-the-mod-and-
 # typescript-lsp-2.1.353.md): the recommendation once installed typescript-lsp at user scope by itself, and a lead that
 # wants a language server turns its plugin on in its own settings file (the owner's decision of 2026-12-22). So the
-# install changes that one key as text, and nothing else in the file: only once a parser has read the file as a JSON
-# object, replacing the file whole (Write-FileReplacing), and never creating it, as Claude Code makes it on its first run.
+# install changes that one key as text, and nothing else in the file: only once the file reads as a JSON object by
+# JSON's own rules (Test-StrictJson), replacing the file whole (Write-FileReplacing), and never creating it, as Claude
+# Code makes it on its first run. No ConvertFrom-Json: it takes what JSON.parse refuses, and it needs a second or more
+# for a file of hundreds of KB.
+
+# True when $t is JSON as JSON.parse, which Claude Code reads the file with, takes it: no comment, trailing comma,
+# single quote, unquoted name, NaN, leading zero or raw control character in a string, all of which ConvertFrom-Json takes
+# in one engine or both. One regex reads the tokens, each where the last ended, and a small state machine their order.
+function Test-StrictJson([string]$t) {
+  $pattern = '\G[ \t\r\n]*("(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[{}\[\]:,])'
+  $stack = New-Object System.Collections.Generic.List[char]
+  $want = 'value'   # value, valueOrClose (after [), key, keyOrClose (after {), colon, next (a comma or a close), end
+  $at = 0
+  foreach ($m in [regex]::Matches($t, $pattern)) {
+    $at = $m.Index + $m.Length
+    $c = $m.Groups[1].Value[0]
+    $done = $false   # a whole value was read
+    if ($want -eq 'value' -or $want -eq 'valueOrClose') {
+      if ($c -eq '{') { $stack.Add('{'); $want = 'keyOrClose' }
+      elseif ($c -eq '[') { $stack.Add('['); $want = 'valueOrClose' }
+      elseif ($c -eq ']' -and $want -eq 'valueOrClose') { $stack.RemoveAt($stack.Count - 1); $done = $true }
+      elseif ('"-0123456789tfn'.IndexOf($c) -ge 0) { $done = $true }
+      else { return $false }
+    } elseif ($want -eq 'key' -or $want -eq 'keyOrClose') {
+      if ($c -eq '"') { $want = 'colon' }
+      elseif ($c -eq '}' -and $want -eq 'keyOrClose') { $stack.RemoveAt($stack.Count - 1); $done = $true }
+      else { return $false }
+    } elseif ($want -eq 'colon') {
+      if ($c -eq ':') { $want = 'value' } else { return $false }
+    } elseif ($want -eq 'next') {
+      $top = $stack[$stack.Count - 1]
+      if ($c -eq ',') { $want = if ($top -eq '{') { 'key' } else { 'value' } }
+      elseif (($c -eq '}' -and $top -eq '{') -or ($c -eq ']' -and $top -eq '[')) { $stack.RemoveAt($stack.Count - 1); $done = $true }
+      else { return $false }
+    } else { return $false }   # a token after the whole value
+    if ($done) { $want = if ($stack.Count) { 'next' } else { 'end' } }
+  }
+  # Read to the end, past JSON's own whitespace, or a character no token takes stopped the regex there.
+  return $want -eq 'end' -and -not $t.Substring($at).Trim([char[]](32, 9, 13, 10))
+}
 
 # Each top-level key of $t named $key in the same case (Claude Code's keys are case-sensitive), as { KeyStart;
-# ValueStart; ValueEnd } (ValueEnd exclusive), in file order. Only for text a parser read as a JSON object: one regex
+# ValueStart; ValueEnd } (ValueEnd exclusive), in file order. Only for a JSON object Test-StrictJson passed: one regex
 # finds its strings and brackets, as the file runs to hundreds of KB, too long to walk a character at a time.
 function Find-JsonTopKeys([string]$t, [string]$key) {
   $tokens = [regex]::Matches($t, '"(?:[^"\\]|\\.)*"|[{}\[\]:,]')
@@ -1020,21 +1058,27 @@ function Get-LspRecommendationState([string]$path) {
     $r.Text = [Text.Encoding]::UTF8.GetString($bytes, $skip, $bytes.Length - $skip)
     # Only JSON's whitespace (space, tab, CR, LF), as Read-SettingsForMerge reads blank.
     if (-not $r.Text.Trim([char[]](32, 9, 13, 10))) { $r.Detail = 'the file is empty'; return $r }
-    $o = ConvertFrom-JsonExact $r.Text
   } catch {
-    $e = $_.Exception
-    while ($e.InnerException) { $e = $e.InnerException }
-    $r.Detail = $e.Message
+    $r.Detail = $_.Exception.Message
     return $r
   }
-  if (-not (Test-IsObject $o)) { $r.Detail = 'not a JSON object'; return $r }
-  $p = Get-ExactProperty $o $key
-  if ($p -and $p.Value -is [bool] -and $p.Value) { $r.State = 'disabled'; $r.Detail = "$key true"; return $r }
+  if (-not (Test-StrictJson $r.Text)) { $r.Detail = 'not JSON as Claude Code reads it (JSON.parse)'; return $r }
+  if ($r.Text.TrimStart([char[]](32, 9, 13, 10))[0] -ne '{') { $r.Detail = 'not a JSON object'; return $r }
   $r.State = 'enabled'
-  if (-not $p) { $r.Detail = "no $key"; return $r }
-  $k = @(Find-JsonTopKeys $r.Text $key)[-1]   # the last, as Claude Code reads a key written twice
-  $r.Detail = "$key " + $r.Text.Substring($k.ValueStart, $k.ValueEnd - $k.ValueStart)
+  $value = Get-JsonTopValue $r.Text $key
+  if ($null -eq $value) { $r.Detail = "no $key"; return $r }
+  $r.Detail = "$key $value"
+  if ($value -ceq 'true') { $r.State = 'disabled' }
   return $r
+}
+
+# The text of the value of $key at the top level of the JSON object $t, or $null without one; of the last when it is
+# written twice, as JSON.parse reads it.
+function Get-JsonTopValue([string]$t, [string]$key) {
+  $k = @(Find-JsonTopKeys $t $key)
+  if (-not $k.Count) { return $null }
+  $k = $k[$k.Count - 1]
+  return $t.Substring($k.ValueStart, $k.ValueEnd - $k.ValueStart)
 }
 
 # Sets lspRecommendationDisabled to true in ~/.claude.json ($path): the value of each such top-level key replaced, or the
@@ -1061,10 +1105,13 @@ function Set-LspRecommendationOff([string]$path) {
       else { $t = $t.Insert($j, '"' + $key + '": true,' + $t.Substring($open + 1, $j - $open - 1)) }
     }
     try {
-      $p = Get-ExactProperty (ConvertFrom-JsonExact $t) $key
-      if (-not ($p -and $p.Value -is [bool] -and $p.Value)) { return [pscustomobject]@{ Action = 'failed'; Detail = "the edit did not set $key" } }
-      $now = Get-LspRecommendationState $path
-      if ($now.Text -cne $s.Text -or $now.Bom -ne $s.Bom) { continue }   # a session wrote it meanwhile
+      if (-not (Test-StrictJson $t) -or (Get-JsonTopValue $t $key) -cne 'true') { return [pscustomobject]@{ Action = 'failed'; Detail = "the edit did not set $key" } }
+      $now = [IO.File]::ReadAllBytes($path)
+      $skip = if ($s.Bom) { 3 } else { 0 }
+      $same = $now.Length -ge $skip -and [Text.Encoding]::UTF8.GetString($now, $skip, $now.Length - $skip) -ceq $s.Text
+      # A mark the file gained decodes as U+FEFF, so the text differs; one it lost is checked here.
+      if ($s.Bom) { $same = $same -and $now[0] -eq 0xEF -and $now[1] -eq 0xBB -and $now[2] -eq 0xBF }
+      if (-not $same) { continue }   # a session wrote it meanwhile
       Write-FileReplacing $path $t $s.Bom
     } catch {
       return [pscustomobject]@{ Action = 'failed'; Detail = $_.Exception.Message }

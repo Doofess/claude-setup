@@ -6858,10 +6858,8 @@ class LspRecommendationBase(ScratchFunctionsBase):
     the file keeps its bytes, the write replaces the file whole, and a file that is not a JSON object is refused and
     left as it is. The `LSP recommendation` row reads the file and writes nothing."""
 
-    FUNCTIONS = ("Read-Utf8", "Test-IsObject", "Test-IsArray", "ConvertTo-ExactObject", "ConvertFrom-JToken",
-                 "ConvertFrom-JsonExact", "Get-ExactProperties", "Get-ExactProperty", "Find-JsonTopKeys",
-                 "Write-FileReplacing", "Get-LspRecommendationState", "Set-LspRecommendationOff",
-                 "Get-LspRecommendationRow")
+    FUNCTIONS = ("Test-StrictJson", "Find-JsonTopKeys", "Get-JsonTopValue", "Write-FileReplacing",
+                 "Get-LspRecommendationState", "Set-LspRecommendationOff", "Get-LspRecommendationRow")
     # As Claude Code writes it (JSON.stringify with an indent of 2), with a project path that is not ASCII.
     CONFIG = ('{\n  "numStartups": 12,\n  "projects": {\n    "C:/dev/caf\u00e9": {\n      "allowedTools": [],\n'
               '      "lspRecommendationDisabled": false\n    }\n  },\n  "lspRecommendationIgnoredCount": 3\n}\n')
@@ -6912,6 +6910,13 @@ class LspRecommendationBase(ScratchFunctionsBase):
                 self.assertEqual(self.install(path)["Action"], "set")
                 self.assertEqual(self.bytes_of(path), b'{"a": 1, "lspRecommendationDisabled": true, "b": [2]}')
 
+    def test_every_form_json_parse_takes_is_read(self):
+        before = ('\t{ "s": "a\\"b\\\\c\\/d\\u00e9\\n", "n": [0, -1, 1.5, -0.25e+3, 2E-2, 10], "l": [true, false, null],'
+                  ' "o": {"": {}, "x": [[], [{}]]} }\r\n')
+        path = self.put(before.encode())
+        self.assertEqual(self.install(path)["Action"], "set")
+        self.assertEqual(json.loads(self.bytes_of(path)), dict(json.loads(before), lspRecommendationDisabled=True))
+
     def test_an_empty_object_gets_the_key(self):
         path = self.put(b"{}")
         self.assertEqual(self.install(path)["Action"], "set")
@@ -6931,7 +6936,11 @@ class LspRecommendationBase(ScratchFunctionsBase):
         self.assertEqual(self.bytes_of(path), before.replace(b"{\n", ("{\n" + self.LINE + "\n").encode(), 1))
 
     def test_a_file_that_is_not_a_json_object_is_refused_and_left_as_it_is(self):
-        for text in ('{"numStartups": 1', "", " \n", "[]", '"x"', "{} {}"):
+        # Claude Code reads it with JSON.parse, so what only a lenient parser takes is no JSON either: a trailing comma,
+        # a comment, a single-quoted string or name, an unquoted name.
+        for text in ('{"numStartups": 1', "", " \n", "[]", '"x"', "{} {}", '{"a": 1,}', '{"a": [1,]}', "{'a': 1}",
+                     '{"a": \'x\'}', '{a: 1}', '{"a": 1 /* c */}', '// c\n{"a": 1}', '{"a": 1}\n// c', '{"a": NaN}',
+                     '{"a": 01}', '{"a": "\t"}'):
             with self.subTest(text=text):
                 path = self.put(text.encode())
                 before = snapshot(os.path.dirname(path))

@@ -682,7 +682,9 @@ row is wrong. It checks everything the setup decides about what the screen looks
 since #418: each is the PC's own), `Claude Code settings` (`~/.claude/settings.json` there and a
 JSON object; before the first install it reads `missing`, a FAIL, and the rows that read the file fail with it, with
 no raw error; keys that differ only in case and a lone mis-cased block, which the install refuses (see the merge
-rules), fail it too, named, while the other rows still read the file), the status
+rules), fail it too, named, while the other rows still read the file), `LSP recommendation` (`lspRecommendationDisabled`
+is `true` in `~/.claude.json`, in that case; another value or none is a FAIL until the next full install sets it, and so
+is a missing file or one that is not a JSON object, which the install leaves as it is), the status
 line command (none of ours: our retired `statusbar.py` one or the older
 `statusline.py` one is a FAIL until the next install takes it out; another app's command shows `kept`, named, and is
 not run: see the merge rules), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
