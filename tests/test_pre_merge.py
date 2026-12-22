@@ -2,7 +2,6 @@
 plugin's hook, and the skill's rules."""
 import contextlib
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -13,6 +12,9 @@ import sys
 import tempfile
 import time
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
+from support import git_bash, load, section
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # #289: the lead plugin is the skill's one source; the installer copies it to the user level from there (#292).
@@ -97,10 +99,7 @@ def pr(number=7, sha=SHA_A, state="OPEN", auto=None, current=True, branch="feat/
 
 
 def load_gate():
-    spec = importlib.util.spec_from_file_location("pre_merge_gate", GATE)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return load(GATE, "pre_merge_gate")
 
 
 class GateCase(unittest.TestCase):
@@ -797,8 +796,9 @@ class LockedMergeTest(GateCase):
     merges to main take turns, and the gate still finds, checks and pins the merge the lock command wraps."""
 
     def flow_merge(self):
-        with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
-            flow = f.read().split("\n## Flow\n", 1)[1].split("\n## ", 1)[0]
+        # #505: the Flow is the lead agent's own file's.
+        with open(os.path.join(ROOT, ".claude", "agents", "claude-setup.md"), encoding="utf-8") as f:
+            flow = section(f.read(), "Flow")
         (command,) = [c for c in re.findall(r"`([^`]+)`", flow) if "gh pr merge <PR url>" in c]
         return command
 
@@ -840,20 +840,7 @@ class PassThroughTest(GateCase):
             self.assertEqual((p.returncode, p.stdout), (0, ""), stdin)
 
 
-def git_bash():
-    """Git for Windows' bash (never WSL's bash.exe in System32), or bash elsewhere: the shell Claude Code runs a hook in."""
-    if os.name != "nt":
-        return shutil.which("bash")
-    folder = os.path.dirname(os.path.realpath(shutil.which("git") or ""))
-    for _ in range(3):
-        candidate = os.path.join(folder, "bin", "bash.exe")
-        if os.path.isfile(candidate):
-            return candidate
-        folder = os.path.dirname(folder)
-    return None
-
-
-GIT_BASH = git_bash()
+GIT_BASH = git_bash()  # the shell Claude Code runs a plugin's command hook in
 
 
 class PluginHookTest(GateCase):
@@ -1546,10 +1533,9 @@ class FixStepTest(unittest.TestCase):
         self.assertIn("in the checkout or worktree that has it (step 2), and run the project's checks there", fixes)
         self.assertNotIn("with none, ask the user", fixes)
         pushed = self.step("2. **Everything pushed.**")
-        for anchor in (("if no checkout has the pr's branch, add a worktree on it for the review, in a folder under the "
-                        "temp directory (`git fetch origin <headrefname>`, then `git worktree add <folder> "
-                        "<headrefname>`), and remove it before step 7, or if you stop sooner"),
-                       "with no local clone of the pr's repository at all, ask the user"):
+        for anchor in ("if no checkout has the pr's branch, add a worktree on it", "temp directory",
+                       "`git fetch origin <headrefname>`", "`git worktree add <folder> <headrefname>`",
+                       "remove it before step 7, or if you stop sooner", "no local clone of the pr's repository"):
             self.assertIn(anchor, pushed)
         # PR #311 round 1: `--delete-branch` makes gh delete the local branch, which git refuses while a worktree has it
         # checked out ("cannot delete branch ... used by worktree"), so the worktree goes before the merge; step 8 adds
@@ -1566,16 +1552,14 @@ class FixStepTest(unittest.TestCase):
         # PR #311 round 1: CI cannot run in a local worktree, so it reruns on GitHub and reads the base's own run; the
         # base is fetched by the name step 1 reads.
         self.assertIn("baserefname", self.step("1. **Auto-merge off.**"))
-        for anchor in (("a red check runs once more on the same head (ci's failed jobs with "
-                        "`gh run rerun <run id> --failed`)"),
-                       ("red twice, it runs on the base branch's tip, in a temporary detached worktree "
-                        "(`git fetch origin <baserefname>`, then `git worktree add --detach <folder> "
-                        "origin/<baserefname>`; ci's is its latest run there, `gh run list --branch <baserefname>`)"),
+        for anchor in ("a red check runs once more on the same head", "`gh run rerun <run id> --failed`",
+                       "red twice, it runs on the base branch's tip", "`git fetch origin <baserefname>`",
+                       "`git worktree add --detach <folder> origin/<baserefname>`",
+                       "`gh run list --branch <baserefname>`",
                        # PR #311 round 1: a wait before only the merge still let step 6 record and go on to step 7.
-                       "if the same tests fail there, it goes to the user and step 6 waits for the answer",
-                       ("the answer stands while the same tests fail on the head, even if the base is fixed "
-                        "meanwhile"),
-                       "the follow-up points at an open issue that already tracks it instead of filing it again"):
+                       "goes to the user and step 6 waits for the answer",
+                       "the answer stands while the same tests fail on the head",
+                       "an open issue that already tracks it"):
             self.assertIn(anchor, fixes)
         self.assertLess(fixes.index("the base branch's tip"), fixes.index("any other red check is a merge need"))
         # Decision 3: a flaky check goes green on one rerun of the same head; red twice is red.
@@ -1588,9 +1572,9 @@ class FixStepTest(unittest.TestCase):
         self.assertLess(fixes.index("runs once more"), fixes.index("red twice"))
         # Decision 4: a check this PC cannot run says nothing of the PR either way.
         # PR #311 round 1: the lead plugin ships to every project, and `setup:setup-check` is only claude-setup's.
-        self.assertIn("a check that cannot run on this pc (a missing tool, python too old) goes to the user the same "
-                      "way, pointing at the project's setup check where it has one: it is neither a pass nor a merge "
-                      "need", fixes)
+        for anchor in ("a check that cannot run on this pc", "the project's setup check",
+                       "neither a pass nor a merge need"):
+            self.assertIn(anchor, fixes)
         self.assertNotIn("setup:setup-check", self.flat(self.text()))
         self.assertNotIn("the merge waits", fixes)
 
@@ -1603,7 +1587,7 @@ class FixStepTest(unittest.TestCase):
         for anchor in ("in the project's tracker (on github issues",
                        "gh issue create -r <owner>/<repo> --title <title> --body-file <file>",
                        "the pr's owner and repository", "a title that quotes no merge command",
-                       "a separate file in the temp folder, written with the file-writing tool as step 6's is",
+                       "a separate file in the temp folder", "written with the file-writing tool",
                        # PR #307 round 1: a repository without the label refuses the call.
                        "without `--label`"):
             self.assertIn(anchor, fixes)
@@ -1639,9 +1623,9 @@ class FixStepTest(unittest.TestCase):
             self.assertIn(field, self.step("1. **Auto-merge off.**"))
         steps = self.flat(self.text().split("## Steps", 1)[1].split("\n1. **", 1)[0])
         # PR #184 round 4: step 2's fetch and upstream commands would retarget a fork's branch too.
-        self.assertIn("every command below that fetches, tracks, pulls or pushes the pr's branch is for a "
-                      "same-repository pr (`iscrossrepository` false); on a fork's pr `origin` is the base repository, "
-                      "so ask the user instead", steps)
+        for anchor in ("fetches, tracks, pulls or pushes the pr's branch", "(`iscrossrepository` false)",
+                       "on a fork's pr `origin` is the base repository", "ask the user instead"):
+            self.assertIn(anchor, steps)
         pushed = self.step("2. **Everything pushed.**")
         push = "`git push origin head:<headrefname>`"
         # PR #184 round 2: a branch tracking another remote branch (`worktree add -b x <p> origin/main`) pulled main
@@ -1649,20 +1633,16 @@ class FixStepTest(unittest.TestCase):
         # plain fetch writes only FETCH_HEAD, and `--set-upstream-to` refuses a tracking ref the remote's fetch
         # refspec does not cover (git 2.55), so the branch is added to that refspec there; elsewhere that line would
         # be redundant. Round 4: a local name may differ from the head's, so the PR's branch is told by its commits.
-        for anchor in (("where a checkout has the pr's branch (the local branch its commits are made on, at, ahead of "
-                        "or behind `headrefoid`, whatever its name): if `git status -sb` shows no upstream or one other "
-                        "than `origin/<headrefname>`, `git fetch origin <headrefname>` (if it leaves no "
-                        "`origin/<headrefname>`, as on a single-branch clone, "
-                        "`git remote set-branches --add origin <headrefname>` and fetch again) and "
-                        "`git branch --set-upstream-to=origin/<headrefname>`; "
-                        "then `git pull` there, again before step 5 commits on it, and " + push + " if "
-                        "`git status -sb` shows `ahead`"),
+        for anchor in ("whatever its name", "if `git status -sb` shows no upstream", "`git fetch origin <headrefname>`",
+                       "single-branch clone", "`git remote set-branches --add origin <headrefname>`",
+                       "`git branch --set-upstream-to=origin/<headrefname>`",
+                       "then `git pull` there, again before step 5 commits on it", push, "shows `ahead`",
                        "if any of these commands fails, ask the user",
                        "of the pr's repository but not at that head, no agent works in it,",
                        "`git status --porcelain` prints nothing", "git fetch origin pull/<n>/head",
                        "note its branch", "its commit if it has none", "git switch --detach <headrefoid>",
-                       ("switch back there once step 4 is done, or if you stop sooner; until then, start no agent that "
-                        "writes in this checkout or starts a worktree from its head (a builder, the merger)"),
+                       "switch back there once step 4 is done, or if you stop sooner",
+                       "start no agent that writes in this checkout or starts a worktree from its head",
                        "otherwise skip the switch", "the diff alone"):
             self.assertIn(anchor, pushed)
         # #347: step 3's worktree is detached at the head, so step 4 reads the head's files there.
@@ -1680,8 +1660,9 @@ class FixStepTest(unittest.TestCase):
         # so does one from a detached HEAD. Round 4: gh 2.101 finds no PR for a branch named otherwise even when it
         # tracks the head branch (the lead's probe), so the upstream does not matter.
         uncovered = self.flat(self.text().split("\nNot covered by the gate:", 1)[1])
-        self.assertIn("a push from a detached head or from a branch named other than the pr's head (the gate finds the "
-                      "pr by the current branch's name)", uncovered)
+        for anchor in ("a push from a detached head", "a branch named other than the pr's head",
+                       "the gate finds the pr by the current branch's name"):
+            self.assertIn(anchor, uncovered)
         self.assertNotIn("no upstream", uncovered)
 
     def test_the_record_comments_hold_the_round_and_the_refusals_lead_back_to_it(self):

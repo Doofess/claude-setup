@@ -1,2 +1,1 @@
 `vscode-retired.json` holds the Campbell colours earlier installs set in VS Code's terminal (`workbench.colorCustomizations`), which an install takes back while each still holds that value.
-No install sets a font, a cell height, a colour scheme or a contrast ratio, in Windows Terminal or in VS Code, since #418: each stays as the PC has it, a font an earlier install set included. better-tui, the user's own install, lives in its own repository, [Doofess/better-tui](https://github.com/Doofess/better-tui).

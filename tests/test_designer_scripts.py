@@ -2,7 +2,8 @@
 `designer:loop`'s (#191) PNGs' sizes and pixels, the review sheet's dimensions, the capture's scale and alpha, the
 contrast ratio, a trace's viewBox, an optimised SVG's ids and render, a cut-out's alpha; `designer:photoshop`'s (#195) preview and export of a throwaway PSD. A script that cannot find its tool
 exits 3 and names it on stderr; its case then skips with that line. The Photoshop cases run only with
-DESIGNER_PHOTOSHOP_TESTS=1, so a plain run never starts Photoshop (the user's decision of 2026-12-04)."""
+DESIGNER_PHOTOSHOP_TESTS=1, so a plain run never starts Photoshop (the user's decision of 2026-12-04), and the cut-out's
+model case only with DESIGNER_CUTOUT_TESTS=1, so a plain run never loads every CPU with it (#507)."""
 import ctypes
 import hashlib
 import json
@@ -15,8 +16,10 @@ import sys
 import tempfile
 import time
 import unittest
-import zlib
 from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
+from support import png_bytes, png_size, read_png
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILLS = os.path.join(ROOT, "plugins", "designer", "skills")  # the designer plugin's (#290)
@@ -31,44 +34,6 @@ def run(*command, env=None, timeout=120):
 
 def python(script, *args, env=None):
     return run(sys.executable, os.path.join(SCRIPTS, script), *args, env=env)
-
-
-def read_png(path):
-    """(width, height, rows of (r, g, b, a) pixels) of an 8-bit RGBA or RGB PNG, by the standard library alone."""
-    with open(path, "rb") as f:
-        data = f.read()
-    assert data[:8] == b"\x89PNG\r\n\x1a\n", path
-    pos, idat, header = 8, b"", None
-    while pos < len(data):
-        length = struct.unpack(">I", data[pos:pos + 4])[0]
-        kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + length]
-        if kind == b"IHDR":
-            header = struct.unpack(">IIBBBBB", body)
-        elif kind == b"IDAT":
-            idat += body
-        pos += 12 + length
-    width, height, depth, colour, _, _, interlace = header
-    assert depth == 8 and colour in (2, 6) and interlace == 0, header
-    bpp = 4 if colour == 6 else 3
-    raw, stride, rows, prev = zlib.decompress(idat), width * bpp, [], bytearray(width * bpp)
-    for y in range(height):
-        kind, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
-        for i in range(stride):
-            a = line[i - bpp] if i >= bpp else 0
-            b, c = prev[i], prev[i - bpp] if i >= bpp else 0
-            if kind == 1:
-                line[i] = (line[i] + a) & 255
-            elif kind == 2:
-                line[i] = (line[i] + b) & 255
-            elif kind == 3:
-                line[i] = (line[i] + (a + b) // 2) & 255
-            elif kind == 4:
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        rows.append([tuple(line[x * bpp:x * bpp + bpp]) + ((255,) if bpp == 3 else ()) for x in range(width)])
-        prev = line
-    return width, height, rows
 
 
 class ToolCase(unittest.TestCase):
@@ -261,8 +226,13 @@ def rembg_model():
                for parts in (("birefnet-general.onnx",), ("models", "birefnet-general", "birefnet-general.onnx")))
 
 
+CUTOUT_OPT_IN = "DESIGNER_CUTOUT_TESTS"  # the one switch that lets a test run rembg's model
+
+
 class CutoutTest(ToolCase):
     def test_the_background_comes_off_and_the_subject_stays(self):
+        if os.environ.get(CUTOUT_OPT_IN) != "1":
+            self.skipTest("runs rembg's model, which loads every CPU: set %s=1 to run it" % CUTOUT_OPT_IN)
         if not rembg_model():
             self.skipTest("missing tool: rembg's birefnet-general model (928 MB, fetched on its first real use)")
         out = os.path.join(self.out, "disc-cut.png")
@@ -278,6 +248,17 @@ class CutoutTest(ToolCase):
         r = python("cutout.py", os.path.join(FIXTURES, "disc.png"), os.path.join(self.out, "cut.png"), env=env)
         self.assertEqual(r.returncode, MISSING_TOOL, r.stderr)
         self.assertIn("rembg", r.stderr)
+
+    def test_without_the_opt_in_the_model_case_skips_naming_the_variable(self):
+        # #507 (spec #500, story 19): the model's inference loads every CPU, so a plain run skips it. The scripts' runs
+        # are stubbed to fail, so a broken gate fails this test instead of starting the model.
+        env = {k: v for k, v in os.environ.items() if k != CUTOUT_OPT_IN}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch(__name__ + ".run", side_effect=AssertionError):
+            result = unittest.TestResult()
+            CutoutTest("test_the_background_comes_off_and_the_subject_stays").run(result)
+        self.assertEqual((result.testsRun, result.errors, result.failures), (1, [], []))
+        (_, reason), = result.skipped
+        self.assertIn(CUTOUT_OPT_IN + "=1", reason)
 
 
 PHOTOSHOP = os.path.join(SKILLS, "photoshop", "scripts", "photoshop.ps1")
@@ -701,23 +682,6 @@ def ico_layers(path):
     reserved, kind, count = struct.unpack("<HHH", data[:6])
     assert (reserved, kind) == (0, 1), path
     return [(data[6 + 16 * i] or 256, data[7 + 16 * i] or 256) for i in range(count)]
-
-
-def png_size(path):
-    with open(path, "rb") as f:
-        head = f.read(24)
-    assert head[:8] == b"\x89PNG\r\n\x1a\n", path
-    return struct.unpack(">II", head[16:24])
-
-
-def png_bytes(side, depth, colour, line, plte=b"", trns=None):
-    """A square PNG whose every scanline is `line` (filter 0), with an optional palette and tRNS chunk."""
-    def chunk(kind, body):
-        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
-    header = struct.pack(">IIBBBBB", side, side, depth, colour, 0, 0, 0)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + (chunk(b"PLTE", plte) if plte else b"")
-            + (chunk(b"tRNS", trns) if trns is not None else b"")
-            + chunk(b"IDAT", zlib.compress((b"\x00" + line) * side)) + chunk(b"IEND", b""))
 
 
 class ExportTest(ToolCase):

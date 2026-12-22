@@ -1,6 +1,6 @@
 ---
 name: merger
-description: Flow agent for the integration branch. Use when a builder reports done and the live checks its worktree shows have passed (CLAUDE.md `## Flow`), to merge its branch into the integration branch, run the suite and the plugin validates and (when told) push the integration branch. Give it the builder's branch, the head the builder reported green with its counts, the integration branch and its integration worktree.
+description: Flow agent for the integration branch. Use when a builder reports done and the live checks its worktree shows have passed (the lead's `## Flow`), to merge its branch into the integration branch, run the suite and the plugin validates and (when told) push the integration branch. Give it the builder's branch, the head the builder reported green with its counts, the integration branch and its integration worktree.
 model: sonnet
 effort: medium
 color: pink
