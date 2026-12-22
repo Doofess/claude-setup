@@ -411,6 +411,9 @@ not the ones Claude Code loads itself (`@skills-dir`, from the clone's `.claude/
 
 5. Restart Claude Code and open a new terminal tab.
 
+A hand-written JSONC editor changes Windows Terminal's settings without losing the user's comments or any font, and a
+second run leaves the file unchanged.
+
 The installer installs no font and sets none, in Windows Terminal or VS Code, since #418, and it sets no colour scheme,
 so every profile keeps its own font and scheme, a light one included, and a font an earlier install set stays. Nor does
 it install or update better-tui, which lives in its own repository ([Doofess/better-tui](https://github.com/Doofess/better-tui)). On every run it
@@ -832,7 +835,7 @@ git -C C:/dev/claude-setup pull && pwsh -NoProfile -File C:/dev/claude-setup/ins
 | none (the designer launcher) | `~/.claude/designer-settings.json`, and `designer.cmd` and `designer` in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path), each written when missing or different; the folder `<OneDrive>\Claude\designer` for the taste notes, made when missing |
 | none (the lead launcher) | `lead.cmd` and `lead` beside the designer launcher, in `%LOCALAPPDATA%\designer-tools\bin`, each written when missing or different |
 | `.claude/agents/claude-setup.md`, `.claude/claude-setup-settings.json`, `.claude/plugin/` | not copied; claude-setup's own lead agent, which `lead` starts in the clone from these files (the roster in `.claude/agents/` and its hooks in `.claude/hooks/` stay in the repo too) |
-| none (better-tui, which lives in [its own repository](https://github.com/Doofess/better-tui)) | `install.ps1` neither installs nor updates it since #418; the cleanups of what earlier installs left for it are in the installer's run, above |
+| none (better-tui, which lives in [its own repository](https://github.com/Doofess/better-tui)) | `install.ps1` neither installs nor updates it since #418 |
 | `terminal/vscode-retired.json` | not copied; each of its Campbell terminal colours that an older install set in VS Code's user `settings.json` is taken back while it still holds that value |
 | none (the designer's local tools) | Python 3.13 for this user, off PATH (`py -3.13`), with rembg under it; Playwright in `%LOCALAPPDATA%\designer-tools`, with its Chromium in `%LOCALAPPDATA%\ms-playwright`; resvg, ImageMagick 7, Inkscape and pastel (winget), svgo (`npm install -g`) and the vtracer CLI in `%LOCALAPPDATA%\designer-tools\bin` (on your user Path); each installed when missing, and ImageMagick 7 upgraded in place when winget has a newer one |
 
