@@ -81,8 +81,8 @@ RULE_ANCHORS = {
     # #499: every session, subagents included, reads the steps by a path, as a builder has no Skill tool.
     "Public writing": [
         "outside the repo", "the user's writing Project", "if any", "`~/.claude/skills/chief-of-staff/public-writing.md`",
-        # PR #501 review: the moment to read it.
-        "before writing it",
+        # PR #501 review: the moment to read it, before the text is written.
+        "first read",
     ],
     "Plans": [
         # Matt Pocock's two plan lines, verbatim from aihero.dev/my-agents-md-file-for-building-plans-you-actually-read
