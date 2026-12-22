@@ -65,10 +65,9 @@ if ($window -ne [IntPtr]::Zero) {
 Remove-Item -LiteralPath $settingsFile -ErrorAction SilentlyContinue
 # A -Then demo's markers, which its hooks write while it runs, so a kept demo's stay until this stop: the turn marker,
 # and the start marker, which a SessionStart hook that ran after capture.ps1's own removal writes again; and a -Tools
-# demo's hold marker (hold.py), whose wait the settings file's removal above ends; and a -Profile or -Font demo's
-# profile marker (profile_id.py), so a second tab of the same capture reports afresh; and a -Shell demo's list file,
-# whose gate (shell_gate.py) then refuses every call.
-foreach ($ext in '.turns', '.start', '.hold', '.profile', '.shell') {
+# demo's hold marker (hold.py), whose wait the settings file's removal above ends; and a -Background demo's profile
+# marker (profile_id.py), so a second tab of the same capture reports afresh.
+foreach ($ext in '.turns', '.start', '.hold', '.profile') {
   Remove-Item -LiteralPath ([IO.Path]::ChangeExtension($settingsFile, $ext)) -ErrorAction SilentlyContinue
 }
 if ($failed) { exit 1 }

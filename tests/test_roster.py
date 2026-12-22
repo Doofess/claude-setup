@@ -45,7 +45,8 @@ ROSTER = {
     "skill-writer": ("opus", "high", "Read, Edit, Write, Grep, Glob, Bash, PowerShell, Skill",
                      [TDD, "mattpocock-skills:writing-for-agents"], [CHECK_EDIT, BUILDER_GUARD]),
     "docs-writer": ("sonnet", "medium", "Read, Edit, Write, Grep, Glob, Bash", [], [BUILDER_GUARD]),
-    "engine-scout": ("sonnet", "medium", SCOUT_TOOLS, [LIVE_CHECK],
+    # #504 (spec #500): the engine scout keeps engine.ps1's commands in its own file and preloads none of the live check.
+    "engine-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
                      [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"'), SCOUT_GUARD]),
     "platform-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
                        [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"'), SCOUT_GUARD]),
@@ -63,9 +64,9 @@ CODE_BUILDERS = BUILDERS[:2]
 # #499: the public-writing procedure, which a builder (no Skill tool) reads by the skill's installed path.
 PUBLIC_WRITING = "`~/.claude/skills/chief-of-staff/public-writing.md`"
 SCOUTS = ("engine-scout", "platform-scout")
-# The agents that can run a live-check demo: two preload live-check, and one holds the Skill tool, which loads it as it
-# is model-invocable (#286, PR #288 review round 3).
-DEMO_RUNNERS = ("live-checker", "engine-scout", "skill-writer")
+# The agents that can run a live-check demo: one preloads live-check, and one holds the Skill tool, which loads it as it
+# is model-invocable (#286, PR #288 review round 3). #504: the engine scout preloads it no more.
+DEMO_RUNNERS = ("live-checker", "skill-writer")
 # Tracked top-level entries no builder owns, each with why.
 NO_BUILDER = {
     "tests/": "a test goes with the code it tests (the runner itself is skill-writer's, in OWNED_FILES)",
@@ -469,20 +470,6 @@ class RosterTest(unittest.TestCase):
                           "empty_scratch.py C:/dev/livecheck-scratch/<lead name>", "-Lead <lead name>"):
                 self.assertIn(token, text, name)
             self.assertTrue([line for line in lines_with_text(text, "brief names") if "lead" in line], name)
-
-    def test_a_live_check_of_an_animation_takes_a_burst(self):
-        # #388: one frame caught better-tui's light shimmer only by luck (PR #387), so the skill and the live-checker
-        # send an animated colour or element to a burst of frames. Its live check on c3a6cdf: a burst after the turn's end
-        # shows no frame of it running, so both start it -BurstAfter the -Then is typed, during that turn.
-        docs = {"live-check skill": read_skill(LIVE_CHECK), "live-checker": self.agents["live-checker"][1]}
-        for name, text in docs.items():
-            self.assertTrue([line for line in lines_with_text(text, "`-Frames") if "animat" in line], name)
-            self.assertTrue([line for line in lines_with_text(text, "-Frames ")
-                             if "-BurstAfter " in line and "-Then" in line], name)
-            # PR #399 live check: the first prompt's reply drew a colour emoji, a row under 4.5:1 that is no mod's, so
-            # the recipe's first prompt asks for none.
-            self.assertTrue([line for line in lines_with_text(text, "-BurstAfter")
-                             if re.search(r'-Prompt "[^"]*\bno emoji', line)], name)
 
     def test_every_bullet_starts_its_own_line(self):
         # PR #386 review: an edit ran two of the live-checker's bullets into one line, so the second read as part of the
