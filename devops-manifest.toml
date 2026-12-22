@@ -22,9 +22,9 @@ decided = "#182, #190, #285"
 name = "docs-writer builder"
 status = "shipped"
 area = "skill-writer"
-does = "The roster's Sonnet medium builder for docs-led tickets (README.md, docs/, terminal/README.md, docs/images), in a worktree of its own per ticket; a code ticket's own doc lines stay with its builder."
-needs = ["feature:builder-ticket-loop", "feature:guard-git-builder"]
-decided = "#75, #78, #345, #487"
+does = "The roster's Sonnet medium builder for docs-led tickets (README.md, docs/, terminal/README.md, docs/images), in a worktree of its own per ticket; a code ticket's own doc lines stay with its builder. It writes the agent docs (docs/agents/, docs/adr/); the READMEs and the manual are public writing, where it places a public-writing ticket's text from the user's writing Project unchanged by public-writing.md's \"Placing it unchanged\", cuts, restructures and makes that file's fact-only changes, reports the facts for the lead's brief where new or reworded prose is needed (a History entry included) and every change it made while placing, and leaves to the user and the Project a review finding that would reword placed text."
+needs = ["feature:builder-ticket-loop", "feature:guard-git-builder", "feature:skill-chief-of-staff-public-writing"]
+decided = "#75, #78, #345, #487, #499"
 
 [feature.agent-engine-scout]
 name = "engine-scout"
@@ -126,9 +126,9 @@ replaced_by = "the roster's builders in .claude/agents (the agent-*-dev, agent-s
 name = "Builders' ticket loop"
 status = "shipped"
 area = "skill-writer"
-does = "Each builder's file's loop: read the ticket, building only from its body and owner, member or collaborator comments; on a clean worktree on its own branch, reset to the integration tip whatever HEAD holds, before any commit of its own, then merge the branch its brief names and apply the patch it names with git apply --3way, stopping on a failed or conflicting hunk (a resume checks its worktree and branch and goes on from where it stopped, redoing a base step it stopped inside, after aborting its unfinished merge or resetting its unfinished apply); red then green at its standing seams, listing under them a new test module the brief or ticket names or the lead agreed; fix the doc lines the change makes false; run the whole suite once, unpiped, a result counting only with its counts line; commit with Refs #n; merge the integration tip; report under 150 words. It changes files with Edit or Write and never pushes."
+does = "Each builder's file's loop: read the ticket, building only from its body and owner, member or collaborator comments; on a clean worktree on its own branch, reset to the integration tip whatever HEAD holds, before any commit of its own, then merge the branch its brief names and apply the patch it names with git apply --3way, stopping on a failed or conflicting hunk (a resume checks its worktree and branch and goes on from where it stopped, redoing a base step it stopped inside, after aborting its unfinished merge or resetting its unfinished apply); red then green at its standing seams, listing under them a new test module the brief or ticket names or the lead agreed; fix the doc lines the change makes false, in any README or the manual only by a cut or a fact-only change as public-writing.md defines it, reporting the facts for the lead's brief where new or reworded prose is needed; run the whole suite once, unpiped, a result counting only with its counts line; commit with Refs #n; merge the integration tip; report under 150 words. It changes files with Edit or Write and never pushes."
 needs = ["feature:suite-runner", "feature:guard-git-builder"]
-decided = "#75, #101, #111, #222, #256, #273, #278, #314, #345, #390"
+decided = "#75, #101, #111, #222, #256, #273, #278, #314, #345, #390, #499"
 
 [feature.claude-md-agent-skills-block]
 name = "Agent skills block"
@@ -142,17 +142,17 @@ decided = "#79, #120, #314"
 name = "The lead's merge flow"
 status = "shipped"
 area = "skill-writer"
-does = "CLAUDE.md's `## The main checkout` and `## Flow`: every session keeps the main checkout on main and clean, the lead's only git writes there being a pull of main, adding or removing worktrees and deleting their branches (one that fails on git's index lock retried after 2 seconds, up to 3 times); at implement-spec's step 3 the lead adds the spec's integration worktree, .claude/worktrees/spec-<n> on branch spec-<n>, removing both once the PR merges or closes, or at once for a spec dropped before it has one; work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the recorded head (reviewed, or its fixes as fixes of the reviewed one) under the lead plugin's machine-wide lock; each finding goes back to the builder of the ticket it touches, resumed in its worktree, or else to a fresh builder briefed with its branch and a patch of its uncommitted changes the lead saves at a full path in its scratchpad (git diff --binary HEAD --output after git add -N), never its worktree, asking the user instead when that worktree is mid-merge; each merger brief or resume asking for a push onto a branch with an open PR carries its own phrase for that push alone, no review round yet before the round, and during it the merger merges each fix unpushed until the lead, once pre-merge-review has recorded the reviewed head, resumes it with that head recorded; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main, a failure then going to spec-<n>-fix under the same lead; builder worktrees and branches go once the PR merges or closes, a replaced builder's worktree once its replacement has reported the patch applied and committed."
+does = "CLAUDE.md's `## The main checkout` and `## Flow`: every session keeps the main checkout on main and clean, the lead's only git writes there being a pull of main, adding or removing worktrees and deleting their branches (one that fails on git's index lock retried after 2 seconds, up to 3 times); at implement-spec's step 3 the lead adds the spec's integration worktree, .claude/worktrees/spec-<n> on branch spec-<n>, removing both once the PR merges or closes, or at once for a spec dropped before it has one; work in worktrees, open a PR, run the lead plugin's lead:pre-merge-review, whose own gate hook refuses an unreviewed merge, merge with --squash --delete-branch --match-head-commit on the recorded head (reviewed, or its fixes as fixes of the reviewed one) under the lead plugin's machine-wide lock; each finding goes back to the builder of the ticket it touches, resumed in its worktree, or else to a fresh builder briefed with its branch and a patch of its uncommitted changes the lead saves at a full path in its scratchpad (git diff --binary HEAD --output after git add -N), never its worktree, asking the user instead when that worktree is mid-merge, and a finding that would reword public text placed from the user's writing Project goes to the user for the Project; each merger brief or resume asking for a push onto a branch with an open PR carries its own phrase for that push alone, no review round yet before the round, and during it the merger merges each fix unpushed until the lead, once pre-merge-review has recorded the reviewed head, resumes it with that head recorded; before resuming a stopped builder, the lead checks `git worktree list`, and with no worktree left sends a fresh builder briefed with the answer; a pending live check runs on the builder's worktree before the merger, or after the install from main, a failure then going to spec-<n>-fix under the same lead; builder worktrees and branches go once the PR merges or closes, a replaced builder's worktree once its replacement has reported the patch applied and committed."
 needs = ["feature:skill-pre-merge-review", "feature:plugin-lead", "feature:agent-merger", "feature:lead-machine-lock"]
-decided = "#75, #124, #129, #276, #361, #390, #432, #487"
+decided = "#75, #124, #129, #276, #361, #390, #432, #487, #499"
 
 [feature.claude-md-ticket-routing]
 name = "Ticket routing"
 status = "shipped"
 area = "skill-writer"
-does = "Each ticket stays inside one builder's area, its title starting with that area; a slice that crosses areas becomes one ticket per area joined by Blocked by edges, the last carrying the end-to-end check; a file no builder owns routes by NO_BUILDER in tests/test_roster.py; research is no ticket."
+does = "Each ticket stays inside one builder's area, its title starting with that area; a slice that crosses areas becomes one ticket per area joined by Blocked by edges, the last carrying the end-to-end check; a code ticket's own doc lines stay with its builder, only cuts and public-writing.md's fact-only changes in a public file, new prose going to the lead as facts for its brief; a file no builder owns routes by NO_BUILDER in tests/test_roster.py; research is no ticket."
 needs = ["feature:claude-md-agent-skills-block"]
-decided = "#120, #122, #487"
+decided = "#120, #122, #487, #499"
 
 [feature.devops-manifest]
 name = "claude-setup's DevOps manifest"
@@ -250,12 +250,12 @@ needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff-devops-
 decided = "#246, #248, #252"
 
 [feature.global-rule-git-bash-bang]
-name = "Global rule: Git Bash syntax for !"
+name = "Lead rule: Git Bash syntax for !"
 status = "shipped"
 area = "skill-writer"
-does = "The lead hands the user POSIX syntax, or `pwsh -NoProfile -Command '...'`, for a command they run with `!`, which runs Git Bash on Windows."
-needs = ["feature:installer-global-rules"]
-decided = "#259"
+does = "The lead hands the user POSIX syntax, or `pwsh -NoProfile -Command '...'`, for a command they run with `!`, which runs Git Bash on Windows; in chief-of-staff's lead-sessions.md since #499, which moved it out of the global rules."
+needs = ["feature:skill-chief-of-staff"]
+decided = "#259, #499"
 
 [feature.global-rule-github-cli]
 name = "Global rule: GitHub through gh"
@@ -285,9 +285,9 @@ decided = "#75, #76"
 name = "Global rule: the team lead"
 status = "shipped"
 area = "skill-writer"
-does = "Each session the scope rule names, a lead session among several in one project or a plain one without a lead agent, is the team lead: it loads chief-of-staff, delegates all building to fresh subagents but a manifest-only pull request, keeps three to four agents in the background when work splits, briefs with context pointers, relays outcomes first, and offers a recurring job for a recurring task."
+does = "Each session the scope rule names, a lead session among several in one project or a plain one without a lead agent, is the team lead: it loads chief-of-staff, delegates all building to fresh subagents but a manifest-only pull request, keeps three to four agents in the background when work splits, briefs with context pointers and relays outcomes first; the recurring-job offer moved to chief-of-staff's lead-sessions.md (#499)."
 needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff", "feature:global-rule-scope"]
-decided = "#75, #76, #248, #285, #361"
+decided = "#75, #76, #248, #285, #361, #499"
 
 [feature.global-rule-matt-code-review]
 name = "Global rule: Matt's code-review by its full name"
@@ -320,6 +320,14 @@ area = "skill-writer"
 does = "Plans are extremely concise, name the agent for each step, mark the steps that run in parallel, and end with the unresolved questions."
 needs = ["feature:installer-global-rules"]
 decided = "#76, #120"
+
+[feature.global-rule-public-writing]
+name = "Global rule: public writing"
+status = "shipped"
+area = "skill-writer"
+does = "Text for readers outside the repo goes through the user's writing Project, if any; every session, subagents included, reads chief-of-staff's public-writing.md by its installed path before writing such text."
+needs = ["feature:installer-global-rules", "feature:skill-chief-of-staff-public-writing"]
+decided = "#499"
 
 [feature.global-rule-scope]
 name = "Global rule: scope"
@@ -1113,9 +1121,9 @@ replaced_by = "nothing"
 name = "chief-of-staff skill"
 status = "shipped"
 area = "skill-writer"
-does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (index.md, dated history citing commits, ingest, query and lint; in lead-sessions.md, binding every session that writes the wiki: each lead writes from its own wiki worktree beside the clone (agent-wiki-<lead name>, on a branch of that name), pulls before the first read, stages by name and pushes straight to main, keeps each spec's history on its own page, files the notes its own scouts' reports name (moved from the clone), and files notes left a day at the next retro or lint), a pointer to lead-sessions.md at each moment a lead session tells the others, the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec) only in a project that ran Matt's per-repo setup (docs/agents/), offering that setup elsewhere, a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
+does = "The lead's skill, adapted from Matt Pocock's chief-of-staff: the agent-wiki conventions (index.md, dated history citing commits, ingest, query and lint; in lead-sessions.md, binding every session that writes the wiki: each lead writes from its own wiki worktree beside the clone (agent-wiki-<lead name>, on a branch of that name), pulls before the first read, stages by name and pushes straight to main, keeps each spec's history on its own page, files the notes its own scouts' reports name (moved from the clone), and files notes left a day at the next retro or lint), a pointer to lead-sessions.md at each moment a lead session tells the others (that file's `## With the user`, read when the skill loads, also has every lead offer a recurring job for a recurring task and hand the user Git Bash syntax for `!`, since #499), the phase commands it tells the user to type (grill-with-docs, to-spec, to-tickets, implement-spec) only in a project that ran Matt's per-repo setup (docs/agents/), offering that setup elsewhere, a retro proposed on about one in five subagent sessions, environment fixes offered after friction, and, before a ticket that grows the global rules or the skill is filed, the budget measured and what moves out named in it."
 needs = ["feature:installer-skills", "feature:installer-agent-wiki", "feature:installer-matt-plugin"]
-decided = "#75, #76, #90, #150, #165, #174, #214, #277, #285, #361"
+decided = "#75, #76, #90, #150, #165, #174, #214, #277, #285, #361, #499"
 
 [feature.skill-chief-of-staff-case-pass]
 name = "Case pass"
@@ -1140,6 +1148,14 @@ area = "skill-writer"
 does = "devops-manifest.md, the lead's steps around the global rule: a spec names each entry it touches and passes a clash check against the open manifest-only pull requests, which the lead opens itself from a worktree of its own; features decided without a slice, dropped or reversed slices, each ticket's entry update, and a manifest offered to a project without one where neither the wiki nor the project's issue tracker holds a decision on it."
 needs = ["feature:skill-chief-of-staff"]
 decided = "#246, #248, #252, #274"
+
+[feature.skill-chief-of-staff-public-writing]
+name = "Public writing through the writing Project"
+status = "shipped"
+area = "skill-writer"
+does = "public-writing.md: text for people outside the repository (READMEs, the manual, resumes, posts, portfolio text; not agent text, issues, PRs or commits) is handled only by the main session, which writes a brief as a ticket comment, listing the names to keep out of the text; the user sends it to their writing Project, or writes or approves the text without one, and a fresh builder of the file's area places the returned text unchanged but for wrong facts, wrapping, markdown and the brief's kept-out names, reporting each change. It holds the one definition of a fact-only change, which, like a cut, needs no Project; one brief per file at a time; the ticket waits for the human; text outside any repository gets a brief and nothing placed."
+needs = ["feature:skill-chief-of-staff"]
+decided = "#499"
 
 [feature.skill-chief-of-staff-roster-routing]
 name = "Roster routing for Matt's plan chain"

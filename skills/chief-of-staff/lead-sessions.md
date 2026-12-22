@@ -12,6 +12,13 @@ Several lead sessions may run in one project at once, each driving its own spec.
 
 - At your first wiki read, run `ListAgents` and ask each running lead of this project for its spec, the builder areas its tickets touch and whether it runs large work (an `implement-spec` run or a multi-ticket batch). Their answers and the notices that follow are your picture of what the other leads do.
 
+## With the user
+
+Every session the global rules' `## The lead` binds keeps these all session, a lone one too.
+
+- When a task recurs, offer a recurring job (`/loop` or `/schedule`).
+- On Windows, `!` runs Git Bash: hand the user POSIX syntax or `pwsh -NoProfile -Command '...'`.
+
 ## One spec per lead session
 
 - Drive one spec at a time. Grilling or filing another spec alongside is fine; its `implement-spec` waits until yours ends, or runs in a lead session of its own.
