@@ -14,7 +14,8 @@ whole-run lock, a file in the temp folder (RUN_PY_LOCK names another), and while
 saying so each minute.
 
 Every run keeps its temp files in a run folder of its own under %TEMP%\\claude\\claude-setup-tests (RUN_PY_TEMP names
-another parent), each worker in a folder of its own there, and removes it when it ends, red or green; it first removes
+another parent), each worker in a folder of its own there, names it in RUN_PY_RUN_FOLDER for the files its tests share,
+and removes it when it ends, red or green; it first removes
 the run folders there that killed runs left, once a day old.
 """
 import argparse
@@ -334,8 +335,10 @@ def run_temp():
             before = tempfile.tempdir
             # Why RUN_PY_LOCK too: a run nested in this one would find its default lock in its temp folder, a worker's,
             # so it would neither see that its ancestor holds the PC's lock nor wait on another holder of it.
+            # Why RUN_PY_RUN_FOLDER: each worker's temp folder is its own, so a file a run's tests share across workers
+            # (the capture tests' compiled window, #506) goes in the folder this names.
             values = dict.fromkeys(TEMP_VARS, folder)
-            values.update(RUN_PY_TEMP=parent, RUN_PY_LOCK=lock_path())
+            values.update(RUN_PY_TEMP=parent, RUN_PY_LOCK=lock_path(), RUN_PY_RUN_FOLDER=folder)
             try:
                 with environ(values):
                     tempfile.tempdir = folder
