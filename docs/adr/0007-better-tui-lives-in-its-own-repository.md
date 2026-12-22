@@ -21,8 +21,8 @@ repositories.
 
 - **Moved to Doofess/better-tui:** the mod and its tests, the marketplace (`.claude-plugin/marketplace.json`), the
   `mod-dev` builder (claude-setup's roster stands at 9), Biome with its pin and config, the mod's sections of the
-  README, the manual and the glossary, the four mod ADRs (0002, 0003, 0004 and 0006, each now a pointer here to the new
-  repository's copy), the mod's DevOps manifest entries, the docs' six pictures, and the live check's better-tui
+  README, the manual and the glossary, the four mod ADRs (0002, 0003, 0004 and 0006, which only Doofess/better-tui
+  holds now), the mod's DevOps manifest entries, the docs' six pictures, and the live check's better-tui
   parts. The open mod issues are transferred with it.
 - **Stayed in claude-setup:** the installer's cleanups of what earlier installs left for the mod (the retired status
   line, the theme file, the mod folders in `CLAUDE_CODE_PLUGIN_DIRS`), the setup check's allowance for the owner's own
@@ -51,6 +51,6 @@ repositories.
 - Users add the marketplace from `Doofess/better-tui`; an install from the old claude-setup marketplace stops getting
   updates. The owner is its only user, so there is no transition.
 - Every pull request to better-tui that changes the plugin raises its version (minor for a feature, patch for a fix),
-  by the rule ADR 0003 set and that repository now holds.
+  by the rule better-tui's ADR 0003 set.
 - A bug in code both repositories carry (the live check) gets an issue in each.
 - claude-setup's docs describe claude-setup alone, with one line pointing at the new repository.
