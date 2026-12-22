@@ -973,7 +973,7 @@ try {
       Remove-Item -LiteralPath $ownerNote -ErrorAction SilentlyContinue   # a profile left now is a leftover
     }
   }
-  Unlock-Terminal   # after the removal, so the profile never outlives the lock
+  Unlock-Terminal   # the removal's lock, where it was taken
   # After the stop, so the demo writes no theme after the files are put back; a kept demo runs on, and draws in them.
   Restore-ThemeFiles
   if ($Keep) { Write-Output 'the kept demo now draws in the theme files as they were before it, and in those it left' }
