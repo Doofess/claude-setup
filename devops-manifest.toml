@@ -245,7 +245,7 @@ status = "shipped"
 spec = "#500"
 area = "skill-writer"
 does = "Nine agents in .claude/agents/ (three builders, two scouts, three verifiers and the merger), each with its model, effort, tools and guards, the builders running the ticket loop in a worktree of their own."
-decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504, #505"
+decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504, #505, #506"
 
 [feature.shell-matrix]
 name = "Shell matrix"
@@ -285,7 +285,7 @@ status = "shipped"
 spec = "#500"
 area = "skill-writer"
 does = "setup:live-check starts a demo Claude Code window with capture.ps1, screenshots it, measures its contrast, stops it by its token and searches the installed engine's binary and types."
-decided = "#45, #52, #75, #113, #223, #224, #226, #227, #229, #236, #285, #286, #317, #320, #326, #341, #351, #353, #357, #361, #364, #375, #388, #411, #430, #431, #434, #435, #440, #444, #447, #448, #463, #488, #496, #504"
+decided = "#45, #52, #75, #113, #223, #224, #226, #227, #229, #236, #285, #286, #317, #320, #326, #341, #351, #353, #357, #361, #364, #375, #388, #411, #430, #431, #434, #435, #440, #444, #447, #448, #463, #488, #496, #504, #506"
 
 [feature.skill-pre-merge-review]
 name = "Pre-merge review"
@@ -318,7 +318,7 @@ status = "shipped"
 spec = "#500"
 area = "skill-writer"
 does = "tests/run.py runs the Python suite across a pool of worker processes sized to leave the PC usable, in a temp folder of its own, a whole run under the machine-wide lock."
-decided = "#91, #104, #281, #282, #345, #449, #461, #476, #487"
+decided = "#91, #104, #281, #282, #345, #449, #461, #476, #487, #506"
 
 [feature.superpowers-era]
 name = "Superpowers-era workflow"

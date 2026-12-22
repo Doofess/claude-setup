@@ -655,7 +655,8 @@ class RunnerTest(unittest.TestCase):
                 made = tempfile.mkdtemp()
                 with open(os.path.join(%r, name), "w") as f:
                     json.dump({"pid": os.getpid(), "seen": [tempfile.gettempdir(), os.environ.get("TEMP"),
-                               os.environ.get("TMP"), os.environ.get("TMPDIR"), child, os.path.dirname(made)]}, f)
+                               os.environ.get("TMP"), os.environ.get("TMPDIR"), child, os.path.dirname(made)],
+                               "run": os.environ.get("RUN_PY_RUN_FOLDER")}, f)
         """ % records)
         source += "".join("\n\nclass Unit%dTest(unittest.TestCase):\n    def test_records(self):\n"
                           "        record(%r)\n" % (i, str(i)) for i in range(4))
@@ -673,6 +674,8 @@ class RunnerTest(unittest.TestCase):
             folder = seen.pop()
             self.assertEqual(os.path.commonpath([parent, folder]), parent, rec)
             self.assertNotEqual(os.path.dirname(folder), parent, "a worker's folder sits inside its run's folder")
+            # #506: a file a run's tests share (the capture tests' compiled window) goes in the folder this names.
+            self.assertEqual(os.path.normcase(os.path.abspath(rec["run"] or "")), os.path.dirname(folder), rec)
             self.assertEqual(folders.setdefault(rec["pid"], folder), folder, "one folder per worker")
         self.assertEqual(len(os.listdir(records)), 4)
         self.assertEqual(len(set(folders.values())), len(folders), "each worker has its own folder")

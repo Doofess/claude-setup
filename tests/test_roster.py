@@ -933,8 +933,10 @@ class RosterTest(unittest.TestCase):
             # #104: each cycle runs one class; a slow seam's whole file runs through the runner's pool.
             "installer-dev": [suite, "tests.test_install.ParseTest_powershell", "install.ps1 -Check",
                               "python -m unittest tests.test_install.<Class> -q", suite + " -p test_install.py"],
-            "skill-writer": [suite, "python -m unittest tests.test_agent_hooks.<Class> -q",
-                             suite + " -p test_agent_hooks.py", plugins],
+            # #506: the live-check tests left the hooks' file for their own, each file slow enough serially for both.
+            "skill-writer": [suite, "python -m unittest tests.test_agent_hooks.<Class> -q", suite + " -p test_agent_hooks.py",
+                             "python -m unittest tests.test_live_check.<Class> -q", suite + " -p test_live_check.py",
+                             plugins],
             "docs-writer": [suite],
             "test-runner": [suite, plugins],
             "merger": [suite, plugins],  # #103 item 8: the merge commit's plugins are validated too
