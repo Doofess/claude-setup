@@ -8,11 +8,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import load
+from support import load, write
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOKS = os.path.join(ROOT, ".claude", "hooks")
@@ -47,14 +48,6 @@ def run_hook(script, payload, *args, raw=None):
 
 def shell(command, tool="Bash", cwd=None):
     return {"tool_name": tool, "tool_input": {"command": command}, "cwd": cwd or ROOT}
-
-
-def write(folder, rel, text):
-    path = os.path.join(folder, *rel.split("/"))
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", newline="\n") as f:
-        f.write(text)
-    return path
 
 
 def git(cwd, *args):
@@ -128,6 +121,18 @@ class CheckEditTest(unittest.TestCase):
         with mock.patch.object(CHECK.subprocess, "run", lambda *a, **k: seen.update(k)):
             CHECK.run(["x"])
         self.assertEqual((seen.get("encoding"), seen.get("errors")), ("utf-8", "replace"))
+
+
+class LintConfigTest(unittest.TestCase):
+    """ruff.toml, the lint check_edit.py runs on each edit."""
+
+    def test_every_plain_path_it_exempts_exists(self):
+        # PR #510 review: an exemption outlived the script it was for, and would pass to any later file of that name.
+        with open(os.path.join(ROOT, "ruff.toml"), "rb") as f:
+            ignores = tomllib.load(f)["lint"]["per-file-ignores"]
+        plain = [path for path in ignores if not re.search(r"[*?\[{]", path)]
+        self.assertTrue(plain)
+        self.assertEqual([path for path in plain if not os.path.exists(os.path.join(ROOT, path))], [])
 
 
 class GuardCase(unittest.TestCase):

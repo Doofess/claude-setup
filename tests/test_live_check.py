@@ -19,7 +19,7 @@ import uuid
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import load, png_file
+from support import load, png_file, write
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHECK_EDIT = os.path.join(ROOT, ".claude", "hooks", "check_edit.py")  # its Windows PowerShell 5.1 parse, run here too
@@ -171,14 +171,6 @@ def quiet_form():
                 raise AssertionError("QuietForm did not compile:\n" + p.stdout + p.stderr)
             os.replace(new, dll)
     return dll
-
-
-def write(folder, rel, text):
-    path = os.path.join(folder, *rel.split("/"))
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", newline="\n") as f:
-        f.write(text)
-    return path
 
 
 CHECK = load(CHECK_EDIT, "check_edit") if os.path.isfile(CHECK_EDIT) else None
@@ -1424,32 +1416,30 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # #440 (spec #409's live check discarded a batch of demos started together): two -Background captures at once
         # each add a profile of their own, holding the lock for each edit alone, and each tab keeps its title and
         # scheme through the other's add (FAKE_WT_RELOAD). So a running capture's profile is no refusal.
-        for first, second in ((("-Background", "f6f5f3"), ("-Background", "0c0c0c")),):
-            with self.subTest(first=first, second=second):
-                env = self.terminal()
-                path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
-                with open(path, "rb") as f:
-                    before = f.read()
-                env.update(FAKE_WT_SETTINGS=path, FAKE_WT_RELOAD="1", FAKE_WT_TAB="asked",
-                           LEAD_MACHINE_LOCK=os.path.join(env["LOCALAPPDATA"], "machine.lock"))  # one lock for both
-                runs = [self.paused_capture(env, args, wait=False) for args in (first, second)]
-                for p, release, said in runs:
-                    self.wait_up(p, release, said)  # both demos run at once
-                with open(path, encoding="utf-8") as f:
-                    during = f.read()
-                tokens = {re.search(r"livecheck-([0-9a-f]{32})", said()).group(1) for p, release, said in runs}
-                self.assertEqual(len(tokens), 2)
-                for token in tokens:
-                    self.assertIn('"name":"livecheck-%s"' % token, during)  # each its own entry, side by side
-                for p, release, said in runs:
-                    open(release, "w").close()
-                for p, release, said in runs:
-                    p.wait(180)
-                    self.assertEqual(p.returncode, 0, said())
-                    self.assertIn("saved ", said())
-                    self.assertIn("closed its window, LIVECHK", said())
-                with open(path, "rb") as f:
-                    self.assertEqual(f.read(), before)  # byte for byte: both captures' entries out
+        env = self.terminal()
+        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
+        with open(path, "rb") as f:
+            before = f.read()
+        env.update(FAKE_WT_SETTINGS=path, FAKE_WT_RELOAD="1", FAKE_WT_TAB="asked",
+                   LEAD_MACHINE_LOCK=os.path.join(env["LOCALAPPDATA"], "machine.lock"))  # one lock for both
+        runs = [self.paused_capture(env, ("-Background", colour), wait=False) for colour in ("f6f5f3", "0c0c0c")]
+        for p, release, said in runs:
+            self.wait_up(p, release, said)  # both demos run at once
+        with open(path, encoding="utf-8") as f:
+            during = f.read()
+        tokens = {re.search(r"livecheck-([0-9a-f]{32})", said()).group(1) for p, release, said in runs}
+        self.assertEqual(len(tokens), 2)
+        for token in tokens:
+            self.assertIn('"name":"livecheck-%s"' % token, during)  # each its own profile, side by side
+        for p, release, said in runs:
+            open(release, "w").close()
+        for p, release, said in runs:
+            p.wait(180)
+            self.assertEqual(p.returncode, 0, said())
+            self.assertIn("saved ", said())
+            self.assertIn("closed its window, LIVECHK", said())
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before)  # byte for byte: both captures' profiles out
 
     def test_a_capture_holds_the_lock_only_while_it_edits_terminals_settings(self):
         # #431 (C16): a capture takes the machine-wide lock for its add and its removal alone, so a merge or an install
@@ -1786,32 +1776,29 @@ function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $Lite
         # PR #465 review: an install holds the lock its whole run, so a removal that gave up on it left its profile in,
         # and every capture after refused it as "whose capture is gone". Its note now says its removal left it, as
         # added, and the next capture takes it out in its own add.
-        for first in (("-Background", "0c0c0c"),):
-            with self.subTest(first=first):
-                env = self.terminal()
-                release = self.hold_lock_until_released(env)
-                path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
-                with open(path, "rb") as f:
-                    before = f.read()
-                lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
-                env.update(FAKE_WT_SETTINGS=path, LIVECHECK_LOCK_WAIT="3", LEAD_MACHINE_LOCK=lock, FAKE_WT_TAB="asked")
-                capture, said, png = self.start_capture(first, True, env)
-                capture.wait(120)
-                self.assertEqual(capture.returncode, 1, said())
-                token = re.search(r"livecheck-([0-9a-f]{32})", said()).group(1)
-                note = os.path.join(CAPTURE_TEMP, "livecheck-%s.owner" % token)
-                self.addCleanup(lambda n=note: os.path.exists(n) and os.remove(n))
-                self.assertIn("The next capture that edits Terminal's settings takes it out", said())
-                open(release, "w").close()
-                self.wait_ended(release + ".pid", "the holder of %s" % release)
-                del env["FAKE_LOCK_HOLD"]
-                code, out, png, settings = self.capture("-Background", "f6f5f3", env=env)
-                self.assertEqual(code, 0, out)
-                self.assertRegex(out, r"took temporary profile livecheck-%s out of .*: a capture's removal had "
-                                      r"left it" % token)
-                self.assertFalse(os.path.exists(note))
-                with open(path, "rb") as f:
-                    self.assertEqual(f.read(), before, out)  # both captures' profiles out
+        env = self.terminal()
+        release = self.hold_lock_until_released(env)
+        path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
+        with open(path, "rb") as f:
+            before = f.read()
+        lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
+        env.update(FAKE_WT_SETTINGS=path, LIVECHECK_LOCK_WAIT="3", LEAD_MACHINE_LOCK=lock, FAKE_WT_TAB="asked")
+        capture, said, png = self.start_capture(("-Background", "0c0c0c"), True, env)
+        capture.wait(120)
+        self.assertEqual(capture.returncode, 1, said())
+        token = re.search(r"livecheck-([0-9a-f]{32})", said()).group(1)
+        note = os.path.join(CAPTURE_TEMP, "livecheck-%s.owner" % token)
+        self.addCleanup(lambda: os.path.exists(note) and os.remove(note))
+        self.assertIn("The next capture that edits Terminal's settings takes it out", said())
+        open(release, "w").close()
+        self.wait_ended(release + ".pid", "the holder of %s" % release)
+        del env["FAKE_LOCK_HOLD"]
+        code, out, png, settings = self.capture("-Background", "f6f5f3", env=env)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"took temporary profile livecheck-%s out of .*: a capture's removal had left it" % token)
+        self.assertFalse(os.path.exists(note))
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before, out)  # both captures' profiles out
 
     @staticmethod
     def tallest():
