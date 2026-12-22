@@ -2019,13 +2019,18 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         write(folder, "claude.cmd", "@echo off\r\n" + script)
         return folder + os.pathsep + os.environ["PATH"]
 
-    def capture_command(self, args, window, env, shell):
-        """The command line, environment and PNG path of a capture with args."""
-        folder = tempfile.mkdtemp(prefix="capture test ")
-        self.addCleanup(shutil.rmtree, folder, True)
-        png = os.path.join(folder, "a.png")
+    def capture_command(self, args, window, env, shell, picture=None, location=None):
+        """The command line, environment and PNG path of a capture with args: its -Out the text picture, else a.png in a
+        fresh folder, with PowerShell's location set to the folder location first, where one is given."""
+        if picture is None:
+            folder = tempfile.mkdtemp(prefix="capture test ")
+            self.addCleanup(shutil.rmtree, folder, True)
+            picture = os.path.join(folder, "a.png")
+        png = picture
         wait = "" if "-Wait" in args else "-Wait 2 "  # a -Wait of the test's own, else 2
-        command = self.QUIET_WINDOW + "& '%s' -Out '%s' %s%s; exit $LASTEXITCODE" % (CAPTURE, png, wait, " ".join(args))
+        where = "Set-Location -LiteralPath '%s'; " % location if location else ""
+        command = self.QUIET_WINDOW + where + "& '%s' -Out '%s' %s%s; exit $LASTEXITCODE" % (
+            CAPTURE, png, wait, " ".join(args))
         # Why a scratch config folder by default: capture.ps1 reads the installed plugins and agents there, never the
         # user's. Why a lock file of the test's own (#375): a -Font capture takes the machine-wide lock, never this PC's.
         config = tempfile.mkdtemp(prefix="capture config ")
@@ -2055,15 +2060,16 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
             env["PATH"] = self.fake_claude("echo %s\r\n" % self.TOP_USAGE)
         return [shell, "-NoProfile", "-NonInteractive", "-Command", command], env, png
 
-    def run_capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
-        command, env, png = self.capture_command(args, window, env, shell)
+    def run_capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None, picture=None, location=None):
+        command, env, png = self.capture_command(args, window, env, shell, picture, location)
         # Why twice GIVE_UP and 2 min more: a -Then capture waits it out at most twice, once a turn, then stops its demo.
         p = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True,
                            timeout=2 * int(self.GIVE_UP[1]) + 120, creationflags=OWN_CONSOLE)
         return p, png
 
-    def capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None):
-        p, png = self.run_capture(*args, window=window, env=env, shell=shell, cwd=cwd)
+    def capture(self, *args, window=True, env=None, shell="powershell.exe", cwd=None, picture=None, location=None):
+        p, png = self.run_capture(*args, window=window, env=env, shell=shell, cwd=cwd, picture=picture,
+                                  location=location)
         token = re.search(r"livecheck-([0-9a-f]{32})", p.stdout)
         self.assertIsNotNone(token, p.stdout + p.stderr)
         settings = os.path.join(CAPTURE_TEMP, "livecheck-%s.json" % token.group(1))
@@ -2101,6 +2107,68 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertIn("closed its window, LIVECHK", out)
         self.assertFalse(os.path.exists(settings))
         self.assertIn(" --permission-mode bypassPermissions ", out)  # no prompt, no turn: it renders as before
+
+    def test_a_picture_in_a_folder_not_there_yet_makes_that_folder_and_is_saved(self):
+        # #496: two live checks on 2026-12-22 each lost a run to an -Out whose folder did not exist yet. One frame and a
+        # burst's frames, saved beside -Out, each make the picture's missing folders and are saved there.
+        for frames, names in (("1", ["a.png"]), ("2", ["a-01.png", "a-02.png"])):
+            with self.subTest(frames=frames):
+                folder = os.path.join(self.fresh_folder("capture out "), "new", "deeper")
+                code, out, png, settings = self.capture("-Frames", frames, picture=os.path.join(folder, "a.png"))
+                self.assertEqual(code, 0, out)
+                for name in names:
+                    self.assertIn("saved " + os.path.join(folder, name), out)
+                self.assertEqual(sorted(os.listdir(folder)), names, out)
+
+    def fresh_folder(self, prefix):
+        """A new empty folder, removed after the test."""
+        folder = tempfile.mkdtemp(prefix=prefix)
+        self.addCleanup(shutil.rmtree, folder, True)
+        return folder
+
+    def test_a_picture_path_is_read_as_powershell_reads_it(self):
+        # PR #498 review: .NET reads a path against its own current folder, not PowerShell's location, and takes ~ as a
+        # folder's name, so -Out '~\shots\a.png' made a ~ folder in the checkout. -Out goes where PowerShell's own
+        # commands put it: under the home folder, or the caller's location, and nothing lands in .NET's current folder.
+        home = self.fresh_folder("capture home ")
+        location = self.fresh_folder("capture location ")
+        dotnet = self.fresh_folder("capture dotnet ")  # the process's current folder, which PowerShell's location is not
+        for picture, want in (("~\\shots\\a.png", os.path.join(home, "shots", "a.png")),
+                              ("pics\\a.png", os.path.join(location, "pics", "a.png"))):
+            with self.subTest(picture=picture):
+                code, out, png, settings = self.capture(
+                    picture=picture, location=location, cwd=dotnet,
+                    env={"USERPROFILE": home, "HOME": home})
+                self.assertEqual(code, 0, out)
+                self.assertIn("saved " + want, out)
+                self.assertTrue(os.path.isfile(want), out)
+                self.assertEqual(os.listdir(dotnet), [], out)
+
+    def test_a_picture_path_that_is_no_file_path_is_refused_before_a_window_starts(self):
+        # PR #498 review: a path on another provider's drive (the registry's HKCU:) names no file, and .NET would take
+        # its provider path for a folder in its current one.
+        dotnet = self.fresh_folder("capture dotnet ")
+        p, png = self.run_capture(picture="HKCU:\\livecheck-test\\a.png", window=False, cwd=dotnet)
+        out = p.stdout + p.stderr
+        self.assertNotEqual(p.returncode, 0, out)
+        self.assertIn("refused: -Out", out)
+        self.assertNotIn("started:", out)
+        self.assertEqual(os.listdir(dotnet), [], out)
+
+    def test_a_capture_that_saves_no_picture_makes_no_folder_for_it(self):
+        # PR #498 review: the picture's folder is made only as it is saved, so a capture refused for an option, or whose
+        # window was never found, leaves the path as it found it.
+        for args, window, said in ((("-Frames", "0"), True, "refused: -Frames"), ((), False, "window not found")):
+            with self.subTest(said=said):
+                root = self.fresh_folder("capture out ")
+                p, png = self.run_capture(*args, window=window, picture=os.path.join(root, "new", "deeper", "a.png"))
+                out = p.stdout + p.stderr
+                token = re.search(r"livecheck-([0-9a-f]{32})", out)
+                if token:  # the demo's settings file, which a capture that got as far as its window writes
+                    settings = os.path.join(CAPTURE_TEMP, "livecheck-%s.json" % token.group(1))
+                    self.addCleanup(lambda s=settings: os.path.exists(s) and os.remove(s))
+                self.assertIn(said, out)
+                self.assertEqual(os.listdir(root), [], out)
 
     def test_a_prompted_demo_runs_outside_bypass(self):
         # #113 (SIM 0009 attempt 3): a prompt runs a turn in a session with none of the calling agent's guards.
