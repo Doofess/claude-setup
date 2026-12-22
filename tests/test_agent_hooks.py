@@ -1736,18 +1736,6 @@ class StopDemoScriptTest(unittest.TestCase):
         self.assertFalse(os.path.exists(settings))
         self.assertFalse(os.path.exists(marker))
 
-    def test_a_kept_shell_demos_list_file_goes_with_its_settings_file(self):
-        # #430: a -Shell demo's gate reads livecheck-<token>.shell, so once the demo is stopped it refuses every call.
-        token = uuid.uuid4().hex
-        settings = self.settings_file(token)
-        listed = settings[:-len(".json")] + ".shell"
-        with open(listed, "w") as f:
-            f.write("{}")
-        self.addCleanup(lambda: os.path.exists(listed) and os.remove(listed))
-        code, out = self.stop_demo("livecheck-" + token)
-        self.assertEqual(code, 0, out)
-        self.assertFalse(os.path.exists(listed))
-
     def test_a_late_start_marker_goes_with_its_settings_file(self):
         # PR #225 review round 3 finding 1: a SessionStart hook that runs after capture.ps1 removed livecheck-<token>.start
         # (a slow start-up, a trust prompt, a kept demo still booting) writes it again.
@@ -1847,11 +1835,6 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
       $t = [IO.File]::ReadAllText($env:FAKE_WT_SETTINGS)
       [IO.File]::WriteAllText($env:FAKE_WT_SETTINGS, $t.Replace($env:FAKE_WT_FROM, $env:FAKE_WT_TO))
     }
-    # With FAKE_WT_DROP, someone takes a capture's scheme out, with the space before it and the comma after.
-    if ($env:FAKE_WT_DROP) {
-      $t = [IO.File]::ReadAllText($env:FAKE_WT_SETTINGS)
-      [IO.File]::WriteAllText($env:FAKE_WT_SETTINGS, [regex]::Replace($t, '\s*\{"name":"livecheck-[0-9a-f]{32}"[^}]*\},?', ''))
-    }
   }
   # With FAKE_WT_TAB, the Terminal profile each tab opens in, one per launch, comma-separated ('asked': the --profile
   # given): the settings file's profile_id.py hook runs with it as WT_PROFILE_ID, as the engine runs SessionStart.
@@ -1917,10 +1900,7 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
     # With FAKE_CONTEXT, a typed /context runs that file: a doskey macro in the fake's console, under cmd.exe, the
     # name cmd reads its input as whatever its file is called.
     $macro = if ($env:FAKE_CONTEXT) { "doskey /exename=cmd.exe /context=call `"$env:FAKE_CONTEXT`" & " } else { '' }
-    # With FAKE_KEY_LOG, the fake runs the console reader FAKE_KEY_READER in its console instead, which writes the
-    # FAKE_KEY_COUNT key records it reads there to that file.
-    $run = if ($env:FAKE_KEY_LOG) { "/d /c python -I -S `"$env:FAKE_KEY_READER`" `"$env:FAKE_KEY_LOG`" `"$env:FAKE_KEY_LOG.ready`" $env:FAKE_KEY_COUNT &" } else { "/d /k $macro" }
-    $psi = New-Object Diagnostics.ProcessStartInfo $env:FAKE_CLAUDE, "$run rem --settings $(Split-Path -Leaf $settings)"
+    $psi = New-Object Diagnostics.ProcessStartInfo $env:FAKE_CLAUDE, "/d /k $macro rem --settings $(Split-Path -Leaf $settings)"
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     [void][Diagnostics.Process]::Start($psi)
     if ($hooks.SessionStart) {
@@ -1935,14 +1915,6 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
       [IO.File]::WriteAllText($hold, "@$($hooks.PreToolUse[0].hooks[0].command) < `"$env:FAKE_HOLD_INPUT`"`r`n")
     }
     if ($env:FAKE_FIRST_ROW) { [IO.File]::AppendAllText($env:FAKE_TRANSCRIPT, $env:FAKE_FIRST_ROW) }
-    elseif ($env:FAKE_FIRST_TURN) {
-      # With FAKE_FIRST_TURN, the first turn runs that .cmd file apart (it may call hold.cmd, then stop.cmd), and goes
-      # on past this. Why its output redirected: a hold outlives the capture's own output, which the test reads to its end.
-      $psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', "/d /c call `"$env:FAKE_FIRST_TURN`""
-      $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-      $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
-      [void][Diagnostics.Process]::Start($psi)
-    }
     else { & cmd.exe /d /c "call `"$stop`"" }   # the first turn ends
   }
   if (-not $env:QUIET_WINDOW) { return }
@@ -1959,8 +1931,8 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
     }
     $f.FormBorderStyle = 'None'; $f.Size = New-Object Drawing.Size([int]$wh[0], [int]$wh[1])
   }
-  # The window draws on FAKE_WINDOW_BACK (rrggbb), else on the capture's own scheme's #D0D0D0 when the tab asks for it.
-  $back = if ($env:FAKE_WINDOW_BACK) { $env:FAKE_WINDOW_BACK } elseif ($ArgumentList -match '--colorScheme livecheck-') { 'D0D0D0' }
+  # The window draws on FAKE_WINDOW_BACK (rrggbb).
+  $back = $env:FAKE_WINDOW_BACK
   # With FAKE_WT_RELOAD, Terminal reloads its settings file (FAKE_WT_SETTINGS) while the tab runs, as it does after every
   # write to it, and rebuilds the tab's settings from its profile alone (v1.25.3131.0: TerminalPaneContent::UpdateSettings
   # looks the profile up in TerminalSettingsCache::TryLookup, which makes them with CreateWithProfile, and
@@ -1992,22 +1964,13 @@ function Start-Process { [CmdletBinding()] param([Parameter(Position=0)]$FilePat
     $l.Location = New-Object Drawing.Point(10, 20); $f.Controls.Add($l)
   }
   $f.Show() }
-# With REAL_MS_SLEEP, a wait in milliseconds is real (a burst's frames keep their spacing); every other returns at once.
-# With FAKE_SLEEP_LOG, each wait in seconds is noted in that file, one line each.
+# Every wait returns at once. With FAKE_SLEEP_LOG, each wait in seconds is noted in that file, one line each.
 function Start-Sleep { param($Seconds, $Milliseconds)
-  if ($env:FAKE_SLEEP_LOG -and $null -ne $Seconds) { [IO.File]::AppendAllText($env:FAKE_SLEEP_LOG, "$Seconds`n") }
-  if ($env:REAL_MS_SLEEP -and $Milliseconds) { Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds } }
+  if ($env:FAKE_SLEEP_LOG -and $null -ne $Seconds) { [IO.File]::AppendAllText($env:FAKE_SLEEP_LOG, "$Seconds`n") } }
 # With FAKE_SCRATCH, the standing scratch folder's subfolders exist, so no test makes or reads the real one.
 function Test-Path { [CmdletBinding()] param([Parameter(Position=0)]$Path, $LiteralPath, $PathType)
   if ($env:FAKE_SCRATCH -and "$LiteralPath" -like 'C:\dev\livecheck-scratch\*') { return $true }
   Microsoft.PowerShell.Management\Test-Path @PSBoundParameters }
-# With FAKE_SCRATCH_DIR, a folder listing under the standing scratch folder lists that folder's files in its place.
-function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $LiteralPath, $Filter, [switch]$File,
-    [switch]$Force)
-  if ($env:FAKE_SCRATCH_DIR -and "$LiteralPath" -like 'C:\dev\livecheck-scratch\*') {
-    $PSBoundParameters['LiteralPath'] = $env:FAKE_SCRATCH_DIR + "$LiteralPath".Substring('C:\dev\livecheck-scratch'.Length)
-  }
-  Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters }
 """
 
     TOP_USAGE = "Usage: claude [options] [command] [prompt]"
@@ -2032,7 +1995,8 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         command = self.QUIET_WINDOW + where + "& '%s' -Out '%s' %s%s; exit $LASTEXITCODE" % (
             CAPTURE, png, wait, " ".join(args))
         # Why a scratch config folder by default: capture.ps1 reads the installed plugins and agents there, never the
-        # user's. Why a lock file of the test's own (#375): a -Font capture takes the machine-wide lock, never this PC's.
+        # user's. Why a lock file of the test's own (#375): a -Background capture takes the machine-wide lock, never this
+        # PC's.
         config = tempfile.mkdtemp(prefix="capture config ")
         self.addCleanup(shutil.rmtree, config, True)
         # Why a temp folder of the tests' own (PR #465 review): capture.ps1 writes its demo's settings file and its
@@ -2046,10 +2010,10 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         pc = load(MACHINE_LOCK, "machine_lock_pc").LOCK
         self.assertTrue(lock and os.path.normcase(os.path.abspath(lock)) != os.path.normcase(pc),
                         "a capture test takes a lock file of the test's own, not %r" % lock)
-        # Why (PR #465 review): a -Font, -FontSize, -Background or -Profile capture reads, and may edit, the settings of
-        # the Terminal wt starts, found under LOCALAPPDATA, so a test of one names a stand-in's (terminal()), never this
-        # PC's own. A -Keep tab on a bundled scheme keeps wt's flags alone, and reads none.
-        if {"-Font", "-FontSize", "-Profile"} & set(args) or ("-Background" in args and "-Keep" not in args):
+        # Why (PR #465 review): a -Background capture reads, and edits, the settings of the Terminal wt starts, found
+        # under LOCALAPPDATA, so a test of one names a stand-in's (terminal()), never this PC's own. A -Keep tab keeps
+        # wt's flags alone, and reads none.
+        if "-Background" in args and "-Keep" not in args:
             local = os.path.normcase(os.path.abspath(env.get("LOCALAPPDATA", "")))
             self.assertNotEqual(local, os.path.normcase(os.path.abspath(os.environ.get("LOCALAPPDATA", ""))),
                                 "a capture test that reads Terminal's settings passes a LOCALAPPDATA of its own")
@@ -2109,16 +2073,13 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertIn(" --permission-mode bypassPermissions ", out)  # no prompt, no turn: it renders as before
 
     def test_a_picture_in_a_folder_not_there_yet_makes_that_folder_and_is_saved(self):
-        # #496: two live checks on 2026-12-22 each lost a run to an -Out whose folder did not exist yet. One frame and a
-        # burst's frames, saved beside -Out, each make the picture's missing folders and are saved there.
-        for frames, names in (("1", ["a.png"]), ("2", ["a-01.png", "a-02.png"])):
-            with self.subTest(frames=frames):
-                folder = os.path.join(self.fresh_folder("capture out "), "new", "deeper")
-                code, out, png, settings = self.capture("-Frames", frames, picture=os.path.join(folder, "a.png"))
-                self.assertEqual(code, 0, out)
-                for name in names:
-                    self.assertIn("saved " + os.path.join(folder, name), out)
-                self.assertEqual(sorted(os.listdir(folder)), names, out)
+        # #496: two live checks on 2026-12-22 each lost a run to an -Out whose folder did not exist yet. The capture
+        # makes the picture's missing folders and saves it there.
+        folder = os.path.join(self.fresh_folder("capture out "), "new", "deeper")
+        code, out, png, settings = self.capture(picture=os.path.join(folder, "a.png"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("saved " + os.path.join(folder, "a.png"), out)
+        self.assertEqual(os.listdir(folder), ["a.png"], out)
 
     def fresh_folder(self, prefix):
         """A new empty folder, removed after the test."""
@@ -2158,7 +2119,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
     def test_a_capture_that_saves_no_picture_makes_no_folder_for_it(self):
         # PR #498 review: the picture's folder is made only as it is saved, so a capture refused for an option, or whose
         # window was never found, leaves the path as it found it.
-        for args, window, said in ((("-Frames", "0"), True, "refused: -Frames"), ((), False, "window not found")):
+        for args, window, said in ((("-Theme", "'my theme'"), True, "refused: -Theme"), ((), False, "window not found")):
             with self.subTest(said=said):
                 root = self.fresh_folder("capture out ")
                 p, png = self.run_capture(*args, window=window, picture=os.path.join(root, "new", "deeper", "a.png"))
@@ -2198,53 +2159,6 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         for args in ((), ("-Prompt", "hello")):
             code, out, png, settings = self.capture(*args, window=False)
             self.assertIn(" --no-chrome ", out, args)
-
-    def test_a_listed_launch_flag_reaches_the_demos_command_line(self):
-        # #444: a check of the --verbose transcript needed a patched capture.ps1 (SIM 0062). The flag comes before the
-        # tool lists, which take every word up to the next option, and the prompt stays last.
-        # A name without its -- is the same flag: under pwsh -File, -Flags --verbose binds --verbose as a parameter.
-        for args in (("-Flags", "--verbose"), ("-Flags", "verbose", "-Prompt", "hello", "-Tools", *self.LEAD,
-                                               "-Project", "lc-tools")):
-            code, out, png, settings = self.capture(*args, window=False, env={"FAKE_SCRATCH": "1"})
-            line = self.started(out)
-            self.assertRegex(line, r' --settings ("[^"]+"|\S+) --verbose( |$)', args)
-            self.assertEqual(line.count("--verbose"), 1, line)
-        self.assertTrue(line.endswith(" hello"), line)
-        self.assertRegex(line, r"--verbose .*--allowedTools")
-        code, out, png, settings = self.capture(window=False)
-        self.assertNotIn("--verbose", out)
-
-    def test_a_launch_flag_off_the_list_is_refused_before_a_window_starts_with_its_reason(self):
-        # #444: each flag that would widen the demo's reach names why; any other is off the list until probed.
-        widening = {"--dangerously-skip-permissions": "permission", "--allow-dangerously-skip-permissions": "permission",
-                    "--permission-mode": "permission", "--permission-mode=plan": "permission", "--add-dir": "folder",
-                    "--settings": "settings", "--setting-sources": "settings", "--mcp-config": "MCP",
-                    "--plugin-dir": "plugin", "--allowedTools": "tool",
-                    "--allowed-tools": "tool", "--disallowedTools": "tool", "--disallowed-tools": "tool",
-                    "--tools": "tool", "--agent": "agent", "--agents": "agent", "--system-prompt": "system prompt",
-                    "--append-system-prompt": "system prompt", "--chrome": "Chrome", "--ide": "IDE",
-                    "-p": "print", "--print": "print", "--resume": "session", "--continue": "session",
-                    "-c": "session", "-r": "session", "--fork-session": "session", "--debug": "list",
-                    "--model": "list", "dangerously-skip-permissions": "permission", "add-dir": "folder"}
-        for flag, why in widening.items():
-            p, png = self.run_capture("-Flags", "'--verbose %s'" % flag, window=False)
-            out = p.stdout + p.stderr
-            self.assertEqual(p.returncode, 1, "%s\n%s" % (flag, out))
-            self.assertIn("refused: -Flags", out, flag)
-            self.assertIn(flag.split("=")[0], out, flag)
-            self.assertIn(why, out, flag)
-            self.assertNotIn("started:", out, flag)
-
-    def test_keys_off_their_list_or_with_no_turn_to_follow_are_refused_before_a_window_starts(self):
-        # #444: a name that is no key says the keys it takes; keys follow a turn, so a demo with none (it runs in
-        # bypass) or with two first turns refuses them, as -Then; and a burst runs during a turn the keys follow.
-        p, png = self.run_capture("-Prompt", "hi", "-Keys", "'ctrl+o shift+tab'", window=False)
-        self.assertIn("ctrl+o, escape, enter", p.stdout)
-        self.assertIn("'shift+tab'", p.stdout)
-        for args in (("-Prompt", "hi", "-Keys", "'ctrl+o shift+tab'"), ("-Prompt", "hi", "-Keys", "' '"),
-                     ("-Keys", "ctrl+o"), ("-Agent", "designer", "-Prompt", "hi", "-Keys", "ctrl+o"),
-                     ("-Prompt", "hi", "-Then", "go", "-Frames", "3", "-BurstAfter", "5", "-Keys", "ctrl+o")):
-            self.assert_refused_before_a_window(*args)
 
     def test_a_prompted_demo_is_told_it_is_a_demo_and_keeps_its_prompt_last(self):
         # 2026-11-30: a prompted demo loaded the lead's rules and started on the lead's work.
@@ -2652,231 +2566,6 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertIn("saved " + png, out)  # the picture still shows where the demo stood
         self.assertFalse(os.path.exists(settings))
 
-    def key_reader(self, env, folder, count):
-        """The fake demo reads count key records in its console, as TypePromptScriptTest's stand-in; returns a wait for
-        them."""
-        log = os.path.join(folder, "keys.jsonl")
-        env.update(FAKE_KEY_LOG=log, FAKE_KEY_COUNT=str(count), FAKE_KEY_READER=write(folder, "reader.py",
-                                                                                     CONSOLE_READER))
-
-        def records():
-            for _ in range(300):  # 30 s: the reader ends once it has them, or after its own 20 s
-                if os.path.exists(log):
-                    break
-                time.sleep(0.1)
-            with open(log, encoding="utf-8") as f:
-                return [json.loads(line) for line in f if line.strip()]
-        return records
-
-    def test_keys_are_pressed_in_the_demos_console_after_its_first_turn_then_the_capture_follows(self):
-        # #444 (SIM 0062): ctrl+o's detailed transcript needed a patched capture.ps1. The keys follow the first turn's
-        # Stop hook, then the screen's redraw, then the capture.
-        env, folder = self.fake_engine()
-        records = self.key_reader(env, folder, 4)
-        code, out, png, settings = self.capture("-Prompt", "hello", "-Keys", "'ctrl+o Escape'", *self.GIVE_UP, env=env)
-        self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys ctrl\+o, escape in claude\.exe \d+.*saved ")
-        self.assertNotIn("second turn", out)
-        self.assertEqual(records(), [[1, 0x4F, 0x18, 0x0F, 0x8], [0, 0x4F, 0x18, 0x0F, 0x8],
-                                     [1, 0x1B, 0x01, 0x1B, 0], [0, 0x1B, 0x01, 0x1B, 0]])
-        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # the turn markers go with the demo
-
-    def test_keys_beside_a_second_prompt_are_pressed_after_its_turn(self):
-        env, folder = self.fake_engine()
-        then = 'call "%s"' % os.path.join(folder, "stop.cmd")  # the second turn ends, and the fake runs on
-        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Keys", "enter",
-                                                *self.GIVE_UP, env=env)
-        self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"(?s)first turn ended.*second turn ended: its Stop hook ran.*pressed -Keys enter in "
-                              r"claude\.exe \d+.*saved ")
-
-    def test_keys_after_a_turn_that_never_ends_are_not_pressed_and_exit_1(self):
-        for args in (("-Prompt", "hello"), ("-Prompt", "hello", "-Then", "x")):
-            code, out, png, settings = self.capture(*args, "-Keys", "ctrl+o", "-TurnWait", "1")
-            self.assertEqual(code, 1, out)
-            self.assertIn("-Keys were not pressed", out)
-            self.assertNotIn("pressed -Keys", out)
-            self.assertIn("saved " + png, out)
-
-    def png_shape(self, path):
-        """A PNG's width, height, bit depth and colour type, from its IHDR."""
-        with open(path, "rb") as f:
-            head = f.read(26)
-        self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n", path)
-        return struct.unpack(">IIBB", head[16:26])
-
-    def test_a_burst_saves_its_frames_in_order_the_interval_apart_then_stops_the_demo(self):
-        # #388: one frame caught the light shimmer only by luck (PR #387, #385), so a burst takes several, a set time
-        # apart, each saved beside the others and named in order, each a capture as one frame is.
-        text = {"FAKE_WINDOW_TEXT": "Thinking"}
-        code, out, png, settings = self.capture("-Frames", "3", "-Interval", "300", env={"REAL_MS_SLEEP": "1", **text})
-        self.assertEqual(code, 0, out)
-        stem = png[:-len(".png")]
-        frames = ["%s-%02d.png" % (stem, k) for k in (1, 2, 3)]
-        self.assertEqual(sorted(glob.glob(glob.escape(stem) + "*.png")), frames, out)  # no bare a.png
-        # Frame k is taken no sooner than k x -Interval after the first (the time each saved line gives, less a timer
-        # tick a wait can end early by), so the files are written in order and the burst spans its intervals, less
-        # what saving the first one took. Without the interval's waits every frame comes at about +0.00 s.
-        taken = [float(t) for t in re.findall(r"-0\d\.png \d+x\d+ at \+(\d+\.\d+) s", out)]
-        self.assertEqual(len(taken), 3, out)
-        for k, at in enumerate(taken):
-            self.assertGreaterEqual(at, k * 0.3 - 0.03, out)
-        times = [os.path.getmtime(f) for f in frames]
-        self.assertEqual(times, sorted(times), out)
-        self.assertGreaterEqual(times[-1] - times[0], 0.3, out)
-        p, single = self.run_capture(env=text)
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual({self.png_shape(f) for f in frames}, {self.png_shape(single)}, out)
-        # contrast.py measures each frame as it measures one capture: the same text row, the same result.
-        runs = [subprocess.run([sys.executable, "-I", "-S", CONTRAST, f, "f0f0f0"], capture_output=True, text=True,
-                               timeout=60) for f in [single, *frames]]
-        measured = {(m.returncode, m.stdout) for m in runs}
-        self.assertEqual(len(measured), 1, measured)
-        self.assertEqual(runs[0].returncode, 0, runs[0].stdout + runs[0].stderr)
-        self.assertIn("1 text rows", runs[0].stdout)
-        self.assertRegex(out, r"(?s)saved %s .*closed its window, LIVECHK" % re.escape(frames[-1]))  # the stop follows
-        self.assertFalse(os.path.exists(settings))
-
-    def test_a_burst_puts_back_what_one_capture_puts_back_after_its_last_frame(self):
-        # #388: a burst keeps every promise one frame keeps: the temporary profile out of Terminal's settings and the
-        # machine-wide lock freed (#375), the theme files put back, all once its last frame is saved.
-        config = tempfile.mkdtemp(prefix="capture themes ")
-        self.addCleanup(shutil.rmtree, config, True)
-        themes = os.path.join(config, "themes")
-        os.makedirs(themes)
-        env = {"FAKE_THEME_DIR": themes, "CLAUDE_CONFIG_DIR": config}
-        code, out, png, settings = self.capture("-Frames", "3", env=env)
-        self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*left paper-dark\.json in .*: it was not th")
-        self.assertEqual(sorted(os.listdir(themes)), ["paper-dark.json", "paper-light.json"], out)
-        code, out, line, before, seen, after = self.font_check("-Frames", "3")
-        self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"(?s)-03\.png \d+x\d+ at .*closed its window.*took temporary profile")
-        self.assertEqual(after, before, out)
-
-    def test_a_burst_after_a_delay_is_taken_while_the_second_turn_runs(self):
-        # #388 live check on c3a6cdf: the burst followed the second turn's end, so no frame showed its busy spinner.
-        # -BurstAfter starts it that long after -Then is typed, without waiting for the turn's Stop hook. The typed line
-        # here is a turn of about 5 s: a wait, then the Stop hook.
-        env, folder = self.fake_engine()
-        then = self.typed_turn(folder, 'ping -n 6 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd"))
-        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "3", "-Interval",
-                                                "100", "-BurstAfter", "1", *self.GIVE_UP, env=dict(env, REAL_MS_SLEEP="1"))
-        self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"(?s)first turn ended.*-03\.png \d+x\d+ at .*second turn ran through all 3 frames"
-                              r".*closed its window")
-        self.assertNotIn("second turn ended", out)
-        self.assertFalse(os.path.exists(settings))
-        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])  # its markers go with it
-
-    def typed_turn(self, folder, rest, content=None, transcript=None):
-        """A typed line that first appends to the transcript the user row the engine writes as a prompt is sent, its
-        content the line itself (or content: a user row the line did not cause), then runs rest."""
-        row = os.path.join(folder, "user.jsonl")
-        then = 'type "%s" >> "%s" & %s' % (row, transcript or os.path.join(folder, "transcript.jsonl"), rest)
-        write(folder, "user.jsonl", json.dumps({"type": "user", "message": {"role": "user", "content":
-                                                then if content is None else content}}) + "\n")
-        return then
-
-    def test_a_burst_whose_second_turn_was_never_seen_running_fails(self):
-        # PR #399 review 1: no Stop marker is no proof the turn ran. A -Then the TUI swallowed writes no user row of
-        # its own, so its frames show an idle demo: the capture says so and fails. Round 2, finding 1: a user row the
-        # -Then did not cause (a task notification, a tool result) is no proof either.
-        env, folder = self.fake_engine()
-        rest = 'ping -n 6 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd")
-        notification = [{"type": "text", "text": "<task-notification>done</task-notification>"}]
-        for then in (rest, self.typed_turn(folder, rest, content=notification)):
-            code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "3",
-                                                    "-Interval", "100", "-BurstAfter", "1", *self.GIVE_UP,
-                                                    env=dict(env, REAL_MS_SLEEP="1"))
-            self.assertEqual(code, 1, out)
-            self.assertIn("the second turn was not seen running", out)
-            self.assertNotIn("ran through", out)
-            self.assertRegex(out, r"(?s)-03\.png .*closed its window")
-
-    def test_a_burst_whose_turn_marker_cannot_be_read_counts_no_frame_running_after_it(self):
-        # PR #399 review round 2, finding 1 (built-in): a read of the turn marker that fails as the Stop hook writes it
-        # read as no turn ended, so a frame taken after the turn's end counted as running. Here the Stop hook's line
-        # goes in under a lock held 6 s, past the burst's end.
-        env, folder = self.fake_engine()
-        lock = write(folder, "lock.ps1", (
-            "$m = [regex]::Matches([IO.File]::ReadAllText('%s'), '\"([^\"]+)\"')[1].Groups[1].Value\n"
-            "$fs = [IO.File]::Open($m, 'Append', 'Write', 'None')\n"
-            "$b = [Text.Encoding]::UTF8.GetBytes(\"ended`n\"); $fs.Write($b, 0, $b.Length); $fs.Flush()\n"
-            "Start-Sleep -Seconds 6; $fs.Dispose()\n") % os.path.join(folder, "stop.cmd"))
-        then = self.typed_turn(folder, 'ping -n 2 127.0.0.1 >nul & powershell -NoProfile -File "%s" & exit' % lock)
-        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "10", "-Interval",
-                                                "300", "-BurstAfter", "0", *self.GIVE_UP, env=dict(env, REAL_MS_SLEEP="1"))
-        self.addCleanup(lambda: time.sleep(7) or [os.remove(p) for p in glob.glob(settings[:-len(".json")] + ".*")])
-        self.assertNotIn("ran through all 10 frames", out)
-        self.assertRegex(out, r"its turn marker could not be read at frame \d+")
-
-    def test_a_burst_whose_transcript_is_unknown_at_the_typing_types_no_second_prompt(self):
-        # PR #399 review round 2, finding 3: the turn is measured in the transcript past its length at the typing, so a
-        # path the hooks gave as '' (#226) or a file not there yet would count no frame, or the first prompt's row.
-        env, folder = self.fake_engine()
-        missing = os.path.join(folder, "later.jsonl")
-        rest = 'ping -n 4 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd")
-        for path in ("", missing):
-            env["FAKE_STOP_INPUT"] = write(folder, "stop-%d.json" % len(path), json.dumps(
-                {"hook_event_name": "Stop", "transcript_path": path}))
-            then = self.typed_turn(folder, rest, transcript=missing)
-            code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "2",
-                                                    "-BurstAfter", "1", *self.GIVE_UP, env=env)
-            self.assertEqual(code, 1, out)
-            self.assertIn("-Then was not typed", out)
-            self.assertIn("transcript", out)
-            self.assertNotIn("ran through", out)
-            self.assertFalse(os.path.exists(missing), out)  # never typed
-
-    def test_a_burst_whose_second_turn_ends_during_it_names_the_frames_that_show_it_running(self):
-        # PR #399 review 3, 4: a turn of about 2 s against a burst of 3.6 s. Its end is read after each frame is
-        # taken, so the frames named as running are the ones taken before the Stop marker was seen.
-        env, folder = self.fake_engine()
-        then = self.typed_turn(folder, 'ping -n 3 127.0.0.1 >nul & call "%s" & exit' % os.path.join(folder, "stop.cmd"))
-        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "10", "-Interval",
-                                                "400", "-BurstAfter", "0", *self.GIVE_UP, env=dict(env, REAL_MS_SLEEP="1"))
-        self.assertEqual(code, 0, out)
-        line = re.search(r"the second turn ran through frames (\d+) to (\d+) of 10; it had ended by frame (\d+)", out)
-        self.assertIsNotNone(line, out)
-        first, last, ended = (int(n) for n in line.groups())
-        self.assertEqual(ended, last + 1, out)
-        self.assertTrue(1 <= first <= last < 10, out)
-
-    def test_a_burst_whose_second_prompt_was_never_typed_fails(self):
-        # PR #399 review 3: -BurstAfter counts from -Then's typing; a first turn that never ends leaves it untyped.
-        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "x", "-Frames", "2", "-BurstAfter", "1",
-                                                "-TurnWait", "1")
-        self.assertEqual(code, 1, out)
-        self.assertIn("-Then was not typed", out)
-        self.assertNotIn("second turn", out)
-        self.assertRegex(out, r"(?s)-02\.png .*closed its window")
-
-    def test_a_burst_whose_second_turn_ended_before_it_fails(self):
-        # The delay is no guess the capture trusts: a turn that ended before the first frame shows no frame running.
-        env, folder = self.fake_engine()
-        then = 'call "%s" & exit' % os.path.join(folder, "stop.cmd")
-        code, out, png, settings = self.capture("-Prompt", "hello", "-Then", "'%s'" % then, "-Frames", "2",
-                                                "-BurstAfter", "3", *self.GIVE_UP, env=dict(env, REAL_MS_SLEEP="1"))
-        self.assertEqual(code, 1, out)
-        self.assertIn("the second turn ended before the burst", out)
-        self.assertRegex(out, r"(?s)-02\.png .*closed its window")  # the frames still saved, the demo still stopped
-
-    def test_a_burst_out_of_its_bounds_is_refused_before_a_window_starts(self):
-        # #388: a burst runs inside a held turn (hold.py ends a hold after 300 s) and inside the capture's timeout, so
-        # it is bounded; frames closer than a save takes cannot keep their spacing; -Interval spaces two frames or more.
-        for args in (("-Frames", "0"), ("-Frames", "-2"), ("-Frames", "31"), ("-Frames", "3", "-Interval", "49"),
-                     ("-Frames", "3", "-Interval", "2001"), ("-Interval", "300"), ("-Frames", "1", "-Interval", "300"),
-                     # -BurstAfter times a burst from -Then's typing: it needs both, a turn to run, and 0 to 60 s.
-                     ("-Prompt", "hi", "-Then", "go", "-BurstAfter", "5"),
-                     ("-Prompt", "hi", "-Frames", "3", "-BurstAfter", "5"),
-                     ("-Prompt", "hi", "-Then", "/context", "-Frames", "3", "-BurstAfter", "5"),
-                     ("-Prompt", "hi", "-Then", "go", "-Frames", "3", "-BurstAfter", "-1"),
-                     ("-Prompt", "hi", "-Then", "go", "-Frames", "3", "-BurstAfter", "61")):
-            self.assert_refused_before_a_window(*args)
-        code, out, png, settings = self.capture("-Frames", "30", "-Interval", "50", window=False)
-        self.assertIn("started:", out)  # the bounds themselves pass
-
     def test_no_window_exits_1_and_still_cleans_up(self):
         code, out, png, settings = self.capture(window=False)
         self.assertEqual(code, 1, out)
@@ -2927,160 +2616,6 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         cfg, line, out = self.kept_settings()
         self.assertNotIn("theme", cfg, out)  # without it, the user's own theme
 
-    # The engine facts these plugin theme tests rest on (2.1.353, probed in dontAsk): the wiki's
-    # shared/notes/claude-code/2026-12-20-plugin-theme-id-2.1.353.md.
-
-    def plugin_copy(self, name, slugs=("pal",), folder="pkg", top=None, files=(), **manifest):
-        """A plugin folder named folder, its manifest naming it name (and holding manifest; no manifest at all when
-        name is None), shipping themes/<slug>.json for each of slugs and a theme file at each of files."""
-        top = top or tempfile.mkdtemp(prefix="capture plugin ")
-        self.addCleanup(shutil.rmtree, top, True)
-        root = os.path.join(top, folder)
-        os.makedirs(root, exist_ok=True)
-        if name is not None:
-            write(root, ".claude-plugin/plugin.json", json.dumps({"name": name, "version": "1.0.0", **manifest}))
-        for rel in ["themes/%s.json" % slug for slug in slugs] + list(files):
-            write(root, rel, json.dumps({"name": rel, "base": "dark", "overrides": {}}))
-        return root
-
-    def test_a_plugin_theme_a_probe_plugin_ships_goes_in_the_demos_settings_file(self):
-        # #434 (C18): a plugin's theme is custom:<plugin>:<slug>, the plugin's manifest name, no marketplace's.
-        pkg = self.plugin_copy("th-probe")
-        cfg, line, out = self.kept_settings("-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:pal")
-        self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
-
-    def test_a_plugin_theme_of_a_folder_with_no_manifest_goes_by_the_folders_name(self):
-        # PR #459 review: a --plugin-dir folder with no manifest loads, named after its folder (probed: th-bare:pal).
-        bare = self.plugin_copy(None, folder="th-bare")
-        cfg, line, out = self.kept_settings("-PluginDir", "'%s'" % bare, "-Theme", "custom:th-bare:pal")
-        self.assertEqual(cfg["theme"], "custom:th-bare:pal", out)
-        # A manifest with no name fails to load the plugin at all (probed), so neither name draws.
-        nameless = self.plugin_copy(None, folder="th-nameless")
-        write(nameless, ".claude-plugin/plugin.json", json.dumps({"version": "1.0.0"}))
-        self.assert_refused_naming("th-nameless", "-PluginDir", "'%s'" % nameless, "-Theme", "custom:th-nameless:pal",
-                                   env={})
-
-    def test_a_plugin_theme_no_copy_the_demo_loads_ships_is_refused_before_a_window_starts(self):
-        # #434 (C18): the engine draws dark for a theme it cannot find, and says nothing, so the picture would mislead.
-        pkg = self.plugin_copy("th-probe")
-        for args, named in ((("-Theme", "custom:th-probe:pal"), "th-probe"),  # no copy loaded at all
-                            (("-PluginDir", "'%s'" % pkg, "-Theme", "custom:pkg:pal"), "pkg"),  # its folder, no name
-                            (("-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:other"), "themes/other.json")):
-            with self.subTest(args):
-                self.assert_refused_naming(named, *args, env={})
-        self.assert_refused_before_a_window("-PluginDir", "'%s'" % pkg, "-Theme", "custom:Th-Probe:pal")
-
-    def test_a_plugin_theme_a_manifest_list_names_goes_in_the_demos_settings_file(self):
-        # PR #459 review: a manifest's theme list (themes, or experimental.themes, which wins) loads each file it names
-        # and each folder's files (probed), in place of themes/.
-        lists = {"a file": ({"themes": ["./themes/pal.json"]}, ()), "one path": ({"themes": "./themes/pal.json"}, ()),
-                 "a folder": ({"themes": ["./more"]}, ("more/pal.json",)),
-                 "experimental": ({"experimental": {"themes": ["./themes/pal.json"]}}, ())}
-        for case, (manifest, files) in lists.items():
-            with self.subTest(case):
-                pkg = self.plugin_copy("th-probe", slugs=("pal", "other"), files=files, **manifest)
-                cfg, line, out = self.kept_settings("-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:pal")
-                self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
-
-    def test_a_plugin_theme_a_manifest_list_leaves_out_is_refused_before_a_window_starts(self):
-        # PR #459 review: when a manifest lists themes, themes/ does not load by itself (probed).
-        lists = {"another file": {"themes": ["./themes/other.json"]},
-                 "experimental wins": {"themes": ["./themes/pal.json"], "experimental": {"themes": ["./themes/other.json"]}}}
-        for case, manifest in lists.items():
-            with self.subTest(case):
-                pkg = self.plugin_copy("th-probe", slugs=("pal", "other"), **manifest)
-                self.assert_refused_naming("th-probe", "-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:pal",
-                                           env={})
-
-    def installed_config(self, key="th-probe@probe-mkt", enabled=True, slugs=("pal",), scope="user", project=None,
-                         source_slugs=None):
-        """A config folder where key is installed (plugins/installed_plugins.json, its copy in the cache, at scope
-        for project) and, with enabled, turned on in its settings.json; as an env for a capture. With source_slugs,
-        its marketplace is a folder (known_marketplaces.json) whose own copy ships those, as the cache ships slugs."""
-        config = tempfile.mkdtemp(prefix="capture config ")
-        self.addCleanup(shutil.rmtree, config, True)
-        name, market = key.split("@")
-        root = self.plugin_copy(name, slugs, folder="1.0.0", top=os.path.join(config, "plugins", "cache", market, name))
-        record = {"scope": scope, "installPath": root, "version": "1.0.0"}
-        if project:
-            record["projectPath"] = project
-        write(config, "plugins/installed_plugins.json", json.dumps({"version": 2, "plugins": {key: [record]}}))
-        if source_slugs is not None:
-            source = os.path.join(config, "source market")
-            self.plugin_copy(name, source_slugs, folder="pkg", top=source)
-            write(source, ".claude-plugin/marketplace.json", json.dumps(
-                {"name": market, "owner": {"name": "x"}, "plugins": [{"name": name, "source": "./pkg"}]}))
-            write(config, "plugins/known_marketplaces.json", json.dumps(
-                {market: {"source": {"source": "directory", "path": source}, "installLocation": source}}))
-        if enabled:
-            write(config, "settings.json", json.dumps({"enabledPlugins": {key: True}}))
-        return {"CLAUDE_CONFIG_DIR": config, "LEAD_MACHINE_LOCK": os.path.join(config, "machine.lock")}
-
-    def test_a_plugin_theme_an_enabled_installed_copy_ships_goes_in_the_demos_settings_file(self):
-        # #434 (C18): an installed plugin's theme id has no marketplace name.
-        cfg, line, out = self.kept_settings("-Theme", "custom:th-probe:pal", env=self.installed_config())
-        self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
-        # A launcher's settings file enables plugins too, as `designer` passes it as --settings.
-        home = self.plugin_home()
-        write(os.path.join(home, ".claude"), "designer-settings.json",
-              json.dumps({"enabledPlugins": {"th-probe@probe-mkt": True}}))
-        env = dict(self.installed_config(enabled=False), USERPROFILE=home)
-        cfg, line, out = self.kept_settings("-Launcher", "designer", "-Theme", "custom:th-probe:pal", env=env)
-        self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
-
-    def test_a_plugin_theme_of_an_installed_copy_that_does_not_load_is_refused_before_a_window_starts(self):
-        # #434 (C18): a copy the settings leave off loads nothing, and a --plugin-dir copy of that name replaces the
-        # installed one, so only its themes count.
-        self.assert_refused_naming("th-probe@probe-mkt", "-Theme", "custom:th-probe:pal",
-                                   env=self.installed_config(enabled=False))
-        pkg = self.plugin_copy("th-probe", slugs=())
-        self.assert_refused_naming("themes/pal.json", "-PluginDir", "'%s'" % pkg, "-Theme", "custom:th-probe:pal",
-                                   env=self.installed_config())
-
-    def test_a_plugin_theme_of_a_folder_marketplace_is_checked_in_the_folder_the_engine_loads(self):
-        # PR #459 review: for a marketplace whose source is a folder, the engine loads the plugin from that folder,
-        # not the cache (probed: root ...\mkt\pkg for thprobe@i434mkt).
-        cfg, line, out = self.kept_settings("-Theme", "custom:th-probe:pal",
-                                            env=self.installed_config(slugs=(), source_slugs=("pal",)))
-        self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
-        self.assert_refused_naming("th-probe", "-Theme", "custom:th-probe:pal",
-                                   env=self.installed_config(slugs=("pal",), source_slugs=()))
-
-    def test_a_plugin_theme_of_a_project_install_counts_only_in_its_project(self):
-        # PR #459 review: a project or local install loads only in its project, a user install everywhere.
-        here = tempfile.mkdtemp(prefix="capture project ")
-        self.addCleanup(shutil.rmtree, here, True)
-        elsewhere = tempfile.mkdtemp(prefix="capture other ")
-        self.addCleanup(shutil.rmtree, elsewhere, True)
-        for scope in ("project", "local"):
-            with self.subTest(scope):
-                cfg, line, out = self.kept_settings("-Theme", "custom:th-probe:pal", cwd=here,
-                                                    env=self.installed_config(scope=scope, project=here))
-                self.assertEqual(cfg["theme"], "custom:th-probe:pal", out)
-                p, png = self.run_capture("-Theme", "custom:th-probe:pal", window=False, cwd=elsewhere,
-                                          env=self.installed_config(scope=scope, project=here))
-                out = p.stdout + p.stderr
-                self.assertEqual(p.returncode, 1, out)
-                self.assertIn("refused", out)
-                self.assertIn("th-probe", out)
-                self.assertNotIn("started:", out)
-
-    def test_a_plugin_theme_a_launchers_or_a_worktrees_copy_ships_goes_in_the_demos_settings_file(self):
-        # #434 (C18): a launcher's plugins load by folder, as -PluginDir does: the install's copy, or a -Worktree's own.
-        home = self.plugin_home()
-        self.plugin_copy("designer", folder="designer", top=os.path.join(home, ".claude", "claude-setup-plugins"))
-        cfg, line, out = self.kept_settings("-Launcher", "designer", "-Theme", "custom:designer:pal",
-                                            env={"USERPROFILE": home})
-        self.assertEqual(cfg["theme"], "custom:designer:pal", out)
-        tree = tempfile.mkdtemp(prefix="capture worktree ")
-        self.addCleanup(shutil.rmtree, tree, True)
-        self.plugin_copy("designer", slugs=("ink",), folder="designer", top=os.path.join(tree, "plugins"))
-        branch = ("-Launcher", "designer", "-Worktree", "'%s'" % tree)
-        cfg, line, out = self.kept_settings(*branch, "-Theme", "custom:designer:ink", env={"USERPROFILE": home})
-        self.assertEqual(cfg["theme"], "custom:designer:ink", out)
-        # The worktree's copy is the one checked, not the install's, which ships pal.
-        self.assert_refused_naming("pal.json", *branch, "-Theme", "custom:designer:pal", env={"USERPROFILE": home})
-
     def test_the_theme_files_a_plugin_writes_in_the_demo_are_put_back_as_they_were(self):
         # PR #360 review, and the owner's decision of 2026-12-21 (#488): a plugin the demo loads (the owner's own
         # among them) may write theme files in the user's config folder, and every user session on such a theme redraws
@@ -3112,48 +2647,11 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertNotIn("put back", out)
         self.assertNotIn("left ", out)
 
-    def test_no_color_reaches_the_demo_only_with_the_switch(self):
-        # #364: a check under NO_COLOR (#353's) needed a patched capture.ps1, which strips the tool shell's NO_COLOR. With
-        # -NoColor it is set in the demo's environment and its settings env.
-        for shell_has in ("1", ""):
-            cfg, line, out = self.kept_settings("-NoColor", env={"NO_COLOR": shell_has})
-            self.assertEqual(cfg["env"]["NO_COLOR"], "1", out)
-            self.assertIn("demo NO_COLOR=[1]", out)
-        cfg, line, out = self.kept_settings(env={"NO_COLOR": "1"})  # without it, stripped as before
-        self.assertNotIn("NO_COLOR", cfg.get("env", {}), out)
+    def test_the_tool_shells_no_color_never_reaches_the_demo(self):
+        # The tool shell's session env leaves the demo colourless, so the capture strips it, and sets none of its own.
+        cfg, line, out = self.kept_settings(env={"NO_COLOR": "1"})
+        self.assertNotIn("env", cfg, out)
         self.assertIn("demo NO_COLOR=[]", out)
-        cfg, line, out = self.kept_settings("-NoColor", "-Background", "f6f5f3")  # the window's scheme stays
-        self.assertEqual(cfg["env"], {"NO_COLOR": "1"}, out)
-        self.assertIn(' --colorScheme "One Half Light" ', line)
-
-    # A -Tools demo whose turn may start an agent (#463): -ForegroundAgents needs one.
-    AGENT_TURN = ("-Prompt", "hello", "-Tools", *LEAD, "-Project", "lc-agents")
-
-    def test_foreground_agents_turn_fork_mode_off_in_the_demos_settings_env(self):
-        # #463 (wiki SIM 0062, attempt 3): fork mode, on by default, starts every subagent but web-fetch in the
-        # background; the tool shell's CLAUDE_CODE_* never reaches the demo, so the switch sets it in the demo's own
-        # settings env, which runs them in the foreground (2.1.353, observed: the wiki's
-        # shared/notes/claude-code/2026-12-20-foreground-agent-in-a-demo-2.1.353.md).
-        scratch = {"FAKE_SCRATCH": "1"}
-        cfg, line, out = self.kept_settings(*self.AGENT_TURN, "-ForegroundAgents", env=scratch)
-        self.assertEqual(cfg["env"]["CLAUDE_CODE_FORK_SUBAGENT"], "0", out)
-        cfg, line, out = self.kept_settings(*self.AGENT_TURN, env=scratch)  # without it, as the owner's sessions run
-        self.assertNotIn("CLAUDE_CODE_FORK_SUBAGENT", cfg.get("env", {}), out)
-
-    def test_foreground_agents_reach_the_demo_past_a_launchers_env(self):
-        # #463: a launcher's settings join under the demo's own keys, so its whole env, fork mode on in it too, goes
-        # once the demo has one of its own.
-        home = self.plugin_home()
-        write(os.path.join(home, ".claude"), "designer-settings.json", json.dumps(
-            {"env": {"CLAUDE_CODE_FORK_SUBAGENT": "1", "X": "1"}}))
-        env = {"USERPROFILE": home, "FAKE_SCRATCH": "1"}
-        cfg, line, out = self.kept_settings("-Launcher", "designer", *self.AGENT_TURN, "-ForegroundAgents", env=env)
-        self.assertEqual(cfg["env"], {"CLAUDE_CODE_FORK_SUBAGENT": "0"}, out)
-
-    def test_foreground_agents_need_a_tools_demo(self):
-        # #463: only a -Tools turn may start an agent (any other turn denies Agent), so elsewhere it changes nothing.
-        for args in ((), ("-Prompt", "hello"), ("-Agent", "designer")):
-            self.assert_refused_before_a_window(*args, "-ForegroundAgents")
 
     def test_a_demo_never_registers_with_remote_control(self):
         # #448 (wiki SIM 0066): under the owner's remoteControlAtStartup true every demo registered as a Remote Control
@@ -3197,7 +2695,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
     STABLE = "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
     PREVIEW = "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe"
     UNPACKAGED = None  # an unpackaged build's own wt.exe
-    TEMPORARY = r"livecheck-[0-9a-f]{32}"  # a -Font capture's profile name
+    TEMPORARY = r"livecheck-[0-9a-f]{32}"  # a -Background capture's profile name
 
     @staticmethod
     def settings_path(local, install):
@@ -3236,20 +2734,6 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         claude = self.fake_claude("echo %s\r\n" % self.TOP_USAGE).split(os.pathsep)[0]
         return {"LOCALAPPDATA": local, "PATH": os.pathsep.join([bin_dir, claude, *path])}
 
-    def test_a_profile_opens_the_demo_tab_in_that_terminal_profile(self):
-        # #351 (spec #334, Q157): a bare wt tab takes profiles.defaults (wiki note 2026-12-16, wt profile layering), so a
-        # plain-font check opens its tab in a profile of its own: wt's new-tab --profile, before the command line.
-        env = self.terminal()
-        cfg, line, out = self.kept_settings("-Profile", "'LiveCheck Plain'", env=env)
-        self.assertRegex(line, r' --profile "LiveCheck Plain" claude\.exe ')
-        self.assertIn("wt: " + os.path.join(env["LOCALAPPDATA"], "bin", "wt.exe"), out)  # the wt whose file was read
-        cfg, line, out = self.kept_settings("-Profile", "'LiveCheck Plain'", "-Background", "f6f5f3", env=env)
-        self.assertRegex(line, r' --profile "LiveCheck Plain" --colorScheme "One Half Light" claude\.exe ')
-        # The tab's profile report (profile_id.py) runs at the session's start beside -Then's own start hook.
-        cfg, line, out = self.kept_settings("-Prompt", "hello", "-Then", "x", "-Profile", "'LiveCheck Plain'", env=env)
-        starts = [hook["command"] for entry in cfg["hooks"]["SessionStart"] for hook in entry["hooks"]]
-        self.assertEqual([os.path.basename(c.split('"')[1]) for c in starts], ["turn_end.py", "profile_id.py"], out)
-
     def assert_refused_naming(self, name, *args, env):
         """Refused before the demo's settings file, so before any window, with name in the message."""
         p, png = self.run_capture(*args, window=False, env=env)
@@ -3261,43 +2745,32 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertNotIn("started:", out)
         return out
 
-    def test_a_profile_the_terminal_wt_starts_does_not_know_is_refused_before_a_window_starts(self):
-        # #351: wt opens a tab for a --profile it does not know in its default profile, so the check would run in the
-        # wrong font unseen. Known: a profile in the settings file of the Terminal wt starts has that name, or guid.
-        for name in ("LiveCheck Mono", "Defaults"):
-            self.assert_refused_naming("'%s'" % name, "-Profile", "'%s'" % name, env=self.terminal())
-        # PR #352 review 1: wt starts only the Terminal its alias names, so a name in another install's file is unknown.
-        only_preview = self.TERMINAL_SETTINGS.replace("LiveCheck Plain", "Preview Plain")
-        files = {self.STABLE: self.TERMINAL_SETTINGS, self.PREVIEW: only_preview}
-        self.assert_refused_naming("'Preview Plain'", "-Profile", "'Preview Plain'", env=self.terminal(files=files))
-        code, out, png, settings = self.capture("-Profile", "'Preview Plain'", window=False,
-                                                env=self.terminal(self.PREVIEW, files))
-        self.assertIn(' --profile "Preview Plain" claude.exe ', out)
-        # The unpackaged build's file, in the older layout with profiles as the list itself.
+    def test_a_background_capture_edits_the_settings_of_the_terminal_wt_starts_or_is_refused(self):
+        # PR #352 review 1: wt starts only the Terminal its alias names, so its temporary profile goes in that one's
+        # file: Preview's for Preview's alias, a package's own wt.exe's (PR #352 round 2 review 4), the unpackaged
+        # build's in the older layout, with profiles as the list itself.
         older = '{ "profiles": [ { "guid": "{1b4e28ba-2fa1-11d2-883f-0016d3cca427}", "name": "Plain" } ] }'
-        code, out, png, settings = self.capture("-Profile", "Plain", window=False,
-                                                env=self.terminal(self.UNPACKAGED, {self.UNPACKAGED: older}))
-        self.assertIn(" --profile Plain claude.exe ", out)
-        code, out, png, settings = self.capture("-Profile", "'{0D5AE3B4-4F0C-4B6E-9A51-3C8F2B7E1A90}'", window=False,
-                                                env=self.terminal())
-        self.assertIn(" --profile {0D5AE3B4-4F0C-4B6E-9A51-3C8F2B7E1A90} claude.exe ", out)  # a guid, in any case
-        # PR #352 round 2 review 4: a package's own wt.exe (no alias) starts that package, named by its folder.
-        env = self.terminal(files=files, installed="Microsoft.WindowsTerminalPreview_1.26.3133.0_x64__8wekyb3d8bbwe")
-        code, out, png, settings = self.capture("-Profile", "'Preview Plain'", window=False, env=env)
-        self.assertIn(' --profile "Preview Plain" claude.exe ', out)
-        # Where the file cannot be told or read, whether Terminal knows the name cannot be told: refused the same way. A
-        # wt.exe with no WindowsTerminal.exe beside it (a shim) is no unpackaged build.
+        preview = "Microsoft.WindowsTerminalPreview_1.26.3133.0_x64__8wekyb3d8bbwe"
+        for wt, files, installed in ((self.PREVIEW, None, ""), (self.STABLE, None, preview),
+                                     (self.UNPACKAGED, {self.UNPACKAGED: older}, "")):
+            with self.subTest(wt=wt, installed=installed):
+                env = dict(self.terminal(wt, files, installed=installed), FAKE_WT_TAB="asked")
+                code, out, png, settings = self.capture("-Background", "f6f5f3", env=env)
+                self.assertEqual(code, 0, out)
+                read = self.settings_path(env["LOCALAPPDATA"], self.PREVIEW if installed else wt)
+                self.assertRegex(out, r"temporary profile %s, scheme One Half Light, in %s" % (
+                    self.TEMPORARY, re.escape(read)))
+        # Where the file cannot be told or read, the capture cannot add its profile: refused before a window starts.
+        # A wt.exe with no WindowsTerminal.exe beside it (a shim) is no unpackaged build.
         for env in (self.terminal(files={self.STABLE: "{"}), self.terminal(files={}), self.terminal(""),
                     self.terminal(self.UNPACKAGED, {self.UNPACKAGED: older}, portable=True),
                     self.terminal(self.UNPACKAGED, {self.UNPACKAGED: older}, shim=True)):
-            self.assert_refused_naming("'Plain'", "-Profile", "Plain", env=env)
-        # PR #352 round 2 review 1: the tab's profile is checked by its guid, so a profile without one is refused.
-        no_guid = '{ "profiles": { "list": [ { "name": "Plain" } ] } }'
-        self.assert_refused_naming("'Plain'", "-Profile", "Plain", env=self.terminal(files={self.STABLE: no_guid}))
+            self.assert_refused_naming("-Background 'f6f5f3' needs the settings of the Terminal wt starts",
+                                       "-Background", "f6f5f3", env=env)
 
-    def font_check(self, *args, **kwargs):
-        """A -Font capture, as edit_check."""
-        return self.edit_check("-Font", "Consolas", *args, **kwargs)
+    def background_check(self, *args, **kwargs):
+        """A -Background capture on a bundled scheme, in its temporary profile, as edit_check."""
+        return self.edit_check("-Background", "f6f5f3", *args, **kwargs)
 
     @staticmethod
     def tab_for(args):
@@ -3333,45 +2806,6 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         text = re.sub(r"//[^\n]*|/\*.*?\*/", "", raw.decode("utf-8-sig"), flags=re.DOTALL)
         return json.loads(re.sub(r",(\s*[}\]])", r"\1", text))
 
-    # Windows Terminal's bundled One Half Light (its defaults.json, 1.25.3131.0) but for its name and background.
-    ONE_HALF_LIGHT = {
-        "foreground": "#383A42", "cursorColor": "#4F525D", "selectionBackground": "#383A42",
-        "black": "#383A42", "red": "#E45649", "green": "#50A14F", "yellow": "#C18301", "blue": "#0184BC",
-        "purple": "#A626A4", "cyan": "#0997B3", "white": "#FAFAFA", "brightBlack": "#4F525D", "brightRed": "#DF6C75",
-        "brightGreen": "#98C379", "brightYellow": "#E4C07A", "brightBlue": "#61AFEF", "brightPurple": "#C577DD",
-        "brightCyan": "#56B5C1", "brightWhite": "#FFFFFF"}
-
-    def test_a_d0d0d0_background_opens_the_tab_in_a_scheme_of_the_captures_own(self):
-        # #431 (C15, C17): no bundled scheme is near #d0d0d0 (Solarized Light's #FDF6E3 was the pick), so the capture
-        # adds a scheme named by its token for the run, One Half Light's colours on #D0D0D0, the nearest pick for any
-        # -Background near it, and takes that entry alone out as it ends.
-        for given in ("d0d0d0", "'#D0D0D0'", "cccccc"):
-            code, out, line, before, seen, after = self.edit_check("-Background", given)
-            self.assertEqual(code, 0, out)
-            added = [s for s in self.jsonc(seen)["schemes"] if re.fullmatch(self.TEMPORARY, s["name"])]
-            self.assertEqual(len(added), 1, seen)
-            name = added[0]["name"]
-            self.assertEqual(added[0], dict(self.ONE_HALF_LIGHT, name=name, background="#D0D0D0"))
-            self.assertIn(" --colorScheme %s claude.exe " % name, line)
-            self.assertIn("Windows Terminal scheme %s (#D0D0D0)" % name, out)  # the pick, printed
-            self.assertEqual(after, before, out)  # byte for byte: the user's scheme and comments stay
-
-    def test_a_d0d0d0_capture_whose_picture_is_not_on_its_scheme_fails(self):
-        # #431 (the owner, 2026-12-19, case 4): a tab that missed its scheme (Terminal reads a changed settings file
-        # after a delay) draws on another background, so a picture whose most common colour is not the capture's own
-        # scheme's background fails the capture, its scheme still taken out; one on it passes.
-        code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", env={"FAKE_WINDOW_BACK": "FDF6E3"})
-        self.assertEqual(code, 1, out)
-        self.assertRegex(out, r"capture failed: .*#FDF6E3.*#D0D0D0.*did not draw on its scheme")
-        self.assertEqual(after, before, out)
-        # PR #439 review: a profile setting that draws over a scheme's background is named, so the failure does not
-        # read as a missed scheme.
-        text = self.TERMINAL_SETTINGS.replace('"defaults": { "font"', '"defaults": { "opacity": 80, "font"')
-        code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", files={self.STABLE: text},
-                                                               env={"FAKE_WINDOW_BACK": "FDF6E3"})
-        self.assertEqual(code, 1, out)
-        self.assertRegex(out, r"capture failed: .*#FDF6E3.*#D0D0D0.*profiles\.defaults opacity 80")
-
     def test_a_bundled_schemes_capture_off_its_background_warns_and_passes(self):
         # PR #439 review: a profile's opacity, acrylic, own background or image draws over a bundled scheme by design, so
         # a picture off its background is a warning line, exit as before. Its tab is in a temporary profile (PR #465).
@@ -3383,76 +2817,24 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertEqual(code, 0, out)
         self.assertNotIn("capture failed", out)
         self.assertRegex(out, r"warning: .*#F6F5F3.*#FAFAFA")
-        text = self.TERMINAL_SETTINGS.replace('"name": "LiveCheck Plain",', '"name": "LiveCheck Plain", "useAcrylic": true,')
-        env = dict(self.terminal(files={self.STABLE: text}), FAKE_WT_TAB=self.PLAIN, FAKE_WINDOW_BACK="F6F5F3")
-        code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", "-Background", "f6f5f3", env=env)
+        # Each tab takes profiles.defaults, so a setting there that draws over the scheme is named.
+        text = self.TERMINAL_SETTINGS.replace('"defaults": { "font"', '"defaults": { "useAcrylic": true, "font"')
+        env = dict(self.terminal(files={self.STABLE: text}), FAKE_WT_TAB="asked", FAKE_WINDOW_BACK="F6F5F3")
+        code, out, png, settings = self.capture("-Background", "f6f5f3", env=env)
         self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"warning: .*#F6F5F3.*#FAFAFA.*LiveCheck Plain useAcrylic True")
+        self.assertRegex(out, r"warning: .*#F6F5F3.*#FAFAFA.*profiles\.defaults useAcrylic True")
         code, out, png, settings = self.capture()  # no -Background: no background to hold it to
         self.assertEqual(code, 0, out)
         self.assertNotIn("warning", out)
 
-    def test_a_d0d0d0_capture_whose_scheme_cannot_be_found_at_its_end_fails(self):
-        # #431: the capture wrote the scheme, so a removal that cannot find its name is no success: what is left in the
-        # user's file is for the lead, as for a -Font profile.
-        code, out, line, before, seen, after = self.edit_check(
-            "-Background", "d0d0d0", edit=('"name":"livecheck-', '"name":"was-livecheck-'))
-        self.assertEqual(code, 1, out)
-        self.assertRegex(out, r"temporary scheme livecheck-[0-9a-f]{32} is not in .* any more: someone took it out or "
-                              r"changed its name, so the capture took no scheme out")
-        self.assertNotIn("took temporary scheme", out)
-        # PR #439 review: someone took it out, so the message says what is really left: nothing of the capture's, and
-        # where the capture made the schemes list, that list goes too, while it holds nothing else.
-        made = re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL)
-        for text, also in ((self.TERMINAL_SETTINGS, None), (made, "took out the schemes list the capture made")):
-            code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", raw=text.encode(),
-                                                                   env={"FAKE_WT_DROP": "1"})
-            self.assertEqual(code, 1, out)
-            self.assertRegex(out, r"temporary scheme livecheck-[0-9a-f]{32} is not in .* any more")
-            self.assertNotIn("stays in", out)
-            if also:
-                self.assertIn(also, out)
-            self.assertEqual(after, before, out)  # nothing of the capture's left
-        code, out, line, before, seen, after = self.edit_check(
-            "-Background", "d0d0d0", raw=made.encode(), edit=('{"name":"livecheck-', '{"name":"was-livecheck-'))
-        self.assertIn("the schemes list the capture made stays, as it holds something else", out)
-
-    def test_a_d0d0d0_capture_in_a_file_without_schemes_adds_the_list_and_takes_it_out(self):
-        # #431 (the owner, 2026-12-19, case 1): a settings file with no schemes list gets one holding the capture's
-        # scheme, and loses it again as the capture ends, as the capture made it. Each holds a profiles list, as the
-        # tab opens in a temporary profile beside the scheme (#440).
-        for text in (re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL),
-                     '{ "profiles": { "list": [] } }', '\ufeff// mine\n{ "profiles": [] }\n'):
-            code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", raw=text.encode())
-            self.assertEqual(code, 0, out)
-            added = [s for s in self.jsonc(seen)["schemes"] if re.fullmatch(self.TEMPORARY, s["name"])]
-            self.assertEqual(len(added), 1, seen)
-            self.assertIn(" --colorScheme %s claude.exe " % added[0]["name"], line)
-            self.assertEqual(after, before, out)  # byte for byte: the list gone with the scheme
-        # A list someone filled meanwhile stays, with their scheme in it.
-        text = re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL)
-        theirs = '{"name":"Theirs","background":"#000000"},{"name":"livecheck-'
-        code, out, line, before, seen, after = self.edit_check("-Background", "d0d0d0", raw=text.encode(),
-                                                               edit=('{"name":"livecheck-', theirs))
-        self.assertEqual(code, 0, out)
-        self.assertEqual([s["name"] for s in self.jsonc(after)["schemes"]], ["Theirs"], after)
-
-    def test_a_d0d0d0_capture_refuses_keep_and_a_leftover_scheme(self):
-        # #431 (C16): a kept demo would outlive the scheme; another capture's scheme whose capture is gone is a leftover,
-        # named for the lead. Each refused before a window starts, the file untouched.
-        left = "livecheck-" + "cd" * 16
-        cases = (((), self.TERMINAL_SETTINGS.replace('"name": "Mine"', '"name": "%s"' % left), left),
-                 (("-Keep",), self.TERMINAL_SETTINGS, "-Keep"))
-        for args, text, name in cases:
-            env = self.terminal(files={self.STABLE: text})
-            self.assert_refused_naming(name, "-Background", "d0d0d0", *args, env=env)
-            with open(self.settings_path(env["LOCALAPPDATA"], self.STABLE), encoding="utf-8", newline="") as f:
-                self.assertEqual(f.read(), text)
-        # A bundled pick edits nothing, so it keeps -Keep and reads no settings file.
+    def test_a_kept_background_capture_reads_no_terminal_settings(self):
+        # PR #465 review: a kept demo would outlive a temporary profile, so its tab keeps wt's flags alone and the
+        # capture edits nothing.
         cfg, line, out = self.kept_settings("-Background", "fdf6e3", env={"LOCALAPPDATA": "C:\\none"})
-        self.assertIn(' --colorScheme "Solarized Light" ', line)
+        self.assertIn(' --colorScheme "Solarized Light" claude.exe ', line)
+        self.assertNotIn("--profile", line)
 
-    def paused_capture(self, env, args=("-Background", "d0d0d0"), wait=True):
+    def paused_capture(self, env, args=("-Background", "f6f5f3"), wait=True):
         """A capture with args whose demo runs until the returned release file exists: its process, that file and a
         said() reading back what it printed, once the demo runs (with wait), else at once."""
         folder = tempfile.mkdtemp(prefix="capture paused ")
@@ -3479,44 +2861,21 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertIsNone(p.poll(), said())
 
     def test_an_entry_whose_capture_is_gone_is_refused_as_a_leftover(self):
-        # #431 (the owner, 2026-12-19, case 2): a capture's note (its pid and start) tells a running capture's entries
-        # from those of one that is gone (killed, so it took nothing out), which are a leftover for the lead. #440: its
-        # profile too, whatever the next capture adds.
-        for killed, then in ((("-Background", "d0d0d0"), ("-Background", "d0d0d0")),
-                             (("-Font", "Consolas"), ("-Background", "d0d0d0")),
-                             (("-Background", "d0d0d0"), ("-Font", "Consolas"))):
-            with self.subTest(killed=killed, then=then):
-                env = self.terminal()
-                first, release, said = self.paused_capture(env, killed)
-                first.kill()
-                first.wait(30)
-                token = re.search(r"livecheck-([0-9a-f]{32})", said()).group(1)
-                out = self.assert_refused_naming("stopped before taking it out", *then, env=env)
-                self.assertIn("livecheck-%s, whose capture is gone" % token, out)
-
-    def test_a_profile_on_the_captures_own_scheme_is_refused_while_another_capture_runs(self):
-        # PR #465 review: a -Profile tab takes the capture's own scheme from wt's --colorScheme alone, which a reload
-        # drops, and a running capture's removal is such a reload; once that capture has ended, it runs.
+        # #431 (the owner, 2026-12-19, case 2): a capture's note (its pid and start) tells a running capture's profile
+        # from that of one that is gone (killed, so it took nothing out), which is a leftover for the lead.
         env = self.terminal()
-        env.update(FAKE_WT_TAB="asked", LEAD_MACHINE_LOCK=os.path.join(env["LOCALAPPDATA"], "machine.lock"))
-        first, release, said = self.paused_capture(env, ("-Font", "Consolas"))
-        args = ("-Profile", "'LiveCheck Plain'", "-Background", "d0d0d0")
-        out = self.assert_refused_naming("of a running capture", *args, env=dict(env, FAKE_WT_TAB=self.PLAIN))
-        self.assertIn("Run it again once that capture ends", out)
-        open(release, "w").close()
-        first.wait(180)
-        self.assertEqual(first.returncode, 0, said())
-        code, out, png, settings = self.capture(*args, env=dict(env, FAKE_WT_TAB=self.PLAIN))
-        self.assertEqual(code, 0, out)
+        first, release, said = self.paused_capture(env)
+        first.kill()
+        first.wait(30)
+        token = re.search(r"livecheck-([0-9a-f]{32})", said()).group(1)
+        out = self.assert_refused_naming("stopped before taking it out", "-Background", "0c0c0c", env=env)
+        self.assertIn("livecheck-%s, whose capture is gone" % token, out)
 
     def test_two_captures_started_together_each_capture_their_own_window_and_put_back_the_file(self):
-        # #440 (spec #409's live check discarded a batch of demos started together): two -Font, -FontSize or #d0d0d0
-        # captures at once each add entries of their own, holding the lock for each edit alone, and each tab keeps
-        # its title and scheme through the other's add (FAKE_WT_RELOAD). So a running capture's scheme is no refusal
-        # any more, over #431's case 2 (the owner, 2026-12-19).
-        for first, second in ((("-Font", "Consolas"), ("-Font", "Consolas")),
-                              (("-Background", "d0d0d0"), ("-Background", "d0d0d0")),
-                              (("-FontSize", "9", "-Rows", "1"), ("-Background", "d0d0d0"))):
+        # #440 (spec #409's live check discarded a batch of demos started together): two -Background captures at once
+        # each add a profile of their own, holding the lock for each edit alone, and each tab keeps its title and
+        # scheme through the other's add (FAKE_WT_RELOAD). So a running capture's profile is no refusal.
+        for first, second in ((("-Background", "f6f5f3"), ("-Background", "0c0c0c")),):
             with self.subTest(first=first, second=second):
                 env = self.terminal()
                 path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
@@ -3545,31 +2904,30 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
 
     def test_a_capture_holds_the_lock_only_while_it_edits_terminals_settings(self):
         # #431 (C16): a capture takes the machine-wide lock for its add and its removal alone, so a merge or an install
-        # waits for an edit, never a whole capture. #440: a -Font profile too (#375 held it throughout), so captures
-        # started together run together.
+        # waits for an edit, never a whole capture (#375 held it throughout), so captures started together run together.
         probe = {"FAKE_LOCK_PROBE": "1", "FAKE_MACHINE_LOCK": MACHINE_LOCK}
-        for args in (("-Background", "d0d0d0"), ("-Font", "Consolas"), ("-Font", "Consolas", "-Background", "d0d0d0")):
-            code, out, line, before, seen, after = self.edit_check(*args, env=probe)
-            self.assertEqual(code, 0, out)
-            self.assertIn("lock during the demo: free", out)
-            self.assertEqual("-Background" in args, bool(re.search(r'"name":\s*"%s"' % self.TEMPORARY, seen.decode())
-                                                         and "#D0D0D0" in seen.decode()), seen)
-            self.assertEqual(after, before, out)
-
-    def test_a_font_opens_the_demo_in_a_temporary_profile_of_that_face(self):
-        # PR #352 review 1, 2: capture.ps1 owns the temporary profile, in the file of the Terminal wt starts.
-        code, out, line, before, seen, after = self.font_check(wt=self.PREVIEW)
+        code, out, line, before, seen, after = self.background_check(env=probe)
         self.assertEqual(code, 0, out)
-        profiles = json.loads(re.sub(r",(\s*[}\]])", r"\1", re.sub(r"//[^\n]*|/\*.*?\*/", "", seen.decode(), flags=re.DOTALL)))
-        added = [p for p in profiles["profiles"]["list"] if re.fullmatch(self.TEMPORARY, p["name"])]
+        self.assertIn("lock during the demo: free", out)
+        self.assertRegex(seen.decode(), r'"name":\s*"%s"' % self.TEMPORARY)
+        self.assertEqual(after, before, out)
+
+    def test_a_background_opens_the_demo_in_a_temporary_profile_of_that_scheme(self):
+        # PR #352 review 1, 2; #440: capture.ps1 owns the temporary profile, in the file of the Terminal wt starts,
+        # holding the picked scheme, the title the capture finds the window by and that title's suppression.
+        code, out, line, before, seen, after = self.background_check(wt=self.PREVIEW)
+        self.assertEqual(code, 0, out)
+        added = [p for p in self.jsonc(seen)["profiles"]["list"] if re.fullmatch(self.TEMPORARY, p["name"])]
         self.assertEqual(len(added), 1, seen)
-        self.assertEqual(added[0]["font"], {"face": "Consolas"})
-        self.assertIn(" --profile %s claude.exe " % added[0]["guid"], line)
+        title = re.search(r"--title (LIVECHK[0-9a-f]{8}) ", line).group(1)
+        self.assertEqual({k: v for k, v in added[0].items() if k not in ("guid", "name")},
+                         {"colorScheme": "One Half Light", "tabTitle": title, "suppressApplicationTitle": True})
+        self.assertIn(" --profile %s --colorScheme \"One Half Light\" claude.exe " % added[0]["guid"], line)
         self.assertIn(added[0]["name"][len("livecheck-"):], out)  # the capture's own token
         with open(self.settings_path(self.local, self.STABLE), encoding="utf-8") as f:
             self.assertEqual(f.read(), self.TERMINAL_SETTINGS)  # another install's file stays untouched
 
-    def test_a_font_capture_takes_out_only_its_own_profile(self):
+    def test_a_background_capture_takes_out_only_its_own_profile(self):
         # PR #352 review 3, 4: the entry goes by its guid when the capture ends, however it ends, and nothing else
         # does: never a backup copied back, so the user's edits meanwhile stay, and no agent step is left to forget.
         crlf = self.TERMINAL_SETTINGS.replace("\n", "\r\n").encode()
@@ -3577,11 +2935,11 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         bom = b"\xef\xbb\xbf" + self.TERMINAL_SETTINGS.encode()
         for raw in (self.TERMINAL_SETTINGS.encode(), crlf, empty, bom):
             for window in (True, False):  # saved, or the window never found (exit 1)
-                code, out, line, before, seen, after = self.font_check(raw=raw, window=window)
+                code, out, line, before, seen, after = self.background_check(raw=raw, window=window)
                 self.assertRegex(seen.decode("utf-8-sig"), self.TEMPORARY)
                 self.assertEqual(after, before, out)  # byte for byte: comments, line ends and BOM included
                 self.assertEqual(code, 0 if window else 1, out)
-        code, out, line, before, seen, after = self.font_check(edit=('"Windows PowerShell"', '"My PowerShell"'))
+        code, out, line, before, seen, after = self.background_check(edit=('"Windows PowerShell"', '"My PowerShell"'))
         self.assertEqual(after, before.replace(b'"Windows PowerShell"', b'"My PowerShell"'), out)
         self.assertEqual(code, 0, out)
 
@@ -3590,12 +2948,9 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         # reloads them, and the reload rebuilds every open tab from its profile alone (the stand-in's FAKE_WT_RELOAD
         # says where in Terminal's source; the wiki's shared/notes/windows/2026-12-20-wt-reload-open-tab.md), dropping the --suppressApplicationTitle and --colorScheme wt started it
         # with. claude.exe's own title then replaced the one the capture and stop-demo.ps1 find the window by, and a
-        # #d0d0d0 tab drew on Campbell (both seen live, a second capture's add the reload). A tab in a temporary
-        # profile of the capture's own, holding its scheme, its title and the title's suppression, keeps them; a bundled
-        # scheme's tab too (PR #465 review).
-        for args in (("-Font", "Consolas"), ("-Background", "d0d0d0"), ("-Font", "Consolas", "-Background", "f6f5f3"),
-                     ("-FontSize", "9", "-Background", "d0d0d0", "-Rows", "1"),  # the stand-in window holds 1 row
-                     ("-Background", "f6f5f3"), ("-Background", "0C0C0C")):
+        # tab drew on Campbell (both seen live, a second capture's add the reload). A tab in a temporary profile of the
+        # capture's own, holding its scheme, its title and the title's suppression, keeps them (PR #465 review).
+        for args in (("-Background", "f6f5f3"), ("-Background", "0C0C0C")):
             with self.subTest(args=args):
                 code, out, line, before, seen, after = self.edit_check(*args, env={"FAKE_WT_RELOAD": "1"})
                 self.assertEqual(code, 0, out)
@@ -3609,61 +2964,52 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
                 ours = [p for p in doc["profiles"]["list"] if re.fullmatch(self.TEMPORARY, p.get("name", ""))]
                 self.assertEqual([p.get("tabTitle") for p in ours], [title], seen)
 
-    def test_a_font_capture_whose_profile_cannot_be_found_at_its_end_fails(self):
+    def test_a_background_capture_whose_profile_cannot_be_found_at_its_end_fails(self):
         # PR #352 round 2 review 3: the capture wrote the entry, so a removal that cannot find its guid is no success:
         # what is left in the user's file is for the lead.
-        code, out, line, before, seen, after = self.font_check(edit=('"guid"', '"id"'))
+        code, out, line, before, seen, after = self.background_check(edit=('"guid"', '"id"'))
         self.assertEqual(code, 1, out)
         self.assertRegex(out, r"temporary profile livecheck-[0-9a-f]{32} \(\{[0-9a-f-]{36}\}\) is not in .* any more: "
                               r"someone took it out or changed its guid")
         self.assertNotIn("took temporary profile", out)
 
-    def test_a_font_adds_nothing_to_a_file_without_a_profiles_list(self):
+    def test_a_background_capture_adds_nothing_to_a_file_without_a_profiles_list(self):
         # PR #352 round 2 review 3: the list is found in the text the entry goes into; none, and nothing is written.
         text = '{\n    "profiles": { "defaults": {} }\n}\n'
         env = self.terminal(files={self.STABLE: text})
-        self.assert_refused_naming("no profiles list", "-Font", "Consolas", env=env)
+        self.assert_refused_naming("no profiles list", "-Background", "f6f5f3", env=env)
         with open(self.settings_path(env["LOCALAPPDATA"], self.STABLE), encoding="utf-8", newline="") as f:
             self.assertEqual(f.read(), text)
 
-    PLAIN = "{0d5ae3b4-4f0c-4b6e-9a51-3c8f2b7e1a90}"  # TERMINAL_SETTINGS' LiveCheck Plain
-    POWERSHELL = "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"  # its Windows PowerShell, the default profile
+    POWERSHELL = "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"  # TERMINAL_SETTINGS' Windows PowerShell, the default profile
 
     def test_a_tab_that_misses_its_profile_fails_the_capture_after_one_more_try(self):
         # PR #352 round 2 review 1: the tab reports WT_PROFILE_ID (profile_id.py, a SessionStart hook), so a tab that
         # missed its profile is the capture failing, never a picture read as what the demo draws.
-        env = dict(self.terminal(), FAKE_WT_TAB=self.PLAIN)
-        code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", env=env)
+        code, out, line, before, seen, after = self.background_check()
         self.assertEqual(code, 0, out)
-        self.assertIn("in Terminal profile %s, as asked" % self.PLAIN, out)
+        self.assertRegex(out, r"in Terminal profile \{[0-9a-f-]{36}\}, as asked")
         self.assertEqual(out.count("started:"), 1)
         # Missed once: one more tab, which takes it.
-        env = dict(self.terminal(), FAKE_WT_TAB="%s,%s" % (self.POWERSHELL, self.PLAIN))
-        code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", env=env)
+        code, out, line, before, seen, after = self.background_check(tab="%s,asked" % self.POWERSHELL)
         self.assertEqual(code, 0, out)
         self.assertEqual(out.count("started:"), 2, out)
         self.assertIn("saved ", out)
-        # Missed twice, or no report at all: no picture, exit 1, said plainly.
+        # Missed twice, or no report at all: no picture, exit 1, said plainly, and its profile still goes.
         for tab in (self.POWERSHELL, ""):
-            env = dict(self.terminal(), FAKE_WT_TAB=tab)
-            code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", env=env)
+            code, out, line, before, seen, after = self.background_check(tab=tab)
             self.assertEqual(code, 1, out)
             self.assertIn("capture failed", out)
             self.assertIn("not the demo", out)
             self.assertNotIn("saved ", out)
-            self.assertFalse(os.path.exists(png))
-        # A -Font tab that misses its profile fails the same way, and its profile still goes.
-        code, out, line, before, seen, after = self.font_check(tab=self.POWERSHELL)
-        self.assertEqual(code, 1, out)
-        self.assertIn("capture failed", out)
-        self.assertEqual(after, before)
+            self.assertEqual(after, before)
 
-    def test_a_font_check_refuses_a_file_that_holds_another_captures_profile(self):
-        # PR #352 review 5: a second check at once, or a stopped one's leftover; named, so the lead removes it.
+    def test_a_background_capture_refuses_a_file_that_holds_another_captures_profile(self):
+        # PR #352 review 5: a stopped capture's leftover; named, so the lead removes it.
         left = "livecheck-" + "ab" * 16
         text = self.TERMINAL_SETTINGS.replace('"name": "LiveCheck Plain"', '"name": "%s"' % left)
         env = self.terminal(files={self.STABLE: text})
-        self.assert_refused_naming(left, "-Font", "Consolas", env=env)
+        self.assert_refused_naming(left, "-Background", "f6f5f3", env=env)
         with open(self.settings_path(env["LOCALAPPDATA"], self.STABLE), encoding="utf-8") as f:
             self.assertEqual(f.read(), text)
 
@@ -3695,14 +3041,14 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
             return self.unbuffered(os.path.join(folder, "out.txt")) + self.unbuffered(os.path.join(folder, "err.txt"))
         return capture, said, png
 
-    def test_a_font_captures_terminal_edit_waits_for_the_machine_lock(self):
-        # #375 (spec #361): an install or another capture edits Terminal's settings too, so a -Font capture adds and
-        # takes out its profile under the machine-wide lock, and while another command holds it, waits its turn.
+    def test_a_background_captures_terminal_edit_waits_for_the_machine_lock(self):
+        # #375 (spec #361): an install or another capture edits Terminal's settings too, so a -Background capture adds
+        # and takes out its profile under the machine-wide lock, and while another command holds it, waits its turn.
         for shell in ("powershell.exe", "pwsh"):
             with self.subTest(shell=shell):
                 self.edit_waits_for_the_lock(shell)
 
-    def edit_waits_for_the_lock(self, shell, args=("-Font", "Consolas")):
+    def edit_waits_for_the_lock(self, shell, args=("-Background", "f6f5f3")):
         """A capture with args that edits Terminal's settings waits while another command holds the lock, adds its
         entry once the lock is its own, and frees the lock as it ends."""
         env = self.terminal()
@@ -3766,7 +3112,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
                 env = dict(inner.terminal(), FAKE_WT_TAB="asked")  # its tab in its temporary profile, one launch
                 release = inner.hold_lock_until_released(env)
                 env.update(LIVECHECK_LOCK_WAIT="1")  # the capture gives up on the lock and ends, the holder holding it
-                capture, said, png = inner.start_capture(("-Background", "d0d0d0"), True, env)
+                capture, said, png = inner.start_capture(("-Background", "f6f5f3"), True, env)
                 capture.wait(120)
                 holders = noted(release + ".pid")
                 seen.append((holders, [running(p) for p in holders]))
@@ -3796,7 +3142,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         env = dict(self.terminal(), FAKE_WT_TAB="asked")  # its tab in its temporary profile, one launch
         release = self.hold_lock_until_released(env)
         env.update(FAKE_LOCK_OWNER=str(owner.pid), LIVECHECK_LOCK_WAIT="1")
-        capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
+        capture, said, png = self.start_capture(("-Background", "f6f5f3"), True, env)
         capture.wait(120)
         holders = noted(release + ".pid")
         self.assertEqual([running(p) for p in holders], [True], said())
@@ -3816,7 +3162,7 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
                 inner.addCleanup(shutil.rmtree, folder, True)
                 env = {"FAKE_LOCK_PROBE": "1", "FAKE_MACHINE_LOCK": MACHINE_LOCK,
                        "LEAD_MACHINE_LOCK": os.path.join(folder, "machine.lock")}
-                code, out, line, before, seen, after = inner.edit_check("-Font", "Consolas", env=env)
+                code, out, line, before, seen, after = inner.background_check(env=env)
                 inner.assertIn("lock during the demo: free", out)
 
         result = unittest.TestResult()
@@ -3839,20 +3185,19 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
             with self.subTest(given=given), self.assertRaises(AssertionError):
                 self.capture_command((), False, {"LEAD_MACHINE_LOCK": given}, "powershell.exe")
 
-    def test_a_d0d0d0_captures_add_and_removal_each_wait_for_the_machine_lock(self):
-        # #431 (C16): the scheme's add waits while another command holds the lock, as -Font's does, and so does its
-        # removal, when a merge or an install took the lock while the demo ran; the scheme stays in until its turn.
-        self.edit_waits_for_the_lock("powershell.exe", ("-Background", "d0d0d0"))
+    def test_a_background_captures_removal_waits_for_the_machine_lock(self):
+        # #431 (C16): the removal waits as the add does (above), when a merge or an install took the lock while the
+        # demo ran; the profile stays in until its turn.
         env = self.terminal()
         release = self.hold_lock_until_released(env)
         path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
         with open(path, "rb") as f:
             before = f.read()
         env.update(FAKE_WT_SETTINGS=path, FAKE_WT_TAB="asked")  # its tab in its temporary profile, one launch
-        capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
+        capture, said, png = self.start_capture(("-Background", "f6f5f3"), True, env)
         self.wait_for(lambda: re.search(r"(?s)saved .*machine_lock: waiting", said()) or capture.poll() is not None,
                       120, said)
-        self.assertIsNone(capture.poll(), said())  # still waiting, to take its scheme out
+        self.assertIsNone(capture.poll(), said())  # still waiting, to take its profile out
         # PR #493 review: a whole suite holds the lock its run, up to about 10 minutes under load (#487), so the
         # removal's own bound, with no LIVECHECK_LOCK_WAIT, outlasts one with margin.
         self.assertGreaterEqual(int(re.search(r"waiting at most (\d+) s, to take", said()).group(1)), 900, said())
@@ -3861,24 +3206,24 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         open(release, "w").close()
         capture.wait(180)
         self.assertEqual(capture.returncode, 0, said())
-        self.assertIn("took temporary scheme", said())
+        self.assertIn("took temporary profile", said())
         with open(path, "rb") as f:
             self.assertEqual(f.read(), before, said())
 
-    def test_a_d0d0d0_captures_removal_waits_for_the_lock_a_bounded_time(self):
-        # PR #439 review: a -Font -Then capture, a merge or an install can hold the lock past the caller's tool timeout,
+    def test_a_background_captures_removal_waits_for_the_lock_a_bounded_time(self):
+        # PR #439 review: a -Then capture, a merge or an install can hold the lock past the caller's tool timeout,
         # which would kill the capture mid-wait with nothing said; the removal waits a bounded time (LIVECHECK_LOCK_WAIT
-        # seconds, here short), then says the scheme stays in and fails.
+        # seconds, here short), then says the profile stays in and fails.
         env = self.terminal()
         release = self.hold_lock_until_released(env)
         path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
         lock = os.path.join(env["LOCALAPPDATA"], "machine.lock")
         env.update(FAKE_WT_SETTINGS=path, LIVECHECK_LOCK_WAIT="3", LEAD_MACHINE_LOCK=lock, FAKE_WT_TAB="asked")
-        capture, said, png = self.start_capture(("-Background", "d0d0d0"), True, env)
+        capture, said, png = self.start_capture(("-Background", "f6f5f3"), True, env)
         capture.wait(120)
         self.assertEqual(capture.returncode, 1, said())
-        self.assertRegex(said(), r"temporary scheme livecheck-[0-9a-f]{32} stays in .*: the machine-wide lock was not "
-                                 r"free within 3 s")
+        self.assertRegex(said(), r"temporary profile livecheck-[0-9a-f]{32} \(\{[0-9a-f-]{36}\}\) stays in .*: the "
+                                 r"machine-wide lock was not free within 3 s")
         with open(path, "rb") as f:
             self.assertRegex(f.read().decode(), r'"name":"%s"' % self.TEMPORARY)  # left in, as said
         # The wait it gave up on leaves no holder: once the other command ends, the lock is free.
@@ -3889,14 +3234,12 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertEqual(free.returncode, 0, free.stderr)
 
     def test_entries_a_removal_left_for_want_of_the_lock_go_with_the_next_capture(self):
-        # PR #465 review: an install holds the lock its whole run, so a removal that gave up on it left its entries in,
-        # and every capture after refused them as "whose capture is gone". Its note now says its removal left them, as
-        # added, and the next capture takes them out in its own add, a schemes list the first made among them.
-        no_schemes = re.sub(r'    "schemes": \[.*?\],\n', "", self.TERMINAL_SETTINGS, flags=re.DOTALL)
-        for first, files in ((("-Background", "d0d0d0"), None), (("-Font", "Consolas"), None),
-                             (("-Font", "Consolas", "-Background", "d0d0d0"), {self.STABLE: no_schemes})):
-            with self.subTest(first=first, made=files is not None):
-                env = self.terminal(files=files)
+        # PR #465 review: an install holds the lock its whole run, so a removal that gave up on it left its profile in,
+        # and every capture after refused it as "whose capture is gone". Its note now says its removal left it, as
+        # added, and the next capture takes it out in its own add.
+        for first in (("-Background", "0c0c0c"),):
+            with self.subTest(first=first):
+                env = self.terminal()
                 release = self.hold_lock_until_released(env)
                 path = self.settings_path(env["LOCALAPPDATA"], self.STABLE)
                 with open(path, "rb") as f:
@@ -3915,52 +3258,11 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
                 del env["FAKE_LOCK_HOLD"]
                 code, out, png, settings = self.capture("-Background", "f6f5f3", env=env)
                 self.assertEqual(code, 0, out)
-                self.assertRegex(out, r"took temporary (profile|scheme) livecheck-%s out of .*: a capture's removal had "
+                self.assertRegex(out, r"took temporary profile livecheck-%s out of .*: a capture's removal had "
                                       r"left it" % token)
                 self.assertFalse(os.path.exists(note))
                 with open(path, "rb") as f:
-                    self.assertEqual(f.read(), before, out)  # both captures' entries out, the made list too
-
-    def test_a_font_needs_its_own_profile_and_the_capture_to_end(self):
-        # -Font makes the profile, so a -Profile beside it is refused; -Keep would leave the demo running on a profile
-        # the capture takes out as it ends.
-        self.assert_refused_naming("-Profile", "-Font", "Consolas", "-Profile", "'LiveCheck Plain'",
-                                   env=self.terminal())
-        self.assert_refused_naming("-Keep", "-Font", "Consolas", "-Keep", env=self.terminal())
-
-    # TERMINAL_SETTINGS with this PC's line height in its defaults' font (#435: 1.25, 20 px a row at 12 pt).
-    TALL_SETTINGS = TERMINAL_SETTINGS.replace('"face": "JetBrainsMono Nerd Font" }',
-                                              '"face": "JetBrainsMono Nerd Font", "cellHeight": "1.25" }')
-
-    def test_a_font_size_opens_the_demo_in_a_temporary_profile_of_the_defaults_font_at_that_size(self):
-        # #435 (C19): Windows caps a window's height, so a taller capture fits more rows in it with a smaller font: a
-        # temporary profile as -Font's, its face and line height the defaults' own, so only the size differs.
-        for args, face in ((("-FontSize", "9"), "JetBrainsMono Nerd Font"), (("-Font", "Consolas", "-FontSize", "9"),
-                                                                             "Consolas")):
-            code, out, line, before, seen, after = self.edit_check(*args, files={self.STABLE: self.TALL_SETTINGS})
-            added = [p for p in self.jsonc(seen)["profiles"]["list"] if re.fullmatch(self.TEMPORARY, p["name"])]
-            self.assertEqual(len(added), 1, seen)
-            self.assertEqual(added[0]["font"], {"face": face, "size": 9, "cellHeight": "1.25"}, args)
-            self.assertIn(" --profile %s claude.exe " % added[0]["guid"], line)
-            self.assertEqual(after, before, out)  # taken out as the capture ends, byte for byte
-
-    def test_a_font_size_needs_its_own_profile_the_capture_to_end_and_a_size_that_reads(self):
-        # #435 (C19): -FontSize opens the tab in -Font's temporary profile, so it refuses what -Font refuses; a size is
-        # whole points from 6 to 36.
-        env = self.terminal()
-        self.assert_refused_naming("-Profile", "-FontSize", "9", "-Profile", "'LiveCheck Plain'", env=env)
-        self.assert_refused_naming("-Keep", "-FontSize", "9", "-Keep", env=env)
-        for size in ("5", "37", "0"):
-            self.assert_refused_naming("6 to 36", "-FontSize", size, env=env)
-
-    def font_size_rows(self, size, rows, height):
-        """A -FontSize capture of rows rows in a stand-in window height px tall (or max, the tallest this screen
-        allows), on TALL_SETTINGS: its code and out."""
-        code, out, line, before, seen, after = self.edit_check(
-            "-FontSize", size, "-Rows", rows, files={self.STABLE: self.TALL_SETTINGS},
-            env={"FAKE_WINDOW_SIZE": "1233x%s" % height})
-        self.assertEqual(after, before, out)
-        return code, out
+                    self.assertEqual(f.read(), before, out)  # both captures' profiles out
 
     @staticmethod
     def tallest():
@@ -3968,114 +3270,36 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         import ctypes
         return ctypes.WinDLL("user32").GetSystemMetrics(60)
 
-    @staticmethod
-    def held(out):
-        """The rows the capture said the window holds, or None where it named none."""
-        found = re.search(r"holds (\d+) rows", out)
-        return int(found.group(1)) if found else None
-
-    def test_a_font_size_capture_works_out_its_rows_from_the_windows_rectangle(self):
-        # #435 (C20): the rows a client rectangle holds at 20 px a row (12 pt at cellHeight 1.25), as a live demo's
-        # console reported them (the wiki's shared/notes/windows/2026-12-20-wt-tall-capture-rows.md): 657 px 30,
-        # 1257 px 60, 1452 px 69; and in the 1452 px of a cut window, 93 at 9 pt (15 px) and 82 at 10 pt (16.67 px, a
-        # row of 17).
-        for size, height, held in (("12", 657, 30), ("12", 1257, 60), ("12", 1452, 69), ("9", 1452, 93),
-                                   ("10", 1452, 82)):
-            with self.subTest(size=size, height=height):
-                if height > self.tallest():
-                    self.skipTest("this screen's tallest window is %d px, under %d" % (self.tallest(), height))
-                code, out = self.font_size_rows(size, "30", height)
-                self.assertEqual((code, self.held(out)), (0, held), out)
-
-    def test_a_font_size_capture_with_fewer_rows_than_asked_exits_1_naming_them(self):
-        # #435 (C20): a capture short of its rows is no layout picture of them; the PNG stays, to look at.
-        code, out = self.font_size_rows("12", "31", 657)
-        self.assertEqual((code, self.held(out)), (1, 30), out)
-        self.assertIn("saved ", out)
-
     def test_a_window_cut_at_the_tallest_this_screen_allows_exits_1(self):
         # #435 (C19, C20): wt sizes the window for -Rows, so a window Windows cut at its tallest (SM_CYMAXTRACK, 1460 px
-        # on the dev PC: 69 of 100 rows asked, 2026-12-20-wt-tall-capture-rows.md) holds fewer than asked. It names them
-        # from the defaults' font in Terminal's settings, which it reads only then. The rows asked are one more than
-        # this screen's tallest window holds at 20 px a row, as the screen may be taller than the dev PC's.
-        asked = (self.tallest() - 57) // 20 + 1
-        for files, named in (({self.STABLE: self.TALL_SETTINGS}, True), ({}, False)):
-            env = dict(self.terminal(files=files), FAKE_WINDOW_SIZE="1233xmax")
-            code, out, png, settings = self.capture("-Rows", str(asked), env=env)
-            self.assertEqual(code, 1, out)
-            self.assertIn("saved ", out)
-            if named:
-                self.assertLess(self.held(out), asked, out)
-            else:
-                self.assertIsNone(self.held(out), out)  # the settings cannot be read: no count, and why
-                self.assertIn("cannot be read", out)
-        code, out, png, settings = self.capture("-Rows", str(asked), env={"FAKE_WINDOW_SIZE": "1233xmax-60"})
-        self.assertEqual(code, 0, out)  # under the cap: wt sized it for the rows, and no settings are read
-        self.assertIsNone(self.held(out), out)
-        # A -FontSize tab works out its rows in the cut window, and passes when they are enough: 9 pt at cellHeight
-        # 1.25 is 15 px a row, so even a 1000 px cap holds 60.
-        code, out = self.font_size_rows("9", "60", "max")
-        self.assertEqual(code, 0, out)
-        self.assertGreaterEqual(self.held(out), 60, out)
-
-    def test_a_scheme_only_temporary_profile_in_a_cut_window_exits_1_as_a_bare_tab_does(self):
-        # PR #465 review: a -Background tab's temporary profile holds a scheme and no font, so it draws in the defaults'
-        # font, the one wt sized the window in: a window Windows cut holds fewer rows than asked, and fails as a bare
-        # tab's does, naming them where the defaults let them be worked out, and failing all the same where not.
-        asked = (self.tallest() - 57) // 20 + 1
-        for given in ("d0d0d0", "f6f5f3"):
-            for files, named in (({self.STABLE: self.TALL_SETTINGS}, True), (None, False)):  # the second: no cellHeight
-                with self.subTest(given=given, named=named):
-                    code, out, line, before, seen, after = self.edit_check(
-                        "-Background", given, "-Rows", str(asked), files=files, env={"FAKE_WINDOW_SIZE": "1233xmax"})
-                    self.assertEqual(code, 1, out)
-                    self.assertIn("capture short: Windows cut the window", out)
-                    if named:
-                        self.assertLess(self.held(out), asked, out)
-                    self.assertEqual(after, before, out)
+        # on the dev PC: 69 of 100 rows asked, the wiki's shared/notes/windows/2026-12-20-wt-tall-capture-rows.md) holds
+        # fewer than asked; the PNG stays, to look at. A -Background tab's temporary profile holds no font, so it draws
+        # in the one wt sized the window in, and fails the same way (PR #465 review).
+        rows = str(self.tallest())
+        code, out, png, settings = self.capture("-Rows", rows, env={"FAKE_WINDOW_SIZE": "1233xmax"})
+        self.assertEqual(code, 1, out)
+        self.assertIn("capture short: Windows cut the window", out)
+        self.assertIn("saved ", out)
+        code, out, line, before, seen, after = self.background_check(
+            "-Rows", rows, env={"FAKE_WINDOW_SIZE": "1233xmax"})
+        self.assertEqual(code, 1, out)
+        self.assertIn("capture short: Windows cut the window", out)
+        self.assertEqual(after, before, out)
+        code, out, png, settings = self.capture("-Rows", rows, env={"FAKE_WINDOW_SIZE": "1233xmax-60"})
+        self.assertEqual(code, 0, out)  # under the cap: wt sized it for the rows
+        self.assertNotIn("capture short", out)
 
     def test_a_kept_capture_cut_short_says_its_demo_still_runs(self):
         # #435 review: a -Keep capture that exits 1 leaves its demo running, as every -Keep exit does, so its output
         # says so beside the stop line, or a caller reading 1 as "no demo" never stops it.
-        env = dict(self.terminal(files={self.STABLE: self.TALL_SETTINGS}), FAKE_WINDOW_SIZE="1233xmax")
-        code, out, png, settings = self.capture("-Rows", str(self.tallest()), "-Keep", env=env)
+        code, out, png, settings = self.capture("-Rows", str(self.tallest()), "-Keep",
+                                                env={"FAKE_WINDOW_SIZE": "1233xmax"})
         self.assertEqual(code, 1, out)
         self.assertIn("kept: stop it with", out)
         self.assertRegex(out, r"still running")
 
-    def test_a_font_size_capture_writes_a_known_line_height_where_the_defaults_have_none(self):
-        # #435 review: the installer no longer writes a cellHeight, and a row's height without one is unprobed, so the
-        # temporary profile carries 1.25 (this PC's, 2026-12-20-wt-tall-capture-rows.md) and the rows are worked out:
-        # 657 px at 9 pt, 15 px a row, holds 40.
-        code, out, line, before, seen, after = self.edit_check(
-            "-FontSize", "9", "-Rows", "30", env={"FAKE_WINDOW_SIZE": "1233x657"})
-        added = [p for p in self.jsonc(seen)["profiles"]["list"] if re.fullmatch(self.TEMPORARY, p["name"])]
-        self.assertEqual(added[0]["font"], {"face": "JetBrainsMono Nerd Font", "size": 9, "cellHeight": "1.25"})
-        self.assertEqual((code, self.held(out)), (0, 40), out)
-        self.assertEqual(after, before, out)
-
-    def test_a_profile_or_font_capture_works_out_its_rows_from_the_profile(self):
-        # #435 review (C20): a -Profile or -Font tab's font is its profile's, each font key falling back to the
-        # defaults' one by one (2026-12-16-wt-profile-layering.md, item 2), so its rows are worked out the same way and
-        # it fails only when they are fewer than asked; LiveCheck Plain and -Font Consolas take the defaults' 12 pt
-        # and cellHeight 1.25, 20 px a row, so 657 px holds 30.
-        tall = {self.STABLE: self.TALL_SETTINGS}
-        for asked, want in (("30", 0), ("31", 1)):
-            env = dict(self.terminal(files=tall), FAKE_WT_TAB=self.PLAIN, FAKE_WINDOW_SIZE="1233x657")
-            code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", "-Rows", asked, env=env)
-            self.assertEqual((code, self.held(out)), (want, 30), out)
-            code, out, line, before, seen, after = self.edit_check(
-                "-Font", "Consolas", "-Rows", asked, files=tall, env={"FAKE_WINDOW_SIZE": "1233x657"})
-            self.assertEqual((code, self.held(out)), (want, 30), out)
-        # Without a cellHeight a row's height is unprobed: in a cut window the rows cannot be told, which it says, and
-        # whether they are fewer cannot be told either, so the capture does not fail on it.
-        env = dict(self.terminal(), FAKE_WT_TAB=self.PLAIN, FAKE_WINDOW_SIZE="1233xmax")
-        code, out, png, settings = self.capture("-Profile", "'LiveCheck Plain'", "-Rows", "100", env=env)
-        self.assertEqual((code, self.held(out)), (0, None), out)
-        self.assertIn("cellHeight", out)
-
-    def test_without_a_profile_the_tab_takes_what_it_took_before(self):
-        # #351: without -Profile nothing changes, and Terminal's settings files are not read.
+    def test_without_a_background_the_tab_takes_what_it_took_before(self):
+        # #351: without -Background nothing changes, and Terminal's settings files are not read.
         folder = tempfile.mkdtemp(prefix="capture cwd ")
         self.addCleanup(shutil.rmtree, folder, True)
         cfg, line, out = self.kept_settings(cwd=folder, env={"LOCALAPPDATA": os.path.join(folder, "none")})
@@ -4101,73 +3325,22 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         # #236 (SIM 0034 attempt 2): a check of an agent row needs Agent and SendMessage. The turn still runs in dontAsk,
         # which refuses an unlisted Read or Edit (2.1.332), so the file tools reach the project folder alone; deny rules,
         # honoured in any mode, take the shells and the web out. #411: TaskStop, so a turn can stop an agent it started
-        # and the picture shows a subagent ended by TaskStop. #430 (C4): -Shell gives the shells and one fetch on top, so
-        # only Monitor and WebSearch stay denied there (C6), and Skill, as a skill's own shell command is unproven
-        # against the gate (PR #439 review).
+        # and the picture shows a subagent ended by TaskStop.
         folder = "//c/dev/livecheck-scratch/%s/lc-tools/**" % LEAD_NAME  # its lead's folder's subfolder (#375)
-        for shell_args in ((), ("-Shell",)):
-            for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
-                code, out, png, settings = self.capture("-Tools", *shell_args, *self.LEAD, "-Project", "lc-tools", *args,
-                                                        window=False,
-                                                        env={"FAKE_SCRATCH": "1", "USERPROFILE": self.plugin_home()})
-                line = self.started(out)
-                self.assertIn(" --permission-mode dontAsk ", line, args)
-                allowed = self.tool_list(line, "--allowedTools")
-                self.assertEqual(sorted(rule for rule in allowed if "(" not in rule or rule.startswith(("Read", "Edit"))),
-                                 sorted(["Agent", "SendMessage", "TaskStop", "Read(%s)" % folder, "Edit(%s)" % folder]),
-                                 line)
-                denied = self.tool_list(line, "--disallowedTools")
-                self.assertNotIn("Agent", denied, line)
-                self.assertNotIn("TaskStop", denied, line)
-                shut = ("Monitor", "WebSearch", "Skill") if shell_args else ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch")
-                self.assertEqual(sorted(denied), sorted(shut), line)
-                if not shell_args:
-                    self.assertEqual(len(allowed), 5, line)  # no shell or web rule
-                self.assertIn("--append-system-prompt", line)
+        for args in (("-Prompt", "hello"), ("-Agent", "designer"), ("-Launcher", "designer")):
+            code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", *args, window=False,
+                                                    env={"FAKE_SCRATCH": "1", "USERPROFILE": self.plugin_home()})
+            line = self.started(out)
+            self.assertIn(" --permission-mode dontAsk ", line, args)
+            allowed = self.tool_list(line, "--allowedTools")
+            self.assertEqual(sorted(allowed),
+                             sorted(["Agent", "SendMessage", "TaskStop", "Read(%s)" % folder, "Edit(%s)" % folder]), line)
+            denied = self.tool_list(line, "--disallowedTools")
+            self.assertEqual(sorted(denied), sorted(("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch")), line)
+            self.assertIn("--append-system-prompt", line)
         code, out, png, settings = self.capture("-Prompt", "hello", window=False)
         self.assertNotIn("--allowedTools", self.started(out))  # without it, no tool at all
         self.assertEqual(self.tool_list(self.started(out), "--disallowedTools"), ["Agent"])
-
-    def test_a_shell_demo_runs_its_listed_commands_and_one_fetch_alone(self):
-        # #430 (C1, C2, C3, C12): exact allow rules for dontAsk, and the gate hook, passing the same strings alone, which
-        # holds in every mode and in subagents (2.1.353, observed). One command per shape in each shell, none with a
-        # variable, a redirect, a chain or a quote; WebFetch of example.com's page alone.
-        cfg, line, out = self.kept_settings("-Tools", "-Shell", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
-                                            env={"FAKE_SCRATCH": "1"})
-        allowed = self.tool_list(line, "--allowedTools")
-        rules = {tool: [rule[len(tool) + 1:-1] for rule in allowed if rule.startswith(tool + "(")]
-                 for tool in ("Bash", "PowerShell", "WebFetch")}
-        self.assertEqual(rules["WebFetch"], ["domain:example.com"], line)
-        self.assertEqual(len(rules["Bash"]), 4, line)  # a short result, a folded one, stderr with exit 0, a failure
-        self.assertEqual(rules["Bash"], rules["PowerShell"], line)
-        for command in rules["Bash"]:
-            self.assertNotRegex(command, r"""[$;&|<>`"'\\*?]|:\*""", command)
-        (gate,) = [entry for entry in cfg["hooks"]["PreToolUse"] if entry["matcher"] != "Read"]
-        self.assertEqual(set(gate["matcher"].split("|")), {"Bash", "PowerShell", "WebFetch"})
-        (hook,) = gate["hooks"]
-        self.assertEqual(hook["onFailure"], "block")  # a gate that cannot run refuses the call
-        # The gate as the demo runs it, on the list file beside the demo's settings (stop-demo.ps1 removes it), passes
-        # each listed command and no chain of them.
-        script, *args = self.hook_args(hook["command"])
-        self.assertEqual(os.path.basename(script), "shell_gate.py")
-        listed = re.search(r"livecheck-[0-9a-f]{32}", line).group(0) + ".shell"
-        self.assertEqual([os.path.normcase(a) for a in args],
-                         [os.path.normcase(os.path.join(CAPTURE_TEMP, listed))])
-        self.addCleanup(lambda: os.path.exists(args[0]) and os.remove(args[0]))
-        for tool in ("Bash", "PowerShell"):
-            for command in rules["Bash"]:
-                self.assertEqual(run_hook(script, shell(command, tool), *args), (0, ""), command)
-                self.assertEqual(run_hook(script, shell(command + "; " + command, tool), *args)[0], 2, command)
-        self.assertEqual(run_hook(script, {"tool_name": "WebFetch", "tool_input": {"url": "https://example.com/"}},
-                                  *args), (0, ""))
-        self.assertEqual(run_hook(script, {"tool_name": "WebFetch", "tool_input": {"url": "https://iana.org/"}},
-                                  *args)[0], 2)
-
-    @classmethod
-    def hook_args(cls, command):
-        """A hook command's script and arguments: python -I -S "<script>" <args>."""
-        words = cls.words(command)
-        return words[words.index("-S") + 1:]
 
     def test_a_tool_demo_holds_an_agent_that_reads_the_hold_file(self):
         # #236 live check on cdf068f: the resumed agent had finished by the capture, so no agent row showed. A -Tools
@@ -4212,83 +3385,6 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assertNotIn("agent is held", out)
         self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])
 
-    def first_turn(self, env, folder, *lines):
-        """The fake's first turn runs these lines apart, as cmd lines, in place of its Stop hook."""
-        held = write(folder, "hold.json", json.dumps(
-            {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "livecheck-hold.txt"}}))
-        env.update(FAKE_SCRATCH="1", FAKE_HOLD_INPUT=held, FAKE_FIRST_TURN=write(folder, "first.cmd", "".join(
-            "@%s\r\n" % line for line in lines)))
-
-    def test_keys_after_a_first_turn_whose_agent_is_held_are_pressed_at_the_hold(self):
-        # PR #446 review: the first turn's held agent keeps its Stop past the capture, as -Then's does, so the hold
-        # ends the keys' wait too. The turn reads the hold file and never stops.
-        env, folder = self.fake_engine()
-        records = self.key_reader(env, folder, 2)
-        self.first_turn(env, folder, 'call "%s"' % os.path.join(folder, "hold.cmd"))
-        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
-                                                "-Keys", "ctrl+o", *self.GIVE_UP, env=env)
-        self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"(?s)first turn's agent is held.*pressed -Keys ctrl\+o in claude\.exe \d+.*saved ")
-        self.assertEqual(records(), [[1, 0x4F, 0x18, 0x0F, 0x8], [0, 0x4F, 0x18, 0x0F, 0x8]])
-        self.assertEqual(glob.glob(settings[:-len(".json")] + ".*"), [])
-
-    def test_keys_after_a_first_prompt_that_waits_to_stop_its_held_agent_follow_its_stop_hook(self):
-        # A -Prompt that names a wait file stops its held agent later (#411), so its Stop, not the hold, ends the wait.
-        env, folder = self.fake_engine()
-        self.first_turn(env, folder, 'start "" /b cmd /d /c call "%s"' % os.path.join(folder, "hold.cmd"),
-                        "ping -n 4 127.0.0.1 >nul", 'call "%s"' % os.path.join(folder, "stop.cmd"))
-        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt",
-                                                "'read livecheck-wait-60.txt now'", "-Keys", "escape", *self.GIVE_UP,
-                                                env=env)
-        self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys escape in claude\.exe \d+.*saved ")
-        self.assertNotIn("agent is held", out)
-
-    WAITS = "initialPrompt: |\n  read livecheck-wait-60.txt now\n"  # an initialPrompt that names a wait file
-
-    def agents(self, *files):
-        """A folder with an agents subfolder holding files, each (file name, agent name, frontmatter lines)."""
-        top = tempfile.mkdtemp(prefix="capture agents ")
-        self.addCleanup(shutil.rmtree, top, True)
-        os.makedirs(os.path.join(top, "agents"))
-        for file, name, front in files:
-            write(os.path.join(top, "agents"), file, "---\nname: %s\ndescription: a probe\n%s---\nYou are a probe.\n" % (
-                name, front))
-        return top
-
-    def assert_keys_follow_the_agents_stop(self, env, folder):
-        """A -Tools demo of -Agent probe, whose first turn holds its agent, waits, then stops it: -Keys follow its
-        Stop hook, not the hold."""
-        self.first_turn(env, folder, 'start "" /b cmd /d /c call "%s"' % os.path.join(folder, "hold.cmd"),
-                        "ping -n 4 127.0.0.1 >nul", 'call "%s"' % os.path.join(folder, "stop.cmd"))
-        code, out, png, settings = self.capture("-Tools", *self.LEAD, "-Project", "lc-tools", "-Agent", "probe",
-                                                "-Keys", "escape", *self.GIVE_UP, env=env)
-        self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"(?s)first turn ended.*pressed -Keys escape in claude\.exe \d+.*saved ")
-        self.assertNotIn("agent is held", out)
-
-    def test_keys_after_an_agents_initial_prompt_that_waits_to_stop_its_held_agent_follow_its_stop_hook(self):
-        # #447: an -Agent's initialPrompt runs the first turn, so one that names a wait file stops its held agent later,
-        # as such a -Prompt does. The agent is a user agent, in the demo's config folder, found by its frontmatter's
-        # name (PR #473 review): a file named after the agent that names another is not it.
-        env, folder = self.fake_engine()
-        env["CLAUDE_CONFIG_DIR"] = self.agents(("probe.md", "other", "initialPrompt: hi\n"),
-                                               ("probe-agent.md", "probe", self.WAITS))
-        self.assert_keys_follow_the_agents_stop(env, folder)
-
-    def test_an_agent_in_the_demos_folder_comes_before_the_config_folders(self):
-        # PR #473 review: the demo's own .claude/agents is read first, as the engine's docs rank a project's agent over
-        # a user's of the same name. The stand-in lists a folder of the test's own as the scratch folder.
-        env, folder = self.fake_engine()
-        scratch = tempfile.mkdtemp(prefix="capture scratch ")
-        self.addCleanup(shutil.rmtree, scratch, True)
-        project = os.path.join(scratch, LEAD_NAME, "lc-tools", ".claude")
-        os.makedirs(project)
-        shutil.copytree(os.path.join(self.agents(("probe.md", "probe", self.WAITS)), "agents"),
-                        os.path.join(project, "agents"))
-        env.update(FAKE_SCRATCH_DIR=scratch, CLAUDE_CONFIG_DIR=self.agents(("probe.md", "probe", "initialPrompt: hi\n")))
-        self.assert_keys_follow_the_agents_stop(env, folder)
-
     def wait_verdicts(self, name):
         """Whether hold.py waits on a Read of name, and whether a capture whose -Then names it follows the turn's Stop
         past its agent's hold: the same wait file, told apart in two languages (PR #422 review)."""
@@ -4331,27 +3427,15 @@ function Get-ChildItem { [CmdletBinding()] param([Parameter(Position=0)]$Path, $
         self.assert_refused_before_a_window("-Tools", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello", "-Mode",
                                             "bypassPermissions", env={"FAKE_SCRATCH": "1"})
 
-    def test_a_shell_demo_is_a_tool_demo(self):
-        # #430 (C4, C11): -Shell adds the shells and the fetch to -Tools' rules, whose Read rule covers Glob and Grep in
-        # the project folder, so alone it is refused, as are -Tools' own refusals.
-        self.assert_refused_naming("-Tools", "-Shell", *self.LEAD, "-Project", "lc-tools", "-Prompt", "hello",
-                                   env={"FAKE_SCRATCH": "1"})
-        self.assert_refused_before_a_window("-Tools", "-Shell", "-Prompt", "hello")
-        self.assert_refused_before_a_window("-Tools", "-Shell", *self.LEAD, "-Project", "lc-tools",
-                                            env={"FAKE_SCRATCH": "1"})
-
     def test_a_background_that_is_no_hex_colour_is_refused_before_a_window_starts(self):
         for given in ("'#0C0C0'", "red", "'#0C0C0CFF'", "'#GGGGGG'", "'0x0C0C0C'", "'# 0C0C0C'", "'#0C0C0C;x'"):
             self.assert_refused_before_a_window("-Background", given, env={"LOCALAPPDATA": "C:\\none"})
 
     def test_a_theme_that_is_no_theme_name_is_refused_before_a_window_starts(self):
-        for given in ("'custom:'", "'custom:../x'", "'my theme'", "'custom:a b'", "'-dark'", "'Custom:x'", "'dark;x'"):
+        # #504: a plugin's theme (custom:<plugin>:<slug>) is no longer taken.
+        for given in ("'custom:'", "'custom:../x'", "'my theme'", "'custom:a b'", "'-dark'", "'Custom:x'", "'dark;x'",
+                      "custom:th-probe:pal"):
             self.assert_refused_before_a_window("-Theme", given)
-
-    def test_no_color_with_a_theme_is_refused_before_a_window_starts(self):
-        # #364: no theme applies under NO_COLOR, so the picture could not show it.
-        for given in ("dark", "custom:paper-light"):
-            self.assert_refused_before_a_window("-NoColor", "-Theme", given)
 
 
 CONTRAST = os.path.join(LIVE_CHECK, "contrast.py")
@@ -4727,8 +3811,8 @@ with open(log, "w") as f:
 
 
 class TypePromptScriptTest(unittest.TestCase):
-    """type_prompt.py, which capture.ps1 runs for -Then and -Keys, writes key records into the console of the process it
-    names (#444). Here that process is a stand-in demo in a hidden console of its own, which notes the records it reads."""
+    """type_prompt.py, which capture.ps1 runs for -Then, writes key records into the console of the process it names.
+    Here that process is a stand-in demo in a hidden console of its own, which notes the records it reads."""
 
     def reader(self, want):
         """A stand-in demo reading want key records; returns it, its log's path and a wait for that log."""
@@ -4751,20 +3835,6 @@ class TypePromptScriptTest(unittest.TestCase):
                 return [json.loads(line) for line in f if line.strip()]
         return p, records
 
-    def type_keys(self, pid, names):
-        return subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, str(pid), "--keys", names],
-                              capture_output=True, text=True, timeout=60)
-
-    def test_each_named_key_is_one_key_down_and_one_key_up_in_the_demos_console(self):
-        # The records a key sends: ctrl+o as engine-scout's scratch copy sent it on 2.1.353, which opened the detailed
-        # transcript; Escape as a US keyboard makes it; Enter as -Then's typing sends it.
-        p, records = self.reader(6)
-        typed = self.type_keys(p.pid, "ctrl+o,Escape enter")
-        self.assertEqual(typed.returncode, 0, typed.stdout + typed.stderr)
-        self.assertEqual(records(), [[1, 0x4F, 0x18, 0x0F, 0x8], [0, 0x4F, 0x18, 0x0F, 0x8],
-                                     [1, 0x1B, 0x01, 0x1B, 0], [0, 0x1B, 0x01, 0x1B, 0],
-                                     [1, 0x0D, 0, 0x0D, 0], [0, 0x0D, 0, 0x0D, 0]])
-
     def test_a_typed_prompt_is_each_character_then_enter(self):
         p, records = self.reader(6)
         typed = subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, str(p.pid), "aGk="], capture_output=True,
@@ -4772,108 +3842,6 @@ class TypePromptScriptTest(unittest.TestCase):
         self.assertEqual(typed.returncode, 0, typed.stdout + typed.stderr)
         self.assertEqual(records(), [[1, 0, 0, ord("h"), 0], [0, 0, 0, ord("h"), 0], [1, 0, 0, ord("i"), 0],
                                      [0, 0, 0, ord("i"), 0], [1, 0x0D, 0, 0x0D, 0], [0, 0x0D, 0, 0x0D, 0]])
-
-    def test_a_name_that_is_no_key_is_refused_with_the_keys_it_takes_before_any_typing(self):
-        # #444: shift+tab cycles the permission mode, and a letter types a prompt; checked alone too (--check), as
-        # capture.ps1 asks before a window starts.
-        for args in (["--check", "ctrl+o shift+tab"], ["--check", "a"], ["--check", " , "], [str(os.getpid()), "--keys",
-                                                                                            "enter,ctrl+c"]):
-            p = subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, *args], capture_output=True, text=True,
-                               timeout=60)
-            self.assertEqual(p.returncode, 4, args)
-            self.assertIn("refused", p.stdout, args)
-            self.assertIn("ctrl+o, escape, enter", p.stdout, args)
-        self.assertIn("'shift+tab'", subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, "--check", "shift+tab"],
-                                                    capture_output=True, text=True, timeout=60).stdout)
-
-    def test_a_check_prints_the_names_it_takes_one_a_line_in_lowercase(self):
-        # PR #446 review: type_prompt.py is the one parser of key names, so capture.ps1 reports the names it prints.
-        p = subprocess.run([sys.executable, "-I", "-S", TYPE_PROMPT, "--check", "Ctrl+O, escape ENTER"],
-                           capture_output=True, text=True, timeout=60)
-        self.assertEqual((p.returncode, p.stdout), (0, "ctrl+o\nescape\nenter\n"))
-
-
-SHELL_GATE = os.path.join(LIVE_CHECK, "shell_gate.py")
-
-
-class ShellGateScriptTest(unittest.TestCase):
-    """shell_gate.py, a -Shell demo's PreToolUse hook on Bash, PowerShell and WebFetch (#430, C1, C2, C12): a call passes
-    only when its command, or WebFetch's url, is one listed for that tool in its list file, written exactly; every other
-    call is refused with exit 2, as is any input or list it cannot read, since a hook's error would let the call through."""
-
-    LISTS = {"Bash": ["python --version", "python -I -m this"], "PowerShell": ["python --version"],
-             "WebFetch": ["https://example.com/"]}
-
-    def setUp(self):
-        self.folder = tempfile.mkdtemp(prefix="shell gate ")
-        self.addCleanup(shutil.rmtree, self.folder, True)
-
-    def gate_list(self, text):
-        """A list file holding text, or the lists as JSON."""
-        return write(self.folder, "livecheck-%s.shell" % uuid.uuid4().hex, text if isinstance(text, str) else json.dumps(text))
-
-    def gate(self, payload, *args):
-        return run_hook(SHELL_GATE, payload, *(args or (self.gate_list(self.LISTS),)),
-                        raw=payload if isinstance(payload, str) else None)
-
-    @staticmethod
-    def fetch(url):
-        return {"tool_name": "WebFetch", "tool_input": {"url": url, "prompt": "the title"}}
-
-    def test_a_listed_command_passes_with_no_word(self):
-        # No output: a decision of allow would override the demo's exact allow rules, the second layer (C1).
-        for payload in (shell("python --version"), shell("python -I -m this"), shell("python --version", "PowerShell"),
-                        dict(shell("python --version"), agent_id="a1", agent_type="general-purpose"),
-                        self.fetch("https://example.com/")):
-            self.assertEqual(self.gate(payload), (0, ""), payload)
-
-    def test_anything_but_a_listed_string_is_refused(self):
-        # C2: exact strings only. The exact allow rules let a chain of allowed parts and a read-only part through
-        # (2.1.353, observed), so the gate refuses them.
-        for command in ("python --version; python --version", "python --version && python --version",
-                        "python --version 2>&1", "python --version > x.txt", "python --version | cat",
-                        "python --version --foo", "python -V", "python  --version", " python --version",
-                        "python --version\n", "PYTHON --VERSION", "echo hi", "$(python --version)", ""):
-            code, err = self.gate(shell(command))
-            self.assertEqual(code, 2, command)
-            self.assertIn("refused", err, command)
-        # Each tool its own list: a Bash string does not pass under PowerShell.
-        self.assertEqual(self.gate(shell("python -I -m this", "PowerShell"))[0], 2)
-
-    def test_a_listed_command_in_the_background_is_refused(self):
-        # #430: no background command in a -Shell demo (the background-tasks pill is its own ticket); PR #439 review.
-        for tool in ("Bash", "PowerShell"):
-            payload = shell("python --version", tool)
-            for flag in (True, "true", 1):
-                payload["tool_input"]["run_in_background"] = flag
-                code, err = self.gate(payload)
-                self.assertEqual(code, 2, (tool, flag))
-                self.assertIn("refused", err)
-            payload["tool_input"]["run_in_background"] = False
-            self.assertEqual(self.gate(payload), (0, ""), tool)
-
-    def test_a_fetch_of_anything_but_the_listed_url_is_refused(self):
-        # C12: example.com's page alone; a redirect to another host comes back as a fetch of that host's url.
-        for url in ("https://example.com", "http://example.com/", "https://example.com/x", "https://www.example.com/",
-                    "https://example.com.evil.com/", "https://evil.com/?https://example.com/", "HTTPS://EXAMPLE.COM/"):
-            code, err = self.gate(self.fetch(url))
-            self.assertEqual(code, 2, url)
-            self.assertIn("refused", err, url)
-
-    def test_a_call_or_list_it_cannot_read_is_refused(self):
-        # Why: a guard that cannot read its input refuses (fails closed), as a hook's crash would let the call through.
-        for payload in ("{", "[]", "null", json.dumps({"tool_name": "Bash", "tool_input": {"command": ["python"]}}),
-                        json.dumps({"tool_name": "Bash", "tool_input": "python --version"}),
-                        json.dumps({"tool_name": "Monitor", "tool_input": {"command": "python --version"}}),
-                        json.dumps({"tool_name": "WebSearch", "tool_input": {"query": "x"}})):
-            self.assertEqual(self.gate(payload)[0], 2, payload)
-        # A list file that is gone (stop-demo.ps1 removed it) or holds no lists refuses every call.
-        for args in ((), (os.path.join(self.folder, "missing.shell"),), (self.gate_list("{"),),
-                     (self.gate_list(["python --version"]),), (self.gate_list({"Bash": "python --version"}),),
-                     (self.gate_list(self.LISTS), "extra")):
-            code, err = run_hook(SHELL_GATE, shell("python --version"), *args)
-            self.assertEqual(code, 2, args)
-            self.assertIn("refused", err, args)
 
 
 EMPTY_SCRATCH = os.path.join(LIVE_CHECK, "empty_scratch.py")

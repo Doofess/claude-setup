@@ -52,7 +52,7 @@ The roster is the 9 agents in `.claude/agents/`, each made for a job that recurs
 | `installer-dev` | builds an installer ticket | Opus, high | `tdd`, edit check, builder guard |
 | `skill-writer` | builds a skill, agent file, hook or rules ticket | Opus, high | `tdd`, `writing-for-agents`, edit check, builder guard |
 | `docs-writer` | builds a docs ticket | Sonnet, medium | builder guard |
-| `engine-scout` | reads Claude Code's facts, read-only | Sonnet, medium | web tools, `setup:live-check`, notes-only Write, read-only git guard |
+| `engine-scout` | reads Claude Code's facts, read-only | Sonnet, medium | web tools, notes-only Write, read-only git guard |
 | `platform-scout` | reads the Windows side, read-only | Sonnet, medium | web tools, Microsoft Learn server, notes-only Write, read-only git guard |
 | `live-checker` | looks at a real window or page | Sonnet, medium | `setup:live-check`, Playwright browser (six tools), read-only git guard |
 | `machine-checker` | checks this PC's setup | Sonnet, medium | `setup:setup-check`, read-only git guard |

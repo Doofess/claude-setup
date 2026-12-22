@@ -356,7 +356,7 @@ a brief only names the ticket, the integration branch and pointers.
 | `installer-dev` (Opus, high) | Read, Edit, Write, Grep, Glob, Bash, PowerShell | `tdd` | none | edit check, builder git guard |
 | `skill-writer` (Opus, high) | `installer-dev`'s plus Skill | `tdd`, `writing-for-agents` | none | edit check, builder git guard |
 | `docs-writer` (Sonnet, medium) | Read, Edit, Write, Grep, Glob, Bash | none | none | builder git guard |
-| `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | `setup:live-check` | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard |
+| `engine-scout` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell, WebFetch, WebSearch, Write | none | none | notes guard (its Write reaches only `shared/notes/claude-code` in the wiki clone), scout git guard |
 | `platform-scout` (Sonnet, medium) | same as `engine-scout` | none | Microsoft Learn (remote) | notes guard (`shared/notes/windows`), scout git guard |
 | `live-checker` (Sonnet, medium) | Read, Write, Grep, Glob, Bash, PowerShell | `setup:live-check` | Playwright browser, 19 of its tools disallowed | scout git guard |
 | `machine-checker` (Sonnet, medium) | Read, Grep, Glob, Bash, PowerShell | `setup:setup-check` | none | scout git guard |
