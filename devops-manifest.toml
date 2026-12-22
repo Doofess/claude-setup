@@ -581,7 +581,7 @@ decided = "#75, #80, #220, #489"
 name = "Installer language-server recommendation off"
 status = "shipped"
 area = "installer-dev"
-does = "Every full run turns Claude Code's language-server plugin recommendation off for the whole PC: lspRecommendationDisabled true in ~/.claude.json (a key of Claude Code's own config file, not a settings key), the key's value replaced or the key added as the file's first, every other byte kept, the new text written to a new file that replaces the old in one step, after step 1's backup; a run that finds it true writes nothing, and a file that is missing, empty or not a JSON object is left as it is. The `LSP recommendation` row is ok only while the key is true; -Check only reads."
+does = "Every full run turns Claude Code's language-server plugin recommendation off for the whole PC: lspRecommendationDisabled true in ~/.claude.json (a key of Claude Code's own config file, not a settings key), the key's value replaced or the key added as the file's first, every other key kept unchanged, read, edited and written under Claude Code's own lock (the ~/.claude.json.lock proper-lockfile folder, stale after 10 s, released whatever happens), the new text written to a new file that replaces the old in one step, after step 1's backup; a run that finds it true writes nothing, and a file that is missing, empty or not a JSON object by JSON.parse's rules, or whose lock a session still holds after about 5 s, is left as it is. The `LSP recommendation` row is ok only while the key is true, and names a lock that stayed held; -Check only reads."
 needs = ["feature:installer-backup"]
 decided = "#494 (the owner's decision of 2026-12-22)"
 

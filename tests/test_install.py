@@ -6855,11 +6855,19 @@ per_engine(RetiredResetKeysBase, globals())
 class LspRecommendationBase(ScratchFunctionsBase):
     """#494: a full install turns Claude Code's language-server plugin recommendation off for the whole PC, with
     lspRecommendationDisabled true in ~/.claude.json, Claude Code's own live file: only that key changes, the rest of
-    the file keeps its bytes, the write replaces the file whole, and a file that is not a JSON object is refused and
-    left as it is. The `LSP recommendation` row reads the file and writes nothing."""
+    the file keeps its other keys unchanged, the write replaces the file whole under Claude Code's own lock, and a file
+    JSON.parse would not read as an object is refused and left as it is. The `LSP recommendation` row reads the file
+    and writes nothing."""
 
-    FUNCTIONS = ("Test-StrictJson", "Find-JsonTopKeys", "Get-JsonTopValue", "Write-FileReplacing",
-                 "Get-LspRecommendationState", "Set-LspRecommendationOff", "Get-LspRecommendationRow")
+    FUNCTIONS = ("Test-StrictJson", "Find-JsonTopKeys", "Get-JsonTopValue", "Write-FileReplacing", "Enter-ConfigLock",
+                 "Exit-ConfigLock", "Get-LspRecommendationState", "Format-LspOutcome", "Set-LspRecommendationOff",
+                 "Get-LspRecommendationRow")
+
+    def run_fn(self, names, body, code_page=None, **inputs):
+        # The key is install.ps1's one script-level constant, which every function here reads.
+        m = re.search(r"(?m)^\$lspKey = .*$", read("install.ps1"))
+        self.assertIsNotNone(m)
+        return super().run_fn(names, m.group(0).strip() + "\n" + body, code_page=code_page, **inputs)
     # As Claude Code writes it (JSON.stringify with an indent of 2), with a project path that is not ASCII.
     CONFIG = ('{\n  "numStartups": 12,\n  "projects": {\n    "C:/dev/caf\u00e9": {\n      "allowedTools": [],\n'
               '      "lspRecommendationDisabled": false\n    }\n  },\n  "lspRecommendationIgnoredCount": 3\n}\n')
@@ -6984,6 +6992,35 @@ class LspRecommendationBase(ScratchFunctionsBase):
                 self.assertEqual(row["Expected"], "lspRecommendationDisabled true in ~/.claude.json")
                 self.assertEqual(snapshot(os.path.dirname(path)), before)
 
+    # Claude Code saves ~/.claude.json under proper-lockfile's lock, the directory ~/.claude.json.lock, stale after 10 s.
+    LOCKED_RUN = ("$w = [Diagnostics.Stopwatch]::StartNew(); "
+                  "$run = Set-LspRecommendationOff $in.path -lockTries 4 -lockWaitMs 150; "
+                  "[pscustomobject]@{ Action = $run.Action; Ms = $w.ElapsedMilliseconds; Row = (Get-LspRecommendationRow $in.path $run) }")
+
+    def test_a_lock_a_session_holds_makes_it_wait_then_leave_the_file(self):
+        path = self.put(b'{"a": 1}')
+        os.mkdir(path + ".lock")   # just taken: fresh
+        out = self.run_fn(self.FUNCTIONS, self.LOCKED_RUN, path=path)
+        self.assertEqual(out["Action"], "locked")
+        self.assertGreaterEqual(out["Ms"], 450)   # three waits of 150 ms between four tries
+        self.assertEqual(self.bytes_of(path), b'{"a": 1}')
+        self.assertTrue(os.path.isdir(path + ".lock"))   # the session's lock stays
+        self.assertEqual(out["Row"]["Status"], "FAIL")
+        self.assertIn("locked", out["Row"]["Actual"])
+        self.assertIn(path + ".lock", out["Row"]["Actual"])
+
+    def test_a_stale_lock_is_taken_over_and_the_lock_is_released(self):
+        path = self.put(b'{"a": 1}')
+        lock = path + ".lock"
+        os.mkdir(lock)
+        old = time.time() - 30   # proper-lockfile refreshes a held lock's mtime: one this old was left behind
+        os.utime(lock, (old, old))
+        out = self.run_fn(self.FUNCTIONS, self.LOCKED_RUN, path=path)
+        self.assertEqual(out["Action"], "set")
+        self.assertEqual(json.loads(self.bytes_of(path)), {"lspRecommendationDisabled": True, "a": 1})
+        self.assertEqual(os.listdir(os.path.dirname(path)), [".claude.json"])
+        self.assertEqual(out["Row"]["Status"], "ok")
+
 
 per_engine(LspRecommendationBase, globals())
 
@@ -6997,7 +7034,16 @@ class LspRecommendationStaticTest(unittest.TestCase):
         self.assertLess(block.index("Backup-ClaudeConfig $claudeDir $claudeJson $backup"),
                         block.index("Set-LspRecommendationOff $claudeJson"))
         self.assertNotIn("Set-LspRecommendationOff", verify_tail())
-        self.assertEqual(re.findall(r"Get-LspRecommendationRow (\S+)", verify_tail()), ["$claudeJson"])
+        # The row hears what step 4d did ($lspRun, $null under -Check), so a lock that stayed held is named there.
+        self.assertEqual(re.findall(r"Get-LspRecommendationRow (\$\w+ \$\w+)", verify_tail()), ["$claudeJson $lspRun"])
+
+    def test_the_key_is_written_once(self):
+        # PR #495 review: one script-level constant, which the functions, the row and step 4d's lines read.
+        text = read("install.ps1")
+        code = [l for l in text[text.index("[CmdletBinding()]"):].splitlines() if not l.lstrip().startswith("#")]   # past the help
+        self.assertEqual([l for l in code if "lspRecommendationDisabled" in l],
+                         ["$lspKey = 'lspRecommendationDisabled'   # the ~/.claude.json key that turns the language-server recommendation off (#494)"])
+        self.assertEqual(len([l for l in code if "run claude once" in l]), 1)
 
 
 class NewPcBase(ScratchFunctionsBase):

@@ -446,10 +446,13 @@ also:
   `lspRecommendationDisabled` to `true` in `~/.claude.json`, Claude Code's own config file (a key of that file, not a
   settings key). The recommendation once installed `typescript-lsp` at user scope by itself; a lead that wants a
   language server turns its plugin on in its own settings file. Only that key changes: its value becomes `true`, or it
-  is added as the file's first key, and every other byte stays. The new text goes to a new file that then replaces
+  is added as the file's first key, and every other key stays unchanged. The edit is read, made and written under
+  Claude Code's own lock on the file (the `~/.claude.json.lock` folder its sessions take to save, stale after 10
+  seconds), so a session saving at the same time loses nothing; the new text goes to a new file that then replaces
   `~/.claude.json` in one step, after the run's backup has copied it, and a run that finds the key `true` writes
-  nothing. A file that is missing (run `claude` once first), empty or not a JSON object is left as it is, and the
-  `LSP recommendation` row, `ok` only while the key is `true`, fails;
+  nothing. A file that is missing (run `claude` once first), empty or not a JSON object by `JSON.parse`'s rules (the
+  ones Claude Code reads it by: no comment or trailing comma) is left as it is, and so is one whose lock a session
+  still holds after 5 seconds; the `LSP recommendation` row, `ok` only while the key is `true`, then fails and says why;
 - writes `global/CLAUDE.md` as `~/.claude/CLAUDE.md` when that file is missing or differs, the file it replaces into the
   run's backup;
 - copies each saved workflow, `workflows/*.js`, into `~/.claude/workflows/` when it is missing or differs: Claude Code
@@ -684,7 +687,8 @@ JSON object; before the first install it reads `missing`, a FAIL, and the rows t
 no raw error; keys that differ only in case and a lone mis-cased block, which the install refuses (see the merge
 rules), fail it too, named, while the other rows still read the file), `LSP recommendation` (`lspRecommendationDisabled`
 is `true` in `~/.claude.json`, in that case; another value or none is a FAIL until the next full install sets it, and so
-is a missing file or one that is not a JSON object, which the install leaves as it is), the status
+is a missing file or one that is not a JSON object by `JSON.parse`'s rules, which the install leaves as it is, and after
+a full install, a lock a session held throughout, named), the status
 line command (none of ours: our retired `statusbar.py` one or the older
 `statusline.py` one is a FAIL until the next install takes it out; another app's command shows `kept`, named, and is
 not run: see the merge rules), `Auto-compact window` (the auto-compact window `~/.claude/settings.json` gives
