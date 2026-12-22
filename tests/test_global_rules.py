@@ -209,7 +209,9 @@ class RulesAnchorTest(unittest.TestCase):
         # PR #251 review round 1, the owner's decision: the spec pointer is a field of the entry, as in the glossary,
         # and a feature a spec is changing takes no proposal that conflicts with that spec. #252 decision 3: every entry
         # a spec touches carries its pointer, being built, changed or being removed, so the clause covers them all.
-        self.assertTrue(lines_with(rule, "what its entry records", "(status, any spec tied to it, owning area"), rule)
+        # Spec #500: the list names only what an entry still records, `needs` dropped.
+        self.assertTrue(lines_with(rule, "what its entry records", "(status, any spec tied to it, owning area, what it "
+                                         "does, where it was decided, what replaces it)"), rule)
         self.assertTrue(lines_with(rule, "tied to a spec", "read that spec first", "nothing that conflicts with it"),
                         rule)
         self.assertNotIn("being changed", rule)

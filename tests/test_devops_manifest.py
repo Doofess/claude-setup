@@ -20,6 +20,8 @@ MANIFEST = os.path.join(ROOT, "devops-manifest.toml")
 SCHEMA = os.path.join(ROOT, "devops-manifest.schema.json")
 DIRECTIVE = "#:schema ./devops-manifest.schema.json"  # Taplo checks the file against the schema it names here
 HEADER = re.compile(r"^\[feature\.[a-z0-9-]+\]$")
+POINTER = re.compile(r"\bfeature:([a-z0-9]+(?:-[a-z0-9]+)*)")  # an entry named in another's text
+SENTENCE_END = re.compile(r"[.!?]\s+\S")  # a sentence's end with more text after it; `gate.py` and `2.1.346` are no end
 
 
 # The JSON Schema 2020-12 keywords the checker implements. Why a schema using any other fails: a keyword the checker
@@ -159,11 +161,15 @@ def problems(manifest, schema=SCHEMA):
     ids = list(features)  # tomllib keeps the file's order
     found += ["ids out of sorted order: %r before %r" % pair for pair in itertools.pairwise(ids) if pair[0] > pair[1]]
     for id_, entry in features.items():
-        needs = entry.get("needs", [])
-        pointers = [("needs[%d]" % i, v) for i, v in enumerate(needs if isinstance(needs, list) else [])]
-        for key, value in [*pointers, ("replaced_by", entry.get("replaced_by"))]:
-            if isinstance(value, str) and value.startswith("feature:") and value[8:] not in features:
-                found.append("$.feature.%s.%s: no entry %r" % (id_, key, value[8:]))
+        does = entry.get("does")
+        if isinstance(does, str) and SENTENCE_END.search(does):
+            found.append("$.feature.%s.does: more than one sentence" % id_)
+        replaced_by = entry.get("replaced_by")
+        for target in POINTER.findall(replaced_by if isinstance(replaced_by, str) else ""):
+            if target not in features:
+                found.append("$.feature.%s.replaced_by: no entry %r" % (id_, target))
+            elif features[target].get("status") == "removed":
+                found.append("$.feature.%s.replaced_by: %r is removed" % (id_, target))
     return found
 
 
@@ -211,9 +217,8 @@ class DevopsManifestTest(unittest.TestCase):
             ('decided = "agent-wiki shared/devops-manifest-format.md"',
              'decided = "agent-wiki shared/devops-manifest-format.md"\nreplaced_by = "nothing"',
              "$.feature.beta: matches a schema it must not"),  # shipped carries no replacement
-            ('needs = ["feature:beta", "python 3.11"]', "needs = []", "$.feature.alpha.needs: fewer than 1 items"),
-            ('needs = ["feature:beta", "python 3.11"]', 'needs = ["feature:beta", "feature:beta"]',
-             "$.feature.alpha.needs: items repeat"),
+            # Spec #500: `needs` is dropped, as no rule reads it.
+            ('does = "Does alpha."', 'does = "Does alpha."\nneeds = ["python 3.11"]', "$.feature.alpha.needs: not allowed"),
             ('name = "Gamma"', 'name = ""', "$.feature.gamma.name: shorter than 1"),
             ('name = "Gamma"', "name = 3", "$.feature.gamma.name: not of type string"),
         ):
@@ -246,25 +251,40 @@ class DevopsManifestTest(unittest.TestCase):
 
     def test_a_feature_reference_to_no_entry_fails(self):
         for old, new, expected in (
-            ('"feature:beta", "python', '"feature:bta", "python', "$.feature.alpha.needs[0]: no entry 'bta'"),
             ('replaced_by = "feature:beta"', 'replaced_by = "feature:bta"', "$.feature.beta-old.replaced_by: no entry 'bta'"),
+            # Spec #500: every `feature:<id>` in the text is a pointer, not only a whole value.
+            ('replaced_by = "feature:beta"', 'replaced_by = "feature:beta and feature:bta"',
+             "$.feature.beta-old.replaced_by: no entry 'bta'"),
         ):
             with self.subTest(new):
                 self.assertIn(old, GOOD)
                 self.assertProblem(GOOD.replace(old, new, 1), expected)
 
+    def test_a_does_of_more_than_one_sentence_fails(self):
+        # Spec #500: a `does` says in one sentence what the feature does now, so the lead reads the manifest whole;
+        # its history is in `decided` and git.
+        for new in ('does = "Does alpha. It did more."', 'does = "Does alpha! Then more."',
+                    'does = "Does alpha (one). Two."', 'does = "Does alpha?\\nMore."'):
+            with self.subTest(new):
+                self.assertProblem(GOOD.replace('does = "Does alpha."', new, 1),
+                                   "$.feature.alpha.does: more than one sentence")
+
+    def test_a_replacement_that_is_itself_removed_fails(self):
+        # Spec #500: a removed entry points straight at the end of its replacement chain, so no reader follows hops.
+        self.assertProblem(GOOD.replace('replaced_by = "feature:beta"', 'replaced_by = "feature:omega"', 1),
+                           "$.feature.beta-old.replaced_by: 'omega' is removed")
+
     def test_each_layout_rule_fails_its_fixture(self):
         # The header comment's rules, which TOML and the schema do not see.
         for old, new, expected in (
             (HEAD, HEAD.replace("#:schema", "# schema", 1), "line 1: not '#:schema ./devops-manifest.schema.json'"),
-            ('needs = ["feature:beta", "python 3.11"]', 'needs = [\n  "feature:beta",\n  "python 3.11",\n]',
-             "line 10: not one whole key = value"),  # one line per key
-            ('decided = "#250"\n\n', 'decided = "#250"\n', "line 12: no blank line before the entry"),
-            ('decided = "#250"\n\n', 'decided = "#250"\n\n\n', "line 13: a blank line after a blank line"),
-            ('area = "docs-writer"\n', 'area = "docs-writer"\n\n', "line 40: a blank line inside an entry"),
-            ('area = "docs-writer"\n', 'area = "docs-writer"\n# Why: gamma.\n', "line 40: not one whole key = value"),
+            ('does = "Does alpha."', 'does = """Does\nalpha."""', "line 9: not one whole key = value"),  # one line per key
+            ('decided = "#250"\n\n', 'decided = "#250"\n', "line 11: no blank line before the entry"),
+            ('decided = "#250"\n\n', 'decided = "#250"\n\n\n', "line 12: a blank line after a blank line"),
+            ('area = "docs-writer"\n', 'area = "docs-writer"\n\n', "line 39: a blank line inside an entry"),
+            ('area = "docs-writer"\n', 'area = "docs-writer"\n# Why: gamma.\n', "line 39: not one whole key = value"),
             ("# A fixture.\n\n", "# A fixture.\n", "line 3: no blank line before the entry"),
-            ('replaced_by = "nothing"\n', 'replaced_by = "nothing"\n\n', "line 50: a blank line at the end"),
+            ('replaced_by = "nothing"\n', 'replaced_by = "nothing"\n\n', "line 49: a blank line at the end"),
         ):
             with self.subTest(new):
                 self.assertIn(old, GOOD)
@@ -278,21 +298,20 @@ class DevopsManifestTest(unittest.TestCase):
 HEAD = "#:schema ./devops-manifest.schema.json\n# A fixture.\n\n"
 ENTRY_A = ('[feature.alpha]\nname = "Alpha"\nstatus = "shipped"\narea = "skill-writer"\ndoes = "Does alpha."\n'
            'decided = "#1"\n')
-# Every key and every status, with a `feature:<id>` in `needs` and in `replaced_by`.
+# Every key and every status, with a `feature:<id>` in `replaced_by`.
 GOOD = HEAD + """[feature.alpha]
 name = "Alpha"
 status = "being built"
 spec = "#261"
 area = "skill-writer"
 does = "Does alpha."
-needs = ["feature:beta", "python 3.11"]
 decided = "#250"
 
 [feature.beta]
 name = "Beta"
 status = "shipped"
 area = "installer-dev"
-does = "Does beta."
+does = "Runs gate.py from .claude/ on Claude Code 2.1.346 (or later), as `gate.py check`."
 decided = "agent-wiki shared/devops-manifest-format.md"
 
 [feature.beta-old]
