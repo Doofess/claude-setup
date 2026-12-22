@@ -9,7 +9,7 @@
 - The DevOps manifest the global rules keep: `devops-manifest.toml` at the root, checked against `devops-manifest.schema.json` by `tests/test_devops_manifest.py`.
 
 ## Tools in this repo
-- Web: WebSearch, and WebFetch through the `web-fetch` agent, but for a live-check demo's one page (`## Roster` in the lead's file, `.claude/agents/claude-setup.md`).
+- Web: WebSearch, and WebFetch through the `web-fetch` agent.
 - Browser: only the `live-checker` agent has one, the Playwright MCP server written into its own file as `browser` (`@playwright/mcp` at a fixed version through `npx`, headless Edge, profile in memory, no sign-ins). It starts with that agent and stops with it; the lead has no browser tool, so dispatch `live-checker` for a web page or a rendered picture. The first start on a PC downloads it.
 - Claude Code's own window is not a web page: `live-checker` screenshots it with the `setup:live-check` skill, never the browser.
 - Microsoft's docs: only the `platform-scout` agent has the Microsoft Learn MCP server (remote, no install, no key), written into its own file.
