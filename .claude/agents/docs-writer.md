@@ -13,7 +13,7 @@ hooks:
     - matcher: Bash|PowerShell
       hooks:
         - type: command
-          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
+          command: '"$(command -v python || command -v python3)" -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder'
           timeout: 30
           onFailure: block
 ---

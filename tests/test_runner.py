@@ -562,6 +562,34 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("pid %d" % holder.pid, said)
         self.assertEqual(summary(out + err), ("1", "OK"), said + err)
 
+    @unittest.skipIf(sys.platform == "win32", "on Windows the machine-wide lock's place is the temp folder")
+    def test_a_whole_run_takes_the_users_own_machine_lock_whatever_its_temp_folder(self):
+        # #520: with no LEAD_MACHINE_LOCK, a whole run and a merge meet at the one lock in the user's home folder, and
+        # the run, which opens the file itself, makes it one no other user can open.
+        home = os.path.join(self.folder, "home")
+        os.mkdir(home)
+        env = {k: v for k, v in self.env.items() if k not in ("LEAD_MACHINE_LOCK", "LEAD_MACHINE_LOCK_HELD")}
+        env.update(HOME=home, RUN_PY_MACHINE_LOCK_SCRIPT=MACHINE_LOCK)
+        inner = os.path.join(self.folder, "inner")
+        write(inner, "test_green.py", FIXTURE["test_green.py"])
+        p = subprocess.run([sys.executable, RUNNER, "-s", inner, *FEW], cwd=ROOT, env=env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=120, umask=0)
+        self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
+        locks = [name for name in os.listdir(home) if name.endswith(".lock")]
+        self.assertEqual(len(locks), 1, locks)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(home, locks[0])).st_mode), 0o600)
+        self.hold_the_machine_lock(env)
+        temp = os.path.join(self.folder, "another temp")
+        os.mkdir(temp)
+        p = subprocess.Popen([sys.executable, RUNNER, "-s", inner, *FEW], cwd=ROOT, env=dict(env, TMPDIR=temp),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            said = p.stderr.readline()
+        finally:
+            p.terminate()
+            p.communicate(timeout=60)
+        self.assertIn("waiting for the command that holds this PC's machine-wide lock", said)
+
     def test_a_whole_run_under_the_machine_lock_goes_on(self):
         # #487: a gated merge or an install holds the lock and may run the suite inside it, which would otherwise wait
         # forever on its own caller; the lock command names its lock in LEAD_MACHINE_LOCK_HELD for its command.

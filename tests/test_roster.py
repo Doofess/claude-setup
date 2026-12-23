@@ -15,7 +15,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import front_and_body, section, top
+from support import front_and_body, hooks_of, section, top
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTS = os.path.join(ROOT, ".claude", "agents")
@@ -112,7 +112,9 @@ PLAYWRIGHT_TOOLS = {"browser_" + t for t in (
     "handle_dialog", "hover", "navigate", "navigate_back", "network_request", "network_requests", "press_key", "resize",
     "run_code_unsafe", "select_option", "snapshot", "tabs", "take_screenshot", "type", "wait_for")}
 BROWSER_JOB_TOOLS = {"browser_" + t for t in ("navigate", "resize", "wait_for", "snapshot", "take_screenshot", "close")}
-HOOK_COMMAND ='python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
+# #519 (spec #512): each picks its interpreter itself, so it runs where Python has only one of its two names; what the
+# form does on each PC is HookCommandTest's (tests/test_agent_hooks.py).
+HOOK_COMMAND = '"$(command -v python || command -v python3)" -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
 SUITE = "python tests/run.py"  # the whole Python suite, test classes in parallel (#91)
 # Each plugin claude-setup ships, by its folder (#289); `|| exit 1` stops at the first that fails.
 # #296: and the project plugin, .claude/plugin, validated beside them. #491 (spec #480): no repo root since the
@@ -181,23 +183,6 @@ def lines_with_text(text, token):
 
 def items(block):
     return [line.strip()[2:] for line in block] if isinstance(block, list) else []
-
-
-def hooks_of(front):
-    """Each hook as (event, matcher, script and arguments, the comment right above its matcher)."""
-    found, event, matcher, why = [], None, None, None
-    lines = front.splitlines()
-    for i, line in enumerate(lines):
-        m = re.match(r"^  (\w+):$", line)
-        if m:
-            event = m.group(1)
-        m = re.match(r"^    - matcher: (.+)$", line)
-        if m:
-            matcher, why = m.group(1), lines[i - 1].strip()
-        m = re.match(r"^          command: (.+)$", line)
-        if m:
-            found.append((event, matcher, m.group(1), why))
-    return found
 
 
 class RosterTest(unittest.TestCase):

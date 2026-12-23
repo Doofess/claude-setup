@@ -1,6 +1,6 @@
 """Turns Claude Code's advisor on or off for one project.
 
-Usage: python advisor.py opus|fable|off|status
+Usage: advisor.py opus|fable|off|status
 
 Writes `advisorModel` to <project>/.claude/settings.local.json, where <project> is the git top level of the current
 directory (the directory itself outside git). In a linked worktree of a project with a lead agent it changes nothing

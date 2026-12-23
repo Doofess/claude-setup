@@ -174,6 +174,12 @@ class TriggerTest(unittest.TestCase):
             self.assertIn(token, paragraphs[0])
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "skills", "chief-of-staff", "lead-sessions.md")))
 
+    def test_its_python_command_holds_on_a_pc_with_python3_alone(self):
+        # #519 (spec #512): Ubuntu and macOS may have `python3` alone.
+        how = self.text().partition("## How")[2]
+        self.assertIn('python "<this skill\'s folder>/advisor.py"', how)
+        self.assertEqual(how.count("`python3`"), 1)
+
     def test_it_runs_from_the_main_checkout(self):
         # #379, PR #386 review: the script refuses a worktree only where the project has a lead agent, so the skill sends
         # the agent to the main checkout there and lets any other session switch its own top level.
