@@ -237,6 +237,14 @@ class AptTest(LinuxTest):
         self.assertEqual(self.pc.install().code, 0)
         self.assertEqual(self.statuses(), dict.fromkeys(ROWS, "ok"))
 
+    def test_the_run_it_names_after_is_one_that_goes_on_off_main(self):
+        share.missing(self.pc, "gh")
+        self.pc.git("switch", "-q", "-c", "other")
+        for given in ("", " --any-checkout"):
+            said = self.pc.checked(*given.split())["rows"]
+            repair = next(row["repair"] for row in said if row["name"] == "GitHub CLI")
+            self.assertIn('install.py"%s again:\n\n' % given, repair)
+
     def test_it_is_one_command_which_stops_at_the_first_fault(self):
         # Pasted as several, sudo's question for the password would take the next for its answer.
         share.missing(self.pc, "gh", "pwsh")

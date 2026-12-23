@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from . import config, parts, report
-from .checkout import Checkout
+from .checkout import ANY_CHECKOUT, Checkout
 from .jsonfile import Unreadable
 from .run import Run
 
@@ -29,7 +29,7 @@ def parse(argv, found):
     parser.add_argument("--check", action="store_true", help="only print the table of what is right and wrong here; "
                         "changes nothing, and exits 1 when a row fails")
     parser.add_argument("--json", action="store_true", help="with --check, print the table as JSON alone")
-    parser.add_argument("--any-checkout", action="store_true", help="install the commit checked out here, from a "
+    parser.add_argument(ANY_CHECKOUT, action="store_true", help="install the commit checked out here, from a "
                         "worktree or a branch other than main too")
     parser.add_argument("--replace-existing", action="store_true", help="replace files of yours that the setup has its "
                         "own of, each after a copy into ~/.claude/backups")
@@ -50,7 +50,7 @@ def parse(argv, found):
 
 def refusal(run, found, argv, ask):
     """Why this run must not go on, or "". Only reads, and asks for the choices not made yet, whose flags argv gets."""
-    why = run.checkout.refusal(run.args.any_checkout)
+    why = run.checkout.refusal()
     if why:
         return why
     try:
@@ -98,7 +98,7 @@ def main(root, argv):
     argv = argv[under_lock:]
     found = find_parts()
     args = parse(argv, found)
-    run, fault = Run(Checkout(root), args), ""
+    run, fault = Run(Checkout(root, args.any_checkout), args), ""
     if args.check:
         try:
             config.settle(run, found, ask=False)

@@ -778,6 +778,30 @@ class StartTest(OwnPartsTest):
         self.assertEqual((self.pc.home / ".claude/CLAUDE.md").read_text(), "the branch's rules\n")
         self.assertFalse((self.pc.home / ".claude/workflows/not-added.js").exists())
 
+    def test_a_command_it_names_runs_from_the_checkout_it_was_named_in(self):
+        # Off main the installer refuses without the option, so a command without it would be no repair there (#543).
+        tree = self.worktree()
+        plain = COMMAND % (tree / "install.py")
+        in_the_way = self.pc.put(".claude/CLAUDE.md", "mine\n")
+        said = self.pc.install("--any-checkout", clone=tree).err
+        self.assertTrue(said.endswith("run %s --any-checkout --replace-existing\n" % plain), said)
+        in_the_way.unlink()
+        in_the_way.mkdir()
+        repair = re.search(r"(?m)^To repair Global rules file: run (.*)$", self.pc.install("--any-checkout", clone=tree).out)
+        self.assertEqual(repair[1], plain + " --any-checkout")
+        in_the_way.rmdir()
+        done = subprocess.run(repair[1], shell=True, env=self.pc.env, cwd=self.pc.folder, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(done.returncode, 0, done)
+        self.assertEqual(in_the_way.read_text(), "the branch's rules\n")
+
+    def test_a_check_names_the_option_where_it_was_given_it_alone(self):
+        tree = self.worktree()
+        for given in ([], ["--any-checkout"]):
+            ran = self.pc.install("--check", "--json", *given, clone=tree)
+            self.assertEqual({row["repair"] for row in json.loads(ran.out)["rows"] if row["status"] == "FAIL"},
+                             {" ".join(["run", COMMAND % (tree / "install.py"), *given])})
+
     def test_a_check_runs_from_any_checkout(self):
         ran = self.pc.install("--check", clone=self.worktree())
         self.assertIn("Global rules file", ran.out, ran)
