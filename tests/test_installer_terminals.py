@@ -338,7 +338,8 @@ class ProfilesTest(TerminalsTest):
                         [shutil.which(engine), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
                          ". '%s'; [Text.Encoding]::BigEndianUnicode.GetBytes((Get-Location).Path) -join ' '" % (
                              self.pc.home / rel)],
-                        cwd=start, env=self.pc.env, capture_output=True, text=True, timeout=120)
+                        cwd=start, env=self.pc.env, capture_output=True, text=True, timeout=120,
+                        creationflags=subprocess.CREATE_NO_WINDOW)
                     self.assertEqual(done.returncode, 0, done.stderr)
                     self.assertEqual(bytes(map(int, done.stdout.split())).decode("utf-16-be"), str(expected))
 
