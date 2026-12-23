@@ -47,6 +47,7 @@ Send each notice with `SendMessage` to the lead's name.
 
 Every session that writes the wiki takes these steps, so no session stages another's edit.
 
+- The wiki's folder, the clone below, is `wikiFolder` in `~/.claude/claude-setup.json` or, only on a PC without that file, in `~/.claude/claude-setup-state.json`. Where that gives none, use no wiki and tell the user which it is: the PC is not set up, or the file cannot be read.
 - Only the lead commits in the wiki. Work in your own wiki worktree, `agent-wiki-<lead name>` beside the clone, `<lead name>` being your session's name. If it is missing, run `git fetch` in the clone, then `git worktree add -b <lead name> <its path> origin/main` there (git checks `main` out in the clone alone); a relaunch under the same name reuses it. A session the lead launcher did not name works in the clone itself.
 - Run `git pull --ff-only` in your worktree before a session's first read. Stage the files you changed by name (`git add <path> ...`), then commit and push each change straight to `main` (no PR) with `git push origin HEAD:main`; if rejected, `git pull --rebase`, renumber a new SIM record whose number another record took, as `sim-records.md` says, then push; never force. After each push, run `git pull --ff-only` in the clone too: subagents read the wiki there.
 - Each spec gets its own history page in the project's folder. Write your own spec's page and the shared pages you change (`index.md` among them), each staged by name.

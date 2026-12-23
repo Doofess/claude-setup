@@ -50,9 +50,9 @@ ROSTER = {
     "docs-writer": ("sonnet", "medium", "Read, Edit, Write, Grep, Glob, Bash", [], [BUILDER_GUARD]),
     # #504 (spec #500): the engine scout keeps engine.ps1's commands in its own file and preloads none of the live check.
     "engine-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
-                     [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"'), SCOUT_GUARD]),
+                     [("PreToolUse", "Write", "notes_guard.py claude-code"), SCOUT_GUARD]),
     "platform-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
-                       [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"'), SCOUT_GUARD]),
+                       [("PreToolUse", "Write", "notes_guard.py windows"), SCOUT_GUARD]),
     "live-checker": ("sonnet", "medium", "Read, Write, Grep, Glob, Bash, PowerShell", [LIVE_CHECK], [SCOUT_GUARD]),
     "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", [SETUP_CHECK], [SCOUT_GUARD]),
     "test-runner": ("haiku", "low", "Bash, Read", [], [SCOUT_GUARD]),
@@ -416,11 +416,27 @@ class RosterTest(unittest.TestCase):
             self.assertEqual([h[1] for h in guards], ["Bash|PowerShell"], file)
             self.assertIn(guards[0][2].rsplit(" ", 1)[1], ("builder", "merger", "scout"), file)
 
-    def test_scout_notes_go_to_the_wiki_clone_outside_the_repo(self):
+    def test_a_scout_finds_its_notes_folder_in_the_wiki_as_its_guard_does(self):
+        # #536 (spec #512): the folder its file sends notes to is the one its guard allows, in the wiki this PC's config
+        # names, else the state file; no scout loads the chief-of-staff skill, so its own file says where to look.
         for name, folder in (("engine-scout", "claude-code"), ("platform-scout", "windows")):
             _, body, front = self.agents[name]
-            self.assertIn('notes_guard.py" "C:/dev/agent-wiki/shared/notes/%s"' % folder, front)
-            self.assertIn("C:\\dev\\agent-wiki\\shared\\notes\\%s\\" % folder, body)
+            self.assertIn('notes_guard.py" %s\'' % folder, front)
+            self.assertIn("`<wiki>/shared/notes/%s/" % folder, body)
+            self.assertRegex(body, r"`<wiki>`[^\n]*`wikiFolder`[^\n]*`~/\.claude/claude-setup\.json`[^\n]*"
+                                   r"`~/\.claude/claude-setup-state\.json`[^\n]*not set up", name)
+
+    def test_nothing_an_agent_reads_or_runs_names_a_fixed_wiki_folder(self):
+        # #536 (spec #512): the wiki is where the PC's config says. setup:setup-check's own line goes with #538.
+        named = []
+        for top_folder in ("skills", "plugins", "workflows", "global", ".claude/agents", ".claude/hooks"):
+            for folder, _, files in os.walk(os.path.join(ROOT, *top_folder.split("/"))):
+                for file in files:
+                    path = os.path.join(folder, file)
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        if re.search(r"dev[\\/]+agent-wiki", f.read()):
+                            named.append(os.path.relpath(path, ROOT))
+        self.assertEqual(named, [])
 
     def test_hooks_are_as_approved_and_their_scripts_exist(self):
         wired = set()
