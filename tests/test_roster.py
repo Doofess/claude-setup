@@ -430,7 +430,9 @@ class RosterTest(unittest.TestCase):
         # #536 (spec #512): the wiki is where the PC's config says. setup:setup-check's own line goes with #538.
         named = []
         for top_folder in ("skills", "plugins", "workflows", "global", ".claude/agents", ".claude/hooks"):
-            for folder, _, files in os.walk(os.path.join(ROOT, *top_folder.split("/"))):
+            for folder, subfolders, files in os.walk(os.path.join(ROOT, *top_folder.split("/"))):
+                # Why: bytecode a checkout kept from before #536 still holds the old folder.
+                subfolders[:] = [name for name in subfolders if name != "__pycache__"]
                 for file in files:
                     path = os.path.join(folder, file)
                     with open(path, encoding="utf-8", errors="replace") as f:
