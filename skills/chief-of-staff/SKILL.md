@@ -9,11 +9,11 @@ Adapted from Matt Pocock's `chief-of-staff` at `mattpocock/skills@255351f` (`ski
 
 ## Remember
 
-The wiki is `C:\dev\agent-wiki`, a clone of the private repo `Doofess/agent-wiki`. Knowledge that lives only in your context is lost at compaction; the wiki is how it reaches the next session and the other PC.
+The wiki is the private repo `Doofess/agent-wiki`, cloned at `wikiFolder` in `~/.claude/claude-setup.json`. Knowledge that lives only in your context is lost at compaction; the wiki is how it reaches the next session and the other PC.
 
 - `index.md` lists every page with a link and a one-line summary, grouped by folder.
 - One folder per project, named after its repo (`claude-setup/`). `shared/` holds cross-project pages, such as Claude Code engine facts. `shared/notes/` holds the scouts' raw notes (`claude-code/`, `windows/`). `sim/` holds every project's SIM records.
-- Each other page covers one thing: a decision, a recurring problem, a subsystem. Link related pages to each other. The user's preferences and corrections go to auto-memory instead.
+- Each other page covers one thing: a decision, a recurring problem, a subsystem. Link related pages. The user's preferences and corrections go to auto-memory instead.
 - Sources (issues, PRs, transcripts, subagent reports) are never copied in or edited. Pages cite them. One exception: the scouts' notes are a source folder kept in the wiki; pages cite a note by its file and never copy its text.
 - Friction and the accepted setup changes it prompts go in SIM records (below).
 

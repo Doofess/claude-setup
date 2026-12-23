@@ -8,7 +8,10 @@ import time
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
+
+import support
+from installer_harness import WINDOWS, InstallerTest
 
 import shell_matrix
 
@@ -50,14 +53,22 @@ class CompareTest(unittest.TestCase):
 
     def test_failing_everywhere_is_still_reported(self):
         bad = result(rows=row("FAIL"))
-        lines = shell_matrix.compare(matrix(**{s: bad for s in shell_matrix.SHELLS}))
+        lines = shell_matrix.compare(matrix(**{s: bad for s in matrix()}))
         self.assertTrue(any("Python version" in l and "FAIL" in l for l in lines))
 
-    def test_missing_shell_is_a_failure(self):
-        lines = shell_matrix.compare(matrix(cmd={"missing": True}))
-        self.assertEqual(len(lines), 1)
-        self.assertIn("cmd", lines[0])
-        self.assertIn("missing", lines[0])
+    def test_a_shell_the_pc_lacks_is_no_difference_and_is_shown_but_not_counted(self):
+        res = matrix(cmd={"missing": True})
+        self.assertEqual(shell_matrix.compare(res), [])
+        table = shell_matrix.format_table(res, []).splitlines()
+        self.assertTrue(next(l for l in table if l.startswith("Python version")).endswith("missing"), table)
+        self.assertEqual(table[-1], "shell matrix: all 3 shells match")
+
+    def test_no_shell_at_all_is_no_match(self):
+        for res in ({}, {"bash": {"missing": True}, "zsh": {"missing": True}}):
+            lines = shell_matrix.compare(res)
+            self.assertEqual(len(lines), 1, res)
+            self.assertIn("no shell", lines[0])
+            self.assertIn("shell matrix: 1 difference(s)", shell_matrix.format_table(res, lines).splitlines())
 
     def test_no_status_bar_is_probed_or_compared(self):
         # #324: the better-tui mod draws the bar inside Claude Code; no shell runs a status line command any more.
@@ -75,19 +86,19 @@ class CompareTest(unittest.TestCase):
         self.assertTrue(any("python" in l for l in lines))
 
 
-def probe_with(check_reply, **kw):
-    """probe('cmd') with run_in faked: the install check gets check_reply, everything else succeeds quietly."""
+def probe_with(check_reply, other=(0, "", "")):
+    """What probe() makes of a shell with run_in faked: the install check gets check_reply, everything else the other."""
     def fake(shell, command, timeout=shell_matrix.TIMEOUT):
-        return check_reply if "-Check" in command else (0, "", "")
+        return check_reply if "install." in command else other
 
-    with mock.patch.dict(shell_matrix.SHELLS, {"cmd": ["cmd", "/c"]}), mock.patch.object(shell_matrix, "run_in", fake):
-        return shell_matrix.probe("cmd", **kw)
+    with mock.patch.object(shell_matrix, "run_in", fake):
+        return shell_matrix.probe(shell_matrix.Shell("cmd", ["cmd", "/c"], {}))
 
 
 class FailuresTest(unittest.TestCase):
     def test_failures_without_a_row_are_reported(self):
         bad = result(failures=["status bar: x"])
-        lines = shell_matrix.compare(matrix(**{s: bad for s in shell_matrix.SHELLS}))
+        lines = shell_matrix.compare(matrix(**{s: bad for s in matrix()}))
         self.assertTrue(any("status bar: x" in l for l in lines), lines)
 
     def test_failure_line_names_the_shells_it_occurs_in(self):
@@ -99,7 +110,7 @@ class FailuresTest(unittest.TestCase):
 
     def test_same_experience_failures_are_not_repeated(self):
         bad = result(rows=row("FAIL"), exit=1, failures=["same experience: Python version: expected 3.x, got ?"])
-        lines = shell_matrix.compare(matrix(**{s: bad for s in shell_matrix.SHELLS}))
+        lines = shell_matrix.compare(matrix(**{s: bad for s in matrix()}))
         self.assertFalse(any("expected 3.x, got" in l for l in lines), lines)
         self.assertFalse(any("exit" in l for l in lines), lines)
 
@@ -112,72 +123,104 @@ class FailuresTest(unittest.TestCase):
         self.assertEqual(res["failures"], ["status bar: x"])
 
 
-class FlagsTest(unittest.TestCase):
-    def test_every_shell_runs_the_check_with_no_flag(self):
-        for shell in shell_matrix.SHELL_NAMES:
-            self.assertTrue(shell_matrix.commands(shell)["install"].endswith("-Check -Json"), shell)
-
-    def test_a_flag_an_older_install_recorded_never_reaches_the_check(self):
-        # #418 (spec #409), as -KeepScheme since #324: -KeepFont and -SkipFont do nothing, so no flag decides what a
-        # check expects, and an older state file's record of one is not read. The probe runs in a child Python whose
-        # home is a scratch folder holding such a record, its shell commands faked, so this PC's ~/.claude stays out.
-        code = ("import sys; sys.path.insert(0, sys.argv[1]); import shell_matrix as m; seen = []; "
-                "m.SHELLS['cmd'] = ['cmd', '/c']; m.run_in = lambda shell, command, timeout=0: seen.append(command) or (0, '', ''); "
-                "m.probe('cmd'); print([c for c in seen if '-Check' in c][0])")
-        with tempfile.TemporaryDirectory() as home:
-            os.makedirs(os.path.join(home, ".claude"))
-            with open(os.path.join(home, ".claude", "claude-setup-state.json"), "w", encoding="utf-8") as f:
-                json.dump({"repo": "C:/x", "flags": ["-KeepFont", "-SkipFont"]}, f)
-            env = dict(os.environ, USERPROFILE=home, HOME=home)
-            proc = subprocess.run([sys.executable, "-c", code, os.path.dirname(shell_matrix.__file__)],
-                                  capture_output=True, text=True, env=env)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertTrue(proc.stdout.strip().endswith("-Check -Json"), proc.stdout)
+def shells_here():
+    """Each shell the matrix compares on this system, by its name there, and the program this PC has for it, or None."""
+    if not WINDOWS:
+        return {name: shutil.which(name) for name in ("bash", "zsh", "pwsh")}
+    return {"powershell": shutil.which("powershell"), "pwsh": shutil.which("pwsh"), "git-bash": support.git_bash(),
+            "cmd": shutil.which("cmd")}
 
 
-# Stands in for install.ps1: what engine ran it, the path it ran as, and its arguments, then a failing exit.
-STUB = ("[Console]::Out.WriteLine((@{ edition = [string]$PSVersionTable.PSEdition; path = $PSCommandPath; "
-        "args = ($args -join '|') } | ConvertTo-Json -Compress))\nexit 3\n")
+def skip_lacking(case):
+    """A skip that names it for each shell this PC lacks, which `case` therefore says nothing about (#518)."""
+    for name, program in shells_here().items():
+        if not program:
+            with case.subTest(shell=name):
+                case.skipTest("needs %s, which this PC lacks" % name)
 
 
-class InstallCommandTest(unittest.TestCase):
-    """#338 (Q122, Q123): no launcher; each shell types `pwsh -NoProfile -File "<repo>\\install.ps1" -Check -Json`."""
+# Each stands in for an installer: the path it ran as and its arguments (install.ps1's also the engine that ran it),
+# then a failing exit.
+OLD_STUB = ("[Console]::Out.WriteLine((@{ edition = [string]$PSVersionTable.PSEdition; path = $PSCommandPath; "
+            "args = ($args -join '|') } | ConvertTo-Json -Compress))\nexit 3\n")
+NEW_STUB = "import json, sys\nprint(json.dumps({'path': sys.argv[0], 'args': '|'.join(sys.argv[1:])}))\nsys.exit(3)\n"
 
-    @unittest.skipUnless(os.name == "nt" and shell_matrix._pwsh(), "Windows with PowerShell 7 only")
-    def test_every_shell_runs_install_ps1_under_pwsh_from_a_spaced_folder_with_quotes(self):
-        # #115: through cmd's /c rule a quoted path with a space lost its quotes; the folder holds a space and a '.
-        with tempfile.TemporaryDirectory(prefix="matrix test o'") as tmp:
-            with open(os.path.join(tmp, "install.ps1"), "w", encoding="ascii", newline="\n") as f:
-                f.write(STUB)
-            paths = {}
-            with mock.patch.object(shell_matrix, "REPO", shell_matrix.Path(tmp)):
-                for shell in shell_matrix.SHELL_NAMES:
-                    if not shell_matrix.SHELLS[shell]:
-                        continue
-                    with self.subTest(shell=shell):
-                        code, out, err = shell_matrix.run_in(shell, shell_matrix.commands(shell)["install"], timeout=120)
-                        doc = shell_matrix.last_json(out)
-                        self.assertIsNotNone(doc, out + err)
-                        self.assertEqual((doc["edition"], doc["args"]), ("Core", "-Check|-Json"))
-                        self.assertNotEqual(code, 0)   # both PowerShells turn exit 3 into 1 under -Command
-                        paths[shell] = doc["path"]
-            # The same path in every shell, so no row reads the repo differently in one of them.
-            self.assertEqual(set(paths.values()), {os.path.join(tmp, "install.ps1")}, paths)
+
+class InstallerInChargeTest(unittest.TestCase):
+    """Each shell asks the installer in charge of the PC for its check, with no launcher (#338, Q122, Q123), and gets it
+    from a clone in a folder with a space and a ': through cmd's /c rule a quoted path with a space lost its quotes
+    (#115). The home is a scratch one, so what this PC's own holds decides nothing."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="matrix test o'")
+        self.addCleanup(folder.cleanup)
+        self.top = os.path.realpath(folder.name)
+        self.home = os.path.join(self.top, "home")
+        # The record of an older install (#324, #418): no flag decides what a check expects, so none of it is read.
+        support.write(self.home, ".claude/claude-setup-state.json", '{"repo": "x", "flags": ["-KeepFont", "-SkipFont"]}')
+        support.write(self.top, "install.ps1", OLD_STUB)
+        support.write(self.top, "install.py", NEW_STUB)
+        for patch in (mock.patch.object(shell_matrix, "REPO", shell_matrix.Path(self.top)),
+                      mock.patch.dict(os.environ, HOME=self.home)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def said(self):
+        """What the check said in each shell this PC has."""
+        found = shell_matrix.find_shells()  # before the next line: the real Path may name folders by %USERPROFILE%
+        said = {}
+        with mock.patch.dict(os.environ, USERPROFILE=self.home):
+            for name, shell in found.items():
+                if not shell:
+                    continue
+                path = os.pathsep.join([os.path.dirname(sys.executable), shell.env["PATH"]])
+                shell = shell._replace(env={**shell.env, "HOME": self.home, "USERPROFILE": self.home, "PATH": path})
+                code, out, err = shell_matrix.run_in(shell, shell_matrix.commands(name)["install"], timeout=120)
+                said[name] = shell_matrix.last_json(out)
+                self.assertIsNotNone(said[name], (name, out, err))
+                self.assertNotEqual(code, 0, name)  # both PowerShells turn exit 3 into 1 under -Command
+        self.assertEqual({*said}, {name for name, program in shells_here().items() if program})
+        return said
+
+    @unittest.skipUnless(WINDOWS and shutil.which("pwsh"), "Windows with PowerShell 7 only")
+    def test_without_a_config_every_shell_runs_install_ps1_under_pwsh_on_windows(self):
+        for name, said in self.said().items():
+            self.assertEqual(said, {"edition": "Core", "path": os.path.join(self.top, "install.ps1"),
+                                    "args": "-Check|-Json"}, name)
+        skip_lacking(self)
+
+    def test_with_a_config_every_shell_runs_the_new_installer(self):
+        support.write(self.home, ".claude/claude-setup.json", "{}")
+        for name, said in self.said().items():
+            self.assertEqual(said, {"path": os.path.join(self.top, "install.py"), "args": "--check|--json"}, name)
+        skip_lacking(self)
 
 
 class RunInTest(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("cmd"), "cmd is missing")
     def test_timeout_kills_a_hung_grandchild(self):
-        start = time.time()
+        start = ["cmd", "/c"] if WINDOWS else ["bash", "-c"]
+        shell = shell_matrix.Shell("cmd" if WINDOWS else "bash", start, dict(os.environ))
+        begun = time.time()
         with self.assertRaises(subprocess.TimeoutExpired):
-            shell_matrix.run_in("cmd", "ping -n 30 127.0.0.1", timeout=2)
-        self.assertLess(time.time() - start, 10)
+            shell_matrix.run_in(shell, "ping -n 30 127.0.0.1" if WINDOWS else "sleep 30; true", timeout=2)
+        self.assertLess(time.time() - begun, 10)
 
 
 class ReasonTest(unittest.TestCase):
     def test_missing_json_line_carries_the_stderr_reason(self):
         res = probe_with((1, "", "boom\n'python' not found on PATH\n"))
         self.assertTrue(any("'python' not found on PATH" in e for e in res["errors"]), res["errors"])
+
+    def test_what_an_interactive_bash_says_with_no_terminal_is_no_reason(self):
+        # A ~/.bashrc that starts another shell in its place, say: the command never ran, and only these two lines came.
+        said = ("bash: cannot set terminal process group (-1): Inappropriate ioctl for device\n"
+                "bash: no job control in this shell\n")
+        res = probe_with((0, "", said))
+        self.assertEqual(res["errors"], ["install check: no JSON line in the output"])
+
+    def test_what_a_startup_file_prints_is_no_part_of_an_answer(self):
+        res = probe_with((0, 'Welcome\n{"rows": [], "failures": []}\n', ""), other=(0, "Welcome\n\n2.1.357\n", ""))
+        self.assertEqual((res["claude"], res["python"], res["errors"]), ("2.1.357", "2.1.357", []))
 
 
 class FormatTest(unittest.TestCase):
@@ -198,7 +241,7 @@ class FormatTest(unittest.TestCase):
         # cp1252 cannot hold every character of a path (a Hebrew user folder), and /setup-check pipes it.
         # PYTHONIOENCODING stands in for that PC.
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import shell_matrix as m; "
-                "m.SHELLS = {'pwsh': 'x'}; m.probe = lambda s: {'rows': [], 'python': 'C:/\\u05d0/python.exe 3.13.1'}; "
+                "m.find_shells = lambda: {'pwsh': 'x'}; m.probe = lambda s: {'rows': [], 'python': 'C:/\\u05d0/python.exe 3.13.1'}; "
                 "sys.exit(m.main([]))")
         env = {k: v for k, v in os.environ.items() if k != "PYTHONUTF8"}
         env["PYTHONIOENCODING"] = "cp1252"
@@ -206,6 +249,104 @@ class FormatTest(unittest.TestCase):
                               capture_output=True, env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
         self.assertIn("C:/\u05d0/python.exe", proc.stdout.decode("utf-8"))
+
+
+CLAUDE = "2.1.357 (Claude Code)"
+
+
+class ScratchPCTest(InstallerTest):
+    """The matrix as /setup:setup-check runs it, `python -I shell_matrix.py`, on a scratch PC the new installer set up: in
+    the real shells this PC has, each with the scratch home and what a login or the (faked) registry gives there."""
+
+    PARTS = ("lead",)
+
+    def setUp(self):
+        super().setUp()
+        shutil.copy(shell_matrix.__file__, self.pc.clone)
+        self.claude(self.pc.bin, CLAUDE)
+        if WINDOWS:
+            system = os.path.join(os.environ["SYSTEMROOT"], "System32")
+            folders = [self.pc.env["PATH"], system, os.path.join(system, "WindowsPowerShell", "v1.0"),
+                       *(os.path.dirname(path) for path in [shutil.which("pwsh")] if path)]
+            (self.pc.folder / "machine-path").write_text(";".join(folders), "utf-8")
+            return
+        self.pc.env["SHELL"] = shutil.which("bash")
+        # The shells' own folders last: Homebrew's, where a Mac may have pwsh, is on PATH by a profile's line alone.
+        folders = ":".join(os.path.dirname(program) for program in shells_here().values() if program)
+        profile = 'PATH="%s:$PATH:%s"\n%s' % (self.pc.bin, folders, (self.pc.home / ".profile").read_text("utf-8"))
+        self.pc.put(".profile", profile)
+        self.pc.put(".zprofile", profile)
+
+    def claude(self, folder, says):
+        """A `claude` in folder for every shell of the system: Git Bash runs no .cmd by its bare name."""
+        path = self.pc.put("claude", "#!/bin/sh\necho '%s'\n" % says, under=folder)
+        path.chmod(0o755)
+        if WINDOWS:
+            self.pc.put("claude.cmd", "@echo %s\r\n" % says, under=folder)
+
+    def matrix(self, *args, env=None):
+        return self.pc.python("-I", self.pc.clone / "shell_matrix.py", *args, env=env)
+
+    def results(self, env=None):
+        """What each shell this PC has said, by its name."""
+        ran = self.matrix("--json", env=env)
+        results = json.loads(ran.out)["results"]
+        self.assertEqual({name for name, said in results.items() if not said["missing"]},
+                         {name for name, program in shells_here().items() if program}, ran)
+        return {name: said for name, said in results.items() if not said["missing"]}
+
+    def test_every_shell_asks_the_new_installer_where_the_pc_has_a_config(self):
+        self.assertEqual(self.pc.install().code, 0)
+        ran = self.matrix()
+        there = [name for name, program in shells_here().items() if program]
+        self.assertEqual((ran.out.splitlines()[-1], ran.code), ("shell matrix: all %d shells match" % len(there), 0), ran)
+        for name, said in self.results().items():
+            self.assertEqual((said["rows"][0]["name"], said["claude"]), ("Per-PC config", CLAUDE), name)
+        self.assertEqual(list(self.pc.clone.rglob("__pycache__")), [])  # the matrix only reads
+        skip_lacking(self)
+
+    def test_a_folder_only_bash_puts_on_its_path_in_a_terminal_is_a_difference(self):
+        # As a version manager's lines in ~/.bashrc do, after the guard most of these files open with.
+        self.claude(self.pc.folder / "only", "1.0 of bash alone")
+        self.pc.put(".bashrc", 'case $- in *i*) ;; *) return ;; esac\nPATH="%s:$PATH"\n' % (
+            "$(cygpath '%s')" if WINDOWS else "%s") % (self.pc.folder / "only"))
+        self.pc.put(".bash_profile", '[ ! -f ~/.profile ] || . ~/.profile\n. ~/.bashrc\n')
+        results = self.results()
+        # On macOS PowerShell 7 is started in a terminal of the person's own shell, here bash, and gets its PATH.
+        sees = {"git-bash", "bash", *(["pwsh"] if sys.platform == "darwin" else [])}
+        for name, said in results.items():
+            self.assertEqual(said["claude"], "1.0 of bash alone" if name in sees else CLAUDE, name)
+        if {*results} - sees:
+            ran = self.matrix()
+            self.assertEqual(ran.code, 1)
+            self.assertIn("claude version differs", ran.out)
+        skip_lacking(self)
+
+    def test_a_folder_only_on_the_path_the_matrix_was_started_with_is_not_seen(self):
+        # A terminal opened now has none of it: a session started from an old one, or from a shell that adds to its own.
+        folder = self.pc.folder / "stale"
+        self.claude(folder, "0.1 of the starter")
+        path = os.pathsep.join([str(folder), self.pc.env["PATH"]])
+        for name, said in self.results(env={"PATH": path, "ORIGINAL_PATH": path}).items():
+            self.assertEqual(said["claude"], CLAUDE, name)
+        skip_lacking(self)
+
+
+    def test_a_path_that_neither_the_registry_nor_the_login_gives_is_a_difference_and_no_traceback(self):
+        # Without it every shell would lack the same folders, and so match.
+        if WINDOWS:
+            (self.pc.folder / "machine-path").unlink()
+            why = "reg query"
+        else:
+            self.pc.put(".profile", "echo 'no home today' >&2\nexit 3\n")
+            why = "%s: no home today" % self.pc.env["SHELL"]
+        ran = self.matrix()
+        said = ran.out.splitlines()
+        self.assertEqual((said[-2], ran.code, ran.err), ("shell matrix: 1 difference(s)", 1, ""), ran)
+        self.assertIn(why, said[-1])
+        ran = self.matrix("--print-commands")
+        self.assertEqual((ran.code, ran.err), (1, ""), ran)
+        self.assertIn(why, ran.out)
 
 
 class LiveTest(unittest.TestCase):
