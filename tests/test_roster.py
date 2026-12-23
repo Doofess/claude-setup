@@ -1541,17 +1541,14 @@ class SetupCheckCommandsTest(unittest.TestCase):
         # #212 item 4: a hook that is no command printed an empty line, so the user's own went unreported. #211: the
         # whole command shows, quotes and all.
         guard = "bash -c 'guard' && echo שלום"  # the file holds it as UTF-8, whatever this PC's code page
-        settings = os.path.join(self.tmp, ".claude", "settings.json")
-        os.makedirs(os.path.dirname(settings))
-        with open(settings, "w", encoding="utf-8") as f:
-            json.dump({"hooks": {
-                "PreToolUse": [
-                    {"matcher": "Bash", "hooks": [{"type": "command", "command": guard}]},
-                    {"matcher": "Write", "hooks": [{"type": "http", "url": "https://example.com/hook"},
-                                                   {"type": "command", "command": "guard", "args": ["-a", "b"]}]}],
-                "Stop": [{"hooks": [{"type": "prompt", "prompt": "Is it done?\nSay why."},
-                                    {"type": "agent", "prompt": "Look."},
-                                    {"type": "mcp_tool", "server": "notes", "tool": "save"}]}]}}, f, ensure_ascii=False)
+        write(self.tmp, ".claude/settings.json", json.dumps({"hooks": {
+            "PreToolUse": [
+                {"matcher": "Bash", "hooks": [{"type": "command", "command": guard}]},
+                {"matcher": "Write", "hooks": [{"type": "http", "url": "https://example.com/hook"},
+                                               {"type": "command", "command": "guard", "args": ["-a", "b"]}]}],
+            "Stop": [{"hooks": [{"type": "prompt", "prompt": "Is it done?\nSay why."},
+                                {"type": "agent", "prompt": "Look."},
+                                {"type": "mcp_tool", "server": "notes", "tool": "save"}]}]}}, ensure_ascii=False))
         listing = re.search(r"`(python [^`]*settings\.json[^`]*)`", self.text).group(1)
         self.in_every_shell(listing, [
             "PreToolUse | Bash | command | " + guard,
