@@ -74,15 +74,17 @@ class Wiki(Part):
         if state == BEHIND and run.args.check:
             status, detail = KEPT, detail + "; the next install fast-forwards it"
         elif state in (MISSING, UNREACHABLE):
-            repair = "sign in with gh auth login, as someone who may read %s, then run %s" % (
-                url, run.checkout.command())
+            repair = identity.sign_in(run, url)
         elif state in (NO_CLONE, ANOTHER):
             repair = "move away what is in %s, or run %s" % (
                 run.show(folder), run.checkout.command("--wiki-folder", "ANOTHER-FOLDER"))
         actual = "%s: %s" % (state, " ".join(detail.split()))  # git says some things in several lines, and a row is one
+        own = identity.row(run, "Wiki commit identity", folder, url)
+        if own.status == FAIL and state in (MISSING, NO_CLONE, ANOTHER):
+            own = own._replace(repair=repair)  # install() sets none before the wiki's own clone is there
+        # Why all of them with the url: one sign-in cures the three, so they name the same one, printed once.
         return [Row("agent-wiki", "a clean clone of %s in %s" % (url, run.show(folder)), actual, status, repair),
-                identity.row(run, "Repo commit identity", Path(run.checkout.root)),
-                identity.row(run, "Wiki commit identity", folder)]
+                identity.row(run, "Repo commit identity", Path(run.checkout.root), url), own]
 
 
 def look(url, folder):
