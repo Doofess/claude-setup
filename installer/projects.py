@@ -111,7 +111,7 @@ def leads(project):
 def overreach(file):
     """What a lead's settings file sets that is this PC's to set, or "". Why not in there: it outranks the clone's
     settings.local.json, which has the PC's advisor and shared memory, and the person's own env (2.1.346)."""
-    values = jsonfile.read(file) or {}
+    values = jsonfile.read(file, blank=True) or {}
     env = values.get("env") if isinstance(values.get("env"), dict) else {}
     sets = [key for key in ("advisorModel", memory.KEY) if key in values]
     # In any case, as Windows has one variable whatever the case of its name.
@@ -122,7 +122,7 @@ def overreach(file):
 def turned_on(project, file, elsewhere):
     """The TurnedOn of the file; elsewhere are the ids the project has installed for itself already."""
     try:
-        values = jsonfile.read(file) or {}
+        values = jsonfile.read(file, blank=True) or {}
     except jsonfile.Unreadable as error:
         return TurnedOn(file, {}, fault=str(error))
     switches = values.get("enabledPlugins")

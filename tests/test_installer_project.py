@@ -108,7 +108,7 @@ class PluginTest(ProjectTest):
         self.assertEqual(self.installs(TRACKED), sorted([str(self.site), str(blog)]))
 
     def test_what_is_not_to_be_installed_for_a_project_is_named(self):
-        files = {"none": turns_on(), "own": turns_on("a@skills-dir", "b@builtin", "c@inline", "d@synced"),
+        files = {"none": turns_on(), "blank": "\n", "own": turns_on("a@skills-dir", "b@builtin", "c@inline", "d@synced"),
                  "matt": turns_on(MATT), "off": json.dumps({"enabledPlugins": {TRACKED: False, LEADS: "yes"}})}
         for name, text in files.items():
             self.clone(name, {".claude/settings.json": text})
@@ -120,7 +120,7 @@ class PluginTest(ProjectTest):
         self.assertEqual({status for _, status in said.values()}, {"ok"})
         self.assertIn("a@skills-dir, b@builtin, c@inline, d@synced", said["own"][0])
         self.assertIn(MATT, said["matt"][0])
-        self.assertEqual({said[name][0] for name in ("none", "off", "bare")}, {"none"})
+        self.assertEqual({said[name][0] for name in ("none", "blank", "off", "bare")}, {"none"})
 
     def test_settings_that_cannot_be_read_fail_their_row_and_stop_nothing_else(self):
         for name, text in {"broken": "{", "list": "[]"}.items():
