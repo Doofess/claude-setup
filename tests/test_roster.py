@@ -15,7 +15,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import front_and_body, hooks_of, section, top
+from support import front_and_body, git_bash, hooks_of, section, top, write
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTS = os.path.join(ROOT, ".claude", "agents")
@@ -427,9 +427,9 @@ class RosterTest(unittest.TestCase):
                                    r"`~/\.claude/claude-setup-state\.json`[^\n]*not set up", name)
 
     def test_nothing_an_agent_reads_or_runs_names_a_fixed_wiki_folder(self):
-        # #536 (spec #512): the wiki is where the PC's config says. setup:setup-check's own line goes with #538.
+        # #536, #538 (spec #512): the wiki is where the PC's config says.
         named = []
-        for top_folder in ("skills", "plugins", "workflows", "global", ".claude/agents", ".claude/hooks"):
+        for top_folder in ("skills", "plugins", "workflows", "global", ".claude/agents", ".claude/hooks", ".claude/plugin"):
             for folder, subfolders, files in os.walk(os.path.join(ROOT, *top_folder.split("/"))):
                 # Why: bytecode a checkout kept from before #536 still holds the old folder.
                 subfolders[:] = [name for name in subfolders if name != "__pycache__"]
@@ -947,7 +947,9 @@ class RosterTest(unittest.TestCase):
             "merger": [suite, plugins],  # #103 item 8: the merge commit's plugins are validated too
             "live-checker": ["capture.ps1"],  # a docs picture is a demo window (#326)
             "engine-scout": [".claude/plugin/skills/live-check/engine.ps1"],
-            "machine-checker": ["install.ps1 -Check -Json"],
+            # #538: a branch's check, by the installer in charge of the PC it is on.
+            "machine-checker": ['pwsh -NoProfile -File "<worktree>\\install.ps1" -Check -Json',
+                                'python "<worktree>/install.py" --check --json'],
         }.items():
             for command in commands:
                 self.assertIn(command, self.agents[name][1], name)
@@ -1491,6 +1493,103 @@ class MachineCheckerStepsTest(unittest.TestCase):
         cited = {step for name in self.cited for step in self.resolve(name)}
         self.assertEqual(set(self.steps) - cited, set())
         self.assertNotRegex(self.body, r"(?i)\bsteps? \d")
+
+
+def every_shell():
+    """Each shell of this PC an agent's command may run in, as (name, the words before a script's path, its suffix)."""
+    policy = ["-ExecutionPolicy", "Bypass"] if os.name == "nt" else []  # Why: Windows blocks scripts by default
+    for name, path, args, suffix in (
+        ("powershell", shutil.which("powershell"), ["-NoProfile", "-NonInteractive", *policy, "-File"], ".ps1"),
+        ("pwsh", shutil.which("pwsh"), ["-NoProfile", "-NonInteractive", *policy, "-File"], ".ps1"),
+        ("bash", git_bash(), [], ".sh"),
+        ("zsh", shutil.which("zsh"), [], ".sh"),
+    ):
+        if path:
+            yield name, [path, *args], suffix
+
+
+class SetupCheckCommandsTest(unittest.TestCase):
+    """setup-check's own commands (#538), read from the skill and run in every shell this PC has, each a scratch home and
+    a clone whose path holds a space. What it holds for install.ps1 alone is in tests/test_install.py."""
+
+    def setUp(self):
+        self.text = read_skill(SETUP_CHECK)
+        self.tmp = tempfile.mkdtemp(prefix="setup check ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = os.path.join(self.tmp, "my clone").replace("\\", "/")
+        self.env = dict(os.environ, HOME=self.tmp, USERPROFILE=self.tmp)
+
+    def in_every_shell(self, command, expected):
+        command = command.replace("<repo>", self.repo)
+        if not shutil.which("python"):  # as the skill says, for a PC that is not Windows
+            command = re.sub(r"^python\b", "python3", command)
+        ran = 0
+        for name, words, suffix in every_shell():
+            with self.subTest(shell=name, command=command):
+                script = os.path.join(self.tmp, "run" + suffix)
+                # Why the BOM: Windows PowerShell 5.1 reads a script without one in the ANSI code page.
+                with open(script, "w", encoding="utf-8-sig" if suffix == ".ps1" else "utf-8", newline="\n") as f:
+                    f.write(command + "\n")
+                env = {k: v for k, v in self.env.items() if name != "powershell" or k.upper() != "PSMODULEPATH"}
+                done = subprocess.run([*words, script], capture_output=True, encoding="utf-8", env=env, timeout=60)
+                self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
+                self.assertEqual(done.stdout.splitlines(), expected)
+                ran += 1
+        self.assertGreater(ran, 0)
+
+    def test_the_hooks_listing_prints_each_hook_by_its_type(self):
+        # #212 item 4: a hook that is no command printed an empty line, so the user's own went unreported. #211: the
+        # whole command shows, quotes and all.
+        guard = "bash -c 'guard' && echo שלום"  # the file holds it as UTF-8, whatever this PC's code page
+        settings = os.path.join(self.tmp, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(settings))
+        with open(settings, "w", encoding="utf-8") as f:
+            json.dump({"hooks": {
+                "PreToolUse": [
+                    {"matcher": "Bash", "hooks": [{"type": "command", "command": guard}]},
+                    {"matcher": "Write", "hooks": [{"type": "http", "url": "https://example.com/hook"},
+                                                   {"type": "command", "command": "guard", "args": ["-a", "b"]}]}],
+                "Stop": [{"hooks": [{"type": "prompt", "prompt": "Is it done?\nSay why."},
+                                    {"type": "agent", "prompt": "Look."},
+                                    {"type": "mcp_tool", "server": "notes", "tool": "save"}]}]}}, f, ensure_ascii=False)
+        listing = re.search(r"`(python [^`]*settings\.json[^`]*)`", self.text).group(1)
+        self.in_every_shell(listing, [
+            "PreToolUse | Bash | command | " + guard,
+            "PreToolUse | Write | http | https://example.com/hook",
+            "PreToolUse | Write | command | guard ['-a', 'b']",
+            "Stop |  | prompt | Is it done? Say why.",
+            "Stop |  | agent | Look.",
+            "Stop |  | mcp_tool | notes save",
+        ])
+        write(self.tmp, ".claude/settings.json", "{}")
+        self.in_every_shell(listing, [])
+
+    def test_the_matrix_the_check_and_the_repair_run_the_clones_own_scripts(self):
+        for script in ("install.py", "shell_matrix.py"):
+            write(self.repo, script, "import sys\nprint(%r, *sys.argv[1:])\n" % script)
+        for command, said in (('python -I "<repo>/shell_matrix.py"', "shell_matrix.py"),
+                              ('python "<repo>/install.py" --check --json', "install.py --check --json"),
+                              ('python "<repo>/install.py"', "install.py")):  # plain: a flag is an answer of the user's
+            self.assertIn("`%s`" % command, self.text)
+            self.in_every_shell(command, [said])
+        self.assertEqual({c for c in re.findall(r"`(python [^`]*install\.py[^`]*)`", self.text)},
+                         {'python "<repo>/install.py" --check --json', 'python "<repo>/install.py"'})
+
+    def test_every_row_it_names_is_one_a_check_prints(self):
+        source = ""
+        for folder, _, files in os.walk(os.path.join(ROOT, "installer")):
+            for name in files:
+                if name.endswith(".py"):
+                    with open(os.path.join(folder, name), encoding="utf-8") as f:
+                        source += f.read()
+        steps = self.text[self.text.index("\n6. **"):self.text.index("\n7. **")] + self.text[self.text.index("\n8. **"):]
+        named = set(re.findall(r"`([A-Z][A-Za-z.-]*(?: [\w.-]+)+|claude\.ai sync|agent-wiki|Photoshop)`", steps))
+        self.assertLessEqual({  # the rows the global layer and the handover must send the checker to
+            "Per-PC config", "Global rules file", "Global skills", "Saved workflows", "Matt Pocock plugin", "agent-wiki",
+            "Repo commit identity", "Wiki commit identity", "Pre-merge gate", "Python for the merge gate", "Synced folder",
+            "Shared memory", "Keybindings sync", "Memory conflicts", "claude.ai sync", "Model settings", "Photoshop",
+        }, named)
+        self.assertEqual([row for row in sorted(named) if row not in source], [])
 
 
 if __name__ == "__main__":

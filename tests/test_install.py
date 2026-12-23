@@ -6524,22 +6524,25 @@ class StandDownStaticTest(unittest.TestCase):
         self.assertIn("(Join-Path $claudeDir 'claude-setup.json')", stand_down_glue())
 
 
-# The setup-check skill lives in this repo's project plugin since #296, no longer in the global layer's skills/.
+# The setup-check skill lives in this repo's project plugin since #296, no longer in the global layer's skills/. What it
+# does on a PC install.ps1 is in charge of has its own file since #538, which goes with install.ps1 (#515).
 SETUP_CHECK = (".claude", "plugin", "skills", "setup-check", "SKILL.md")
+SETUP_CHECK_PS1 = (*SETUP_CHECK[:-1], "install-ps1.md")
 
 
 class SetupCheckStaticTest(unittest.TestCase):
     def test_skill_exists_with_name_and_references(self):
         text = read(*SETUP_CHECK)
         self.assertRegex(text, r"\A---\n(?:.*\n)*?name: setup-check\n(?:.*\n)*?---\n")
-        for word in ("shell_matrix.py", "install.ps1", "claude-setup-state.json"):   # no launcher since #338
+        for word in ("shell_matrix.py", "install.ps1", "claude-setup-state.json",   # no launcher since #338
+                     "claude-setup.json", "](install-ps1.md)"):   # #538: which installer is in charge, and its file
             self.assertIn(word, text)
         self.assertLess(len(text.splitlines()), 90)
 
     def test_every_name_it_reads_in_install_ps1_is_there(self):
         # #455: #452 removed the reset and its id, and the step that compared a state-file key to that id read a
         # name the installer no longer has, so a machine check misread it.
-        text = " ".join(read(*SETUP_CHECK).split())
+        text = " ".join(read(*SETUP_CHECK_PS1).split())
         installer = read("install.ps1")
         names = re.findall(r"`(\$\w+|[A-Z][a-z]+-\w+)` in (?:the clone's )?`install\.ps1`", text)
         self.assertIn("Get-DesignerPlugins", names)
@@ -6548,24 +6551,25 @@ class SetupCheckStaticTest(unittest.TestCase):
                 defined = r"(?m)^\s*%s\s*=" % re.escape(name) if name.startswith("$") else r"(?m)^function %s\b" % name
                 self.assertTrue(re.search(defined, installer), name)
 
-    def steps(self):
-        text = read(*SETUP_CHECK)
-        return {n: text[text.index("\n%d. " % n):text.index("\n%d. " % (n + 1))] for n in (4, 5)}
+    def step(self, n):
+        """A step of the skill, and what install.ps1's file adds to it."""
+        text, old = read(*SETUP_CHECK), read(*SETUP_CHECK_PS1)
+        return (text[text.index("\n%d. " % n):text.index("\n%d. " % (n + 1))],
+                (old + "\n## ").split("\n## Step %d, " % n)[1].split("\n## ")[0])
 
     def test_matrix_path_is_quoted_and_long_steps_get_a_long_timeout(self):
-        steps = self.steps()
-        self.assertIn('python -I "<repo>\\shell_matrix.py"', steps[4])
-        for n in (4, 5):
-            self.assertIn("600000", steps[n])
+        self.assertIn('python -I "<repo>/shell_matrix.py"', self.step(4)[0])
+        for text in (self.step(4)[0], self.step(5)[1]):
+            self.assertIn("600000", text)
 
     def test_repair_runs_the_installer_plain(self):
         # #425 (spec #409): every keep flag is a no-op (-KeepScheme since #324, -KeepFont and -SkipFont since #418) and
         # the state file records no `flags`, so the skill reads no flags and the repair runs install.ps1 plain.
-        text = read(*SETUP_CHECK)
+        text = read(*SETUP_CHECK_PS1)
         self.assertNotRegex(text, r"\)\.flags")
         for word in ("-KeepFont", "-SkipFont", "-KeepScheme"):
             self.assertNotIn(word, text)
-        step5 = self.steps()[5]
+        step5 = self.step(5)[1]
         self.assertNotIn("flags", step5)
         self.assertEqual(re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", step5),
                          ['pwsh -NoProfile -File "<repo>\\install.ps1"'])
@@ -6575,12 +6579,11 @@ class SetupCheckStaticTest(unittest.TestCase):
         # #341 (spec #334, Q112, Q123): no launcher, so the repair and step 8's -Check -Project run the clone's
         # install.ps1 under PowerShell 7, as Get-RepoIdentityFix tells the user, with no -ExecutionPolicy Bypass. Each
         # runs here as the PowerShell tool runs it, on a clone path with a space, against a stand-in install.ps1.
-        text = read(*SETUP_CHECK)
-        runs = re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", text)
+        runs = re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", read(*SETUP_CHECK_PS1))
         self.assertGreaterEqual(len(runs), 2, runs)
         for run in runs:
             self.assertTrue(run.startswith('pwsh -NoProfile -File "<repo>\\install.ps1"'), run)
-        repair = re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", self.steps()[5])
+        repair = re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", self.step(5)[1])
         self.assertEqual(len(repair), 1, repair)
         check = [r for r in runs if "-Check -Project" in r]
         self.assertEqual(len(check), 1, runs)
@@ -6601,10 +6604,8 @@ class SetupCheckStaticTest(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stdout.strip(), r.stderr), (0, expected, ""))
 
     def test_the_global_layer_is_expected_not_absent(self):
-        text = read(*SETUP_CHECK)
-        self.assertNotRegex(text, r"CLAUDE\.md` must not\s+exist")   # the rule before the global rules file
-        layer = text[text.index("**Global layer.**"):]
-        layer = layer[:layer.index("\n9. ")]
+        layer = self.step(8)[1]
+        self.assertNotRegex(layer, r"CLAUDE\.md` must not\s+exist")   # the rule before the global rules file
         for needle in ("<repo>\\global\\CLAUDE.md", "~/.claude/CLAUDE.md", "agent-wiki", "git -C",
                        "~/.claude/skills/pre-merge-review/gate.py", "; exit 0", "<repo>\\workflows", "~/.claude/workflows"):
             self.assertIn(needle, layer)
@@ -6620,22 +6621,20 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertNotIn("claude plugin install", layer)
         self.assertNotIn("checkout --", layer)
 
-    def user_level_step(self):
-        text = read(*SETUP_CHECK)
-        return " ".join(text[text.index("**User level.**"):text.index("\n8. ")].split())
-
     def user_level_rows(self):
-        # Step 7's table, one (what, expected, repair) per row: what the check reads, what it must find, and what closes
-        # a gap. The repair is "step 5" (the plain install), a command, or none (the row is fine as it is, or theirs).
-        text = read(*SETUP_CHECK)
-        step = text[text.index("**User level.**"):text.index("\n8. ")]
+        # Step 7's table and the rows install.ps1's file adds, one (what, expected, repair) per row: what the check reads,
+        # what it must find, and what closes a gap. The repair is "step 5" (the plain install), a command, or none (the row
+        # is fine as it is, or theirs).
         rows = []
-        for line in step.splitlines():
-            cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
-            if line.strip().startswith("|") and len(cells) == 3 and not set(cells[0]) <= set("-"):
-                rows.append(tuple(cells))
-        self.assertGreater(len(rows), 1, step)
-        return rows[1:]   # the header goes
+        for step in self.step(7):
+            table = []
+            for line in step.splitlines():
+                cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
+                if line.strip().startswith("|") and len(cells) == 3 and not set(cells[0]) <= set("-"):
+                    table.append(tuple(cells))
+            self.assertGreater(len(table), 1, step)
+            rows += table[1:]   # the header goes
+        return rows
 
     def rows_naming(self, token):
         rows = [r for r in self.user_level_rows() if token in r[0]]
@@ -6729,38 +6728,10 @@ class SetupCheckStaticTest(unittest.TestCase):
                 self.assertIsNone(self.repair_kind(repair))
                 self.assertIn("report", repair)
 
-    @unittest.skipUnless(ENGINES, "no PowerShell engine on PATH")
-    def test_the_hooks_command_prints_each_hooks_event_matcher_and_command(self):
-        # #211 review: the skill's listing ran through PowerShell's default formatting, which prints a nested hook as
-        # `hooks=System.Object[]`, so the commands never showed; review 3: ConvertTo-Json in Windows PowerShell 5.1
-        # escapes ' < > & as ' and the like. The skill names no engine, so its own command runs in each one here.
-        listing = re.search(r"`(\([^`]*\.hooks[^`]*)`", self.user_level_step()).group(1)
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        os.makedirs(os.path.join(tmp, ".claude"))
-        command = "bash -c 'guard' && echo ok"
-        with open(os.path.join(tmp, ".claude", "settings.json"), "w", encoding="utf-8") as f:
-            json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}]}}, f)
-        self.assertIn("$HOME", listing)
-        # #211 review 2: Windows PowerShell 5.1 reads a BOM-less file in the ANSI code page, so a non-ASCII command
-        # garbles. Pinned as text: on a PC whose ANSI code page is UTF-8 (65001) a run cannot show the difference.
-        self.assertIn("-Encoding UTF8", listing)
-        script = os.path.join(tmp, "listing.ps1")
-        with open(script, "w", encoding="utf-8-sig") as f:
-            f.write(listing.replace("$HOME", tmp))
-        for engine in ENGINES:
-            with self.subTest(engine=engine[0]):
-                r = run_engine(engine, script)
-                self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
-                line = next((l for l in r.stdout.splitlines() if command in l), None)
-                self.assertIsNotNone(line, r.stdout)   # the command in full, on one line with its event and matcher
-                self.assertIn("PreToolUse", line)
-                self.assertIn("Bash", line)
-
     def test_a_kept_status_line_is_fine_and_named(self):
         # #210, with #209: the installer keeps another app's statusLine and its row reads `kept`, the command in the
         # row's Actual. The matrix passes a kept row; the skill names that command and repairs nothing.
-        text = read(*SETUP_CHECK)
+        text = read(*SETUP_CHECK_PS1)
         rows = [l for l in text.splitlines() if l.lstrip().startswith("|") and "`Status line command`" in l and "`kept`" in l]
         self.assertEqual(len(rows), 1, "one handover row for a kept status line")
         handover = rows[0].rstrip(" |").rsplit("|", 1)[1]

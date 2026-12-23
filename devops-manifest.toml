@@ -258,8 +258,8 @@ name = "The roster"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "Nine agents in .claude/agents/ (three builders, two scouts covering Claude Code and all three systems, their notes in the wiki the PC's config names, three verifiers and the merger), each with its model, effort, tools and guards, the builders running the ticket loop in a worktree of their own."
-decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504, #505, #506, #516, #536"
+does = "Nine agents in .claude/agents/ (three builders, two scouts covering Claude Code and all three systems, their notes in the wiki the PC's config names, three verifiers and the merger), each with its model, effort, tools and guards, the builders running the ticket loop in a worktree of their own, the machine checker checking the PC it runs on by the installer in charge there."
+decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504, #505, #506, #516, #536, #538"
 
 [feature.shell-matrix]
 name = "Shell matrix"
@@ -321,8 +321,8 @@ name = "setup-check skill"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "/setup:setup-check checks this PC's setup through the shell matrix and install.ps1 -Check, repairs a failing row with one install run and reports what the installer leaves to the user."
-decided = "#47, #67, #84, #145, #205, #210, #341, #425, #455"
+does = "/setup:setup-check checks this PC's setup through the shell matrix and the check of the installer in charge there (install.py, or install.ps1 on a Windows PC that has not moved over), repairs a failing row with one run of that installer and hands over what it leaves to the user."
+decided = "#47, #67, #84, #145, #205, #210, #212, #341, #425, #455, #538"
 
 [feature.suite-runner]
 name = "Suite runner"
