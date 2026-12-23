@@ -87,7 +87,7 @@ name = "The installer"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "install.ps1, run from the main checkout on main, backs up and puts the global layer on the PC (the global rules, skills, saved workflows, plugin copies, Matt Pocock's plugin and ruff), clones or updates the agent wiki, records its folder and sets the clones' commit identities, while install.py, its successor for Windows, macOS and Linux, puts the global rules, skills, saved workflows and Matt Pocock's plugin there, with better-tui, installed once and never updated, where the person chose it, clones or updates the configured wiki and shares its clone's memory and the keybindings so far, stopping before it replaces a file of the person's and setting no commit identity."
+does = "install.ps1, run from the main checkout on main, backs up and puts the global layer on the PC (the global rules, skills, saved workflows, plugin copies, Matt Pocock's plugin and ruff), clones or updates the agent wiki, records its folder and sets the clones' commit identities, while install.py, its successor for Windows, macOS and Linux, puts the global rules, skills, saved workflows, the `lead` command with its plugin copy and Matt Pocock's plugin there, with better-tui, installed once and never updated, where the person chose it, clones or updates the configured wiki and shares its clone's memory and the keybindings so far, stopping before it replaces a file of the person's and setting no commit identity."
 decided = "commit c827446, #12, #17, #47, #62, #72, #75, #77, #80, #81, #82, #87, #89, #98, #105, #220, #285, #294, #317, #324, #370, #418, #425, #452, #470, #489, #512"
 
 [feature.installer-check]
@@ -126,8 +126,8 @@ name = "Lead command"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "The installer writes the `lead` command, which starts a project's lead agent from its main checkout with its lead settings file, project plugin and the installed lead plugin, named so the project's lead sessions find each other."
-decided = "#285, #293, #361, #373"
+does = "The installer writes the `lead` command, which starts a project's lead agent from its main checkout with its lead settings file, project plugin and the installed lead plugin, named so the project's lead sessions find each other; install.py's, for Windows, macOS and Linux, is one Python launcher in ~/.local/bin behind a thin wrapper, puts that folder on PATH (on macOS once the person says yes) and starts nothing without a whole plugin copy and a Python 3.11 or later for the merge gate."
+decided = "#285, #293, #303, #304, #361, #373, #512"
 
 [feature.installer-project-plugins]
 name = "Installer -Project"
@@ -219,8 +219,8 @@ name = "Lead plugin"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "plugins/lead, which every lead agent loads from the install's copy, carries the pre-merge review, the merge gate's hook and the machine-wide lock command."
-decided = "#285, #361, #372"
+does = "plugins/lead, which every lead agent loads from the install's copy, carries the pre-merge review, the merge gate's hook and the machine-wide lock command; install.py replaces that copy, ~/.claude/claude-setup-plugins/lead, whole, so a failed one leaves the last good one."
+decided = "#285, #361, #372, #512"
 
 [feature.project-plugin]
 name = "claude-setup's project plugin"
