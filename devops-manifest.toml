@@ -25,7 +25,7 @@ name = "CI"
 status = "being built"
 spec = "#512"
 area = "installer-dev"
-does = "GitHub Actions runs the suite, the plugin validates and one real install on Ubuntu, macOS and Windows for every pull request and for main."
+does = "GitHub Actions runs the suite and the plugin validates on Ubuntu, macOS and Windows for every pull request and for main, with one real install per system."
 decided = "#512"
 
 [feature.devops-manifest]
@@ -110,7 +110,7 @@ name = "Per-PC config"
 status = "being built"
 spec = "#512"
 area = "installer-dev"
-does = "~/.claude/claude-setup.json, outside the repo, holds what is personal on a PC (its paths, wiki, synced folder, optional parts, declined settings and projects) and every install and check reads it."
+does = "~/.claude/claude-setup.json, outside the repo, holds what is personal on a PC (its paths, wiki, synced folder, optional parts, declined settings and projects) and the installer, its check and the skills and guards that need the wiki read it."
 decided = "#512"
 
 [feature.installer-designer]
