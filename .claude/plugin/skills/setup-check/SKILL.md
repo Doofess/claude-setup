@@ -23,7 +23,9 @@ repairs drift with that installer. Never edit the repo's files here: the install
      missing file alone.
 2. **Check it is the main checkout.** Both must hold, else stop and ask for the main clone:
    - `git -C "<repo>" rev-parse --git-dir` prints the same as `git -C "<repo>" rev-parse --git-common-dir`
-   - `git -C "<repo>" branch --show-current` prints `main`
+   - `git -C "<repo>" branch --show-current` prints `main`. If the user says it is off `main` on purpose, go on, and add
+     `--any-checkout`, which is no choice about this PC, to every `install.py` command below: the check's repairs then
+     carry it too.
 
    Never run a worktree's installer: it puts the branch's skills and rules on the PC.
 3. **Fresh?** Run `git -C "<repo>" fetch -q`, then `git -C "<repo>" status -sb`. If main is behind, say so and run
@@ -51,7 +53,7 @@ repairs drift with that installer. Never edit the repo's files here: the install
    | `Per-PC config` reads `this PC is not set up yet` or `not chosen yet` | The choices are theirs: `python "<repo>/install.py"` in a terminal asks for each. |
    | A shell is missing on Windows and step 5 couldn't install it (without Git Bash, `Python for the merge gate` reads `kept`, and merges go through unchecked) | `winget install Microsoft.PowerShell`, `winget install Git.Git` or `winget install Microsoft.WindowsTerminal`, then step 5. |
    | Claude Code not signed in | Run `claude` and sign in. |
-   | GitHub CLI not signed in (`agent-wiki` reads `unreachable`) | `gh auth login`, then step 5. |
+   | GitHub CLI not signed in, as `gh auth status` says (`agent-wiki` reads `missing` where the wiki was never cloned, else `unreachable`; a commit identity not set yet fails with it) | `gh auth login`, then step 5. |
    | `agent-wiki` reads `kept` (dirty, ahead, diverged or detached) | Their own work, left alone: commit and push it with `git -C "<wiki>" ...`, `<wiki>` as in step 8. |
    | `agent-wiki` reads `kept` (behind) | Nothing to do: the other PC pushed, and the next full install fast-forwards it. |
    | `Photoshop` reads `kept` (`not installed`) | Nothing to do: the designer's Photoshop edits need the PC that has it. On this PC it still cuts out with `cutout.py` (rembg) and resizes or converts with ImageMagick. The installer only reads which Photoshop is newest, and never installs or updates it. |
