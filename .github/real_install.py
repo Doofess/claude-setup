@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,12 +40,14 @@ MAY_FAIL = {
 # What a row says of a command that a terminal opened from now on finds, so in a new terminal none may say it.
 LATER = ("a new terminal finds it", "in a new terminal", "after your next login", "not on PATH yet")
 UNSUPPORTED = "the designer is not supported on this system yet"
+TOOL_ROW = (" on PATH", " in its own folder")  # how what a tool's row expects ends
 
 # What the images bring of the tools the setup installs: the commands that take them away, then the commands to be gone.
 WINGET = ("winget", "uninstall", "-e", "--silent", "--accept-source-agreements", "--disable-interactivity", "--id")
 IMAGES_OWN = {
-    "win32": ([(*WINGET, "GitHub.cli"), (*WINGET, "Microsoft.PowerShell"), ("choco", "uninstall", "imagemagick", "-y")],
-              ("gh", "pwsh", "ruff", "magick")),
+    # imagemagick is a name alone at Chocolatey, whose program is imagemagick.app's.
+    "win32": ([(*WINGET, "GitHub.cli"), (*WINGET, "Microsoft.PowerShell"),
+               ("choco", "uninstall", "imagemagick", "imagemagick.app", "-y")], ("gh", "pwsh", "ruff", "magick")),
     # PowerShell is no package on every image: some have it unpacked in /opt.
     "linux": ([*(("sudo", "apt-get", "purge", "-y", package) for package in (
                   "gh", "powershell", "packages-microsoft-prod")),
@@ -72,6 +75,7 @@ class Job:
     def __init__(self):
         self.path = os.environ["PATH"]  # of the terminal the person has open
         self.faults, self.told, self.failed = [], [], set()
+        self.rows = []  # of the check after the second install
 
     # ---- What it says ----
     def fault(self, text):
@@ -220,9 +224,11 @@ class Job:
             if not any(failure.startswith(named) for failure in failures):
                 self.fault("%s no longer fails here, so it goes from the MAY_FAIL of %s" % (
                     named.rstrip(": "), Path(__file__).name))
+        self.path = self.new_terminal()  # what only this run installed is in no terminal opened before it
         document = self.check()
+        self.rows = document["rows"]
         self.judge("The check", document["failures"])
-        for row in document["rows"]:
+        for row in self.rows:
             if row["status"] != "FAIL" and any(later in row["actual"] for later in LATER):
                 self.fault("a new terminal does not find it: %s: %s" % (row["name"], row["actual"]))
         if not WINDOWS and UNSUPPORTED not in said:
@@ -266,14 +272,45 @@ class Job:
                     self.fault("%s ended with exit code %d" % (" ".join(command), code))
 
     def tell_installed(self):
-        """What the setup says it got, on a machine where nobody signed in to anything."""
-        state = json.loads((SETUP / "claude-setup-state.json").read_text("utf-8"))
-        for what in ("installed", "plugins"):
-            got = sorted(str(one) for part in state.get("parts", {}).values() for one in part.get(what, ()))
-            self.tell("%s by the setup, with nobody signed in: %s" % (
-                {"installed": "Tools installed", "plugins": "Plugins installed"}[what], ", ".join(got) or "none"))
+        """What the setup itself got, on a machine where nobody signed in to anything. Why the rows too: the state file
+        names a tool or a plugin from just before its install, so one that failed as well."""
+        parts = json.loads((SETUP / "claude-setup-state.json").read_text("utf-8")).get("parts", {}).values()
+        failed, told = [], []
+        for title, what in (("Tools", "installed"), ("Plugins", "plugins")):
+            got = []
+            for one in sorted({one for part in parts for one in part.get(what, ())}):
+                rows = [row for row in self.rows if one == row["name"] or row["expected"].startswith(one + " ")]
+                told += rows
+                (got if rows and all(row["status"] != "FAIL" for row in rows) else failed).append(one)
+            self.tell("%s installed by the setup, with nobody signed in: %s" % (title, ", ".join(got) or "none"))
+        self.tell("Tried by the setup, and failed: " + (", ".join(failed) or "none"))
+        others = [row["expected"].split(" ")[0] if row["expected"].endswith(TOOL_ROW) else row["name"] for row in self.rows
+                  if row not in told and row["status"] == "ok" and (
+                      row["expected"].endswith(TOOL_ROW) or row["name"] in ("rembg", "Playwright"))]
+        self.tell("Tools there that the setup did not install: " + (", ".join(others) or "none"))
 
     def all(self):
+        """Up to the second install each step needs the one before; the rest each tell something of their own."""
+        if self.goes("Up to the second install", self.first_and_second):
+            self.goes("Third install", self.third)
+            self.goes("What was installed", self.tell_installed)
+            self.goes("Start the tools", self.start_tools)
+            self.goes("Compare with the commit", self.compare)
+
+    def goes(self, title, step):
+        """Whether the step got to its end: what stops it is a fault, and the job's end still names every other one."""
+        try:
+            step()
+        except Stop as stop:
+            self.fault(str(stop))
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(traceback.format_exc(), flush=True)
+            self.fault("%s: %s: %s" % (title, type(error).__name__, error))
+        else:
+            return True
+        return False
+
+    def first_and_second(self):
         if not WINDOWS:
             # Why: the runner's own PATH has folders that no login gives a person. Windows' has claude's folder from the
             # workflow alone, so that the installer still has it to put on the user's Path.
@@ -286,10 +323,6 @@ class Job:
             "--wiki-url", "https://github.com/" + os.environ["GITHUB_REPOSITORY"])
         self.play_the_person(printed, self.check()["rows"])
         self.second(printed)
-        self.third()
-        self.compare()
-        self.start_tools()
-        self.tell_installed()
 
     def finish(self):
         for named, reason in MAY_FAIL.items():
@@ -357,10 +390,7 @@ def main():
     # Why: Python there writes Windows' own code page, which stops on a letter it lacks, and winget draws its progress.
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
     job = Job()
-    try:
-        job.all()
-    except Stop as stop:
-        job.fault(str(stop))
+    job.all()
     return job.finish()
 
 

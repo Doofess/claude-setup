@@ -169,6 +169,10 @@ class SignedOutTest(RunnerTest):
         for told in (r"The real install passed\.", r"First install: \d+\.\d minutes",
                      r"Tools installed by the setup, with nobody signed in: .*ruff",
                      r"Plugins installed by the setup, with nobody signed in: .*mattpocock-skills@",
+                     r"Tried by the setup, and failed: none",
+                     # On Ubuntu the person got it, by the command that was printed; on Windows the image has it.
+                     "Tools there that the setup did not install: " + {
+                         "win32": r"(?!.*magick).*pastel.*rembg, Playwright", "darwin": "none"}.get(self.system, "gh, pwsh"),
                      r"May fail: .*Repo commit identity: the name and email come from the account "):
             self.assertRegex(page, told)
         # What the person had to do in between: run the printed command on Ubuntu, open Windows Terminal on Windows.
@@ -216,7 +220,10 @@ class FaultyTest(RunnerTest):
     def test_each_fault_is_named_and_stops_no_other(self):
         self.pc.put("installer/parts/restless.py", RESTLESS, under=self.pc.clone)
         self.pc.commit()  # so another commit is checked out than the one the job names
-        self.pc.answer("gh", ["--version"], "sys.exit('a library is missing')")
+        self.pc.answer("claude", ["plugin", "install", "better-tui@rotemgrinhut"], "sys.exit('no network')")
+        # As it starts, the clone's commit goes too, so that the job itself cannot do its last step.
+        self.pc.answer("gh", ["--version"], "import pathlib\nheld = pathlib.Path(%r)\nheld.rename(held.with_name('gone'))\n"
+                       "held.mkdir()\nsys.exit('a library is missing')" % str(self.pc.clone / ".git/objects"))
         if WINDOWS:
             self.pc.fake("choco")  # which leaves the image's ImageMagick there
             self.manager("winget", WINGET + 'if args[0] == "install" and command == "ruff":\n'
@@ -232,9 +239,13 @@ class FaultyTest(RunnerTest):
         for told in (r"\b%s\S* is still there" % stays, "^Second install: same experience: A calm file: expected calm",
                      "^a new terminal does not find it: ruff: ", r"changed \S.*restless\.txt$",
                      "did something: wrote a file$", "^the checkout is at .* the commit under test is ",
-                     r"^gh --version ended with exit code 1$"):
+                     r"^gh --version ended with exit code 1$", "^Compare with the commit: CalledProcessError: ",
+                     "^Second install: better-tui: .*no network$"):
             with self.subTest(told):
                 self.assertEqual(len([fault for fault in faults if re.search(told, fault)]), 1, (faults, said))
+        # The state file names it all the same, from just before the install.
+        self.assertIn("\nTried by the setup, and failed: better-tui@rotemgrinhut\n", said)
+        self.assertRegex(said, r"\nPlugins installed by the setup, with nobody signed in: (?!.*better-tui).*mattpocock-skills@")
 
     def test_an_installer_that_stops_half_way_ends_the_job_with_its_last_words(self):
         self.pc.put("install.py", "raise SystemExit('install.py: no projects folder')\n", under=self.pc.clone)
