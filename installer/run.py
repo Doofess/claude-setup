@@ -21,7 +21,8 @@ class Run:
         self.config_path = self.claude / "claude-setup.json"
         self.failures = []
         self.choices = {}  # each option's value by its key, None where there is none; a part reads the person's here
-        self.answers, self.unanswered = {}, {}  # config.settle()'s: what the config is to hold, the options it lacks
+        # config.settle()'s: what the config is to hold, the options it lacks, and those the PC had an earlier answer to
+        self.answers, self.unanswered, self.carried = {}, {}, []
         self._files, self._unread, self._config, self._state, self._backup = {}, {}, None, None, None
 
     @property

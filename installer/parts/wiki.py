@@ -1,7 +1,6 @@
 """The notes wiki, a GitHub repository of the person's: cloned where it is missing, and fast-forwarded while its clone
 holds no work of its own, which is never touched. With it, the commit identity of this clone and of the wiki's, which
 takes this one's."""
-import re
 import shlex
 import shutil
 from pathlib import Path
@@ -10,6 +9,7 @@ from .. import commands, identity, report
 from ..options import Folder, Option
 from ..part import Part
 from ..report import FAIL, KEPT, OK, Row
+from ..wiki import git, origin, repository
 
 # How the clone can stand. In all but the first two the installer leaves it as it is.
 MISSING, BEHIND, CLEAN = "missing", "behind", "clean"
@@ -28,13 +28,6 @@ class Repository(Option):
         if not url.lower().startswith("https://github.com/") or not repository(url):
             raise ValueError("%s is not a GitHub repository's address, https://github.com/OWNER/NAME" % url)
         return url
-
-
-def repository(url):
-    """The owner/name of a repository on GitHub, by any of its addresses; "" for anything else."""
-    found = re.fullmatch(r"(?:(?:https|ssh)://)?(?:[^@/]+@)?github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?", url,
-                         re.IGNORECASE)
-    return found[1] if found else ""
 
 
 def beside_the_projects(run):
@@ -133,11 +126,6 @@ def compare(url, folder):
     return DIVERGED, "commits on %s not pushed: %d, and GitHub has others" % (branch, own)
 
 
-def origin(folder):
-    """The owner/name of the repository the folder is a clone of, or ""."""
-    return repository(git(folder, "config", "--default", "", "--get", "remote.origin.url"))
-
-
 def is_of(folder, url):
     """True when the folder is a clone of the repository at url, by whichever of its addresses."""
     return origin(folder).lower() == repository(url).lower()
@@ -155,11 +143,6 @@ def clone(url, folder):
     if folder.exists():
         folder.rmdir()  # empty, as look() found it; Windows renames nothing onto a folder
     beside.rename(folder)
-
-
-def git(folder, *args):
-    """What git says of the clone in folder. --no-optional-locks: a check writes nothing, git's own index included."""
-    return commands.output("git", "--no-optional-locks", "-C", folder, *args).decode("utf-8", "replace").strip()
 
 
 def has(folder, tip):

@@ -3,9 +3,8 @@ and the person are in charge of it: no run updates it, turns it on or off or tak
 from .. import plugins
 from ..options import YesNo
 from ..part import Part
+from ..plugins import BETTER_TUI
 from ..report import KEPT
-
-PLUGIN = plugins.Plugin("better-tui@rotemgrinhut", "Doofess/better-tui")
 
 
 class BetterTui(Part):
@@ -17,11 +16,11 @@ class BetterTui(Part):
         return run.choices["betterTui"]
 
     def install(self, run):
-        if plugins.find(run, PLUGIN).state == plugins.MISSING:
-            plugins.install(run, self, PLUGIN)
+        if plugins.find(run, BETTER_TUI).state == plugins.MISSING:
+            plugins.install(run, self, BETTER_TUI)
 
     def rows(self, run):
-        return [plugins.row(run, self.name, PLUGIN, "installed", off=KEPT)]
+        return [plugins.row(run, self.name, BETTER_TUI, "installed", off=KEPT)]
 
 
 PART = BetterTui()

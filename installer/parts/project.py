@@ -19,8 +19,14 @@ class Projects(Part):
         # Why without a project too: a plugin that is still on would load in every session of the PC.
         return bool(projects.folders(run) or run.noted(self).get("unfinished"))
 
+    def ours(self, run):
+        """The lead plugins the setup installed: install.ps1's own list, leadPlugins, until this part has one."""
+        return run.noted(self).get("plugins", run.state.values.get("leadPlugins") or [])
+
     # ---- The run ----
     def install(self, run):
+        if self.ours(run):
+            run.note(self, plugins=self.ours(run))
         self.tidy(run)
         for folder in projects.folders(run):
             if folder.is_dir():
@@ -61,13 +67,13 @@ class Projects(Part):
             run.note(self, unfinished=sorted({*run.noted(self).get("unfinished", ()), plugin.id}))
             plugins.install(run, self, plugin)
             state = plugins.find(run, plugin).state
-        if state == plugins.ON and plugin.id in run.noted(self).get("plugins", ()):
+        if state == plugins.ON and plugin.id in self.ours(run):
             plugins.switch(run, plugin, on=False)
 
     def tidy(self, run):
         """Turn off what a run could not, cut off or refused, and forget each plugin that is gone: one of that name is
         the person's own from then on."""
-        installed, unfinished = (run.noted(self).get(name, []) for name in ("plugins", "unfinished"))
+        installed, unfinished = self.ours(run), run.noted(self).get("unfinished", [])
         if not installed and not unfinished:
             return
         with run.step(self, "Lead plugins"):
@@ -77,7 +83,8 @@ class Projects(Part):
             for id in unfinished:
                 if state[id] == plugins.ON:
                     plugins.switch(run, plugins.Plugin(id, ""), on=False)
-            run.note(self, unfinished=None, plugins=[id for id in installed if state[id] != plugins.MISSING] or None)
+            # Why an empty list stays: without one, install.ps1's would count again.
+            run.note(self, unfinished=None, plugins=[id for id in installed if state[id] != plugins.MISSING])
 
     # ---- The table ----
     def rows(self, run):
@@ -131,7 +138,7 @@ class Projects(Part):
         return [Row(name(what), expected, "none" + (found.left and "; " + found.left), OK)]
 
     def lead_row(self, run, name, plugin, source, look):
-        ours = plugin.id in run.noted(self).get("plugins", ())
+        ours = plugin.id in self.ours(run)
         row = plugins.row(run, name, plugin, "installed and off", on=FAIL if ours else KEPT, off=OK, look=look)
         if row.status == KEPT:
             row = row._replace(actual=row.actual + ", installed by you, so it stays on")

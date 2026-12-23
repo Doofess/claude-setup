@@ -22,6 +22,7 @@ from .options import Folder
 
 UNSET = object()
 ROW = "Per-PC config"
+CARRIED = "Your choices, as this PC had them before"
 
 # Each PC has one, whatever its parts, so this option is here and not a part's.
 PROJECTS_FOLDER = Folder("projectsFolder", "The folder your projects' clones are in",
@@ -55,20 +56,22 @@ def options(parts):
 
 def settle(run, parts, ask):
     """Give run.choices a value for each option: what a flag says, else what the config holds, else, with ask, what the
-    person types, else what the PC chose earlier. run.unanswered gets those with none. Returns the flags that say what
-    was typed, for the run under the lock, which gets nothing else from this one, and for the command a stop names."""
+    person types, else what the PC chose earlier, and run.carried then names it. run.unanswered gets those with none.
+    Returns the flags that say what was typed, for the run under the lock, which gets nothing else from this one, and
+    for the command a stop names."""
     typed, before = [], {} if run.args.check else earlier(run, parts)
     for option in options(parts):
         given, held = getattr(run.args, option.key), run.config.held(option)
         offer = None
         if given is not None:
-            run.answers[option.key] = option.merge(None if held is UNSET else held, given)
+            run.answers[option.key] = option.merge(before.get(option.key) if held is UNSET else held, given)
         elif held is not UNSET:
             run.answers[option.key] = held
         else:
             asked = option.question and option.asked(run)
             if option.key in before and not (ask and asked):
                 run.answers[option.key] = before[option.key]
+                run.carried.append(option)
             elif asked:
                 offer = before[option.key] if option.key in before else option.offer(run)
                 if ask:
@@ -95,6 +98,21 @@ def earlier(run, parts):
         with contextlib.suppress(KeyError, ValueError):
             taken[option.key] = option.stored(said[option.key])
     return taken
+
+
+def tell_carried(run):
+    """Name each choice that was taken from what the PC chose earlier, with nobody asked."""
+    if run.carried:
+        report.step(CARRIED)
+        width = max(len(option.key) for option in run.carried)
+        for option in run.carried:
+            report.line("%s  %s" % (option.key.ljust(width), in_words(run.answers[option.key])))
+
+
+def in_words(value):
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return (", ".join(value) if isinstance(value, list) else value) or "none"
 
 
 def ask_person(option, offer):

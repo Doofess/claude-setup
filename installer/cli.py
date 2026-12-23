@@ -116,6 +116,7 @@ def main(root, argv):
         if why:
             print("install.py: " + why, file=sys.stderr)
             return 1
+        config.tell_carried(run)
         install(run, found)
     rows = [config.row(run, fault), *(row for part in found for row in run.rows(part))]
     return report.finish(rows, run.failures, "run " + run.checkout.command(), args.json)

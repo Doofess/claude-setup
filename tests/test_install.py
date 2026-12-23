@@ -6432,6 +6432,98 @@ class InstallSourceStaticTest(unittest.TestCase):
         self.assertIn(".PARAMETER AnyCheckout", text)
 
 
+# ---- Standing down for install.py (#534, spec #512) ----
+# An install shaped like install.ps1's start, with its own lines that stand down, then a line that says it went on. Why
+# never the script itself without -Check: a scratch home does not hold it, as it also writes the registry and C:\dev.
+STAND_DOWN_DRIVER = """param([switch]$Check, [switch]$Json, [switch]$AnyCheckout, [string]$Project, [string]$ClaudeDir)
+$ErrorActionPreference = 'Stop'
+$repo = 'C:\\some where\\claude-setup'
+$claudeDir = $ClaudeDir
+$quiet = [bool]$Json
+{HELPERS}
+{GLUE}
+[Console]::Out.WriteLine('went on')
+exit 0
+"""
+
+
+def stand_down_glue():
+    """install.ps1's own lines that stop a run on a PC install.py has set up."""
+    m = re.search(r"^\$standDown = .*\n.*\n", read("install.ps1"), re.MULTILINE)
+    assert m is not None, "install.ps1 has no $standDown lines"
+    return m.group(0)
+
+
+class StandDownBase:
+    """Once install.py has a config on the PC, install.ps1 does nothing there but -Check, and names install.py's command."""
+
+    COMMAND = 'python "C:\\some where\\claude-setup\\install.py"'
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="_stand_down_"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.script = os.path.join(self.tmp, "install.ps1")
+        with open(self.script, "w", encoding="utf-8") as f:
+            f.write(STAND_DOWN_DRIVER.replace("{HELPERS}", ps_functions("Write-Color", "Get-StandDownLine"))
+                    .replace("{GLUE}", stand_down_glue()))
+
+    def run_install(self, *args):
+        """Its exit code and the lines it said, without their colours."""
+        r = run_ps(self.engine[1] + [self.script, "-ClaudeDir", self.tmp, *args], dict(engine_env(self.engine[0])))
+        self.assertEqual(r.stderr.strip(), "", r.stdout)
+        return r.returncode, re.sub(r"\x1b\[[0-9;]*m", "", r.stdout).splitlines()
+
+    def moved(self):
+        with open(os.path.join(self.tmp, "claude-setup.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+
+    def test_a_pc_without_the_config_keeps_this_installer(self):
+        with open(os.path.join(self.tmp, "claude-setup-state.json"), "w", encoding="utf-8") as f:
+            f.write('{"repo": "C:\\\\dev\\\\claude-setup"}')
+        for args in ((), ("-Check",), ("-Project", self.tmp), ("-AnyCheckout",)):
+            self.assertEqual(self.run_install(*args), (0, ["went on"]), args)
+
+    def test_with_it_every_run_but_check_refuses_and_names_the_new_command(self):
+        self.moved()
+        for args, command in (((), self.COMMAND), (("-AnyCheckout",), self.COMMAND + " --any-checkout"),
+                              (("-Project", "C:\\my dir\\site\\"), self.COMMAND + ' --project "C:\\my dir\\site"'),
+                              (("-Project", "C:\\site", "-AnyCheckout"),
+                               self.COMMAND + ' --project "C:\\site" --any-checkout')):
+            with self.subTest(args):
+                code, said = self.run_install(*args)
+                self.assertEqual((code, len(said)), (1, 1), said)
+                self.assertTrue(said[0].endswith(": run " + command), said)
+
+    def test_a_project_named_from_the_folder_one_is_in_is_named_in_full(self):
+        self.moved()
+        r = run_ps(self.engine[1] + [self.script, "-ClaudeDir", self.tmp, "-Project", "."],
+                   dict(engine_env(self.engine[0])))
+        self.assertIn(' --project "%s"' % os.getcwd(), r.stdout)
+
+    def test_a_check_goes_on_and_says_whose_check_counts(self):
+        self.moved()
+        code, said = self.run_install("-Check")
+        self.assertEqual((code, said[-1], len(said)), (0, "went on", 2), said)
+        self.assertTrue(said[0].endswith(self.COMMAND + " --check"), said)
+        self.assertEqual(self.run_install("-Check", "-Json"), (0, ["went on"]))
+
+
+per_engine(StandDownBase, globals())
+
+
+class StandDownStaticTest(unittest.TestCase):
+    def test_it_comes_before_all_the_rest_of_a_run(self):
+        # Before the tools too, which install.py's PC may lack, and the lock: the run under it stands down as well.
+        text = read("install.ps1")
+        glue = text.index(stand_down_glue())
+        self.assertLess(glue, text.index("foreach ($tool in 'claude', 'git', 'python') {"))
+        self.assertLess(glue, text.index(source_glue()))
+        self.assertLess(glue, text.index(lock_glue()))
+        self.assertLess(glue, text.index("if ($Project) {"))
+        self.assertLess(glue, text.index(INSTALL_BLOCK))
+        self.assertIn("(Join-Path $claudeDir 'claude-setup.json')", stand_down_glue())
+
+
 # The setup-check skill lives in this repo's project plugin since #296, no longer in the global layer's skills/.
 SETUP_CHECK = (".claude", "plugin", "skills", "setup-check", "SKILL.md")
 
