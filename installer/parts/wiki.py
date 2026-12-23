@@ -156,7 +156,7 @@ def clone(url, folder):
     """Clone url into folder, whole or not at all: beside it first. Why: one cut off half way lacks files, which reads
     as the person having deleted them, and so would be left alone for good."""
     github("ls-remote", url, "HEAD")  # Why first: a GitHub that never answers costs a minute here, and ten in the clone
-    beside =folder.with_name(folder.name + ".claude-setup-new")
+    beside = folder.with_name(folder.name + ".claude-setup-new")
     if beside.exists():  # an earlier run's, cut off
         for path in (beside / ".git/objects").rglob("*"):
             path.chmod(0o700)  # git writes them read-only, which on Windows no delete gets past
