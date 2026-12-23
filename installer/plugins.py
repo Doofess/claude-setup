@@ -57,9 +57,20 @@ def install(run, part, plugin):
     none of that name, as one it knows from elsewhere is the person's own doing. The part's record has it from just
     before: run.noted(part)["plugins"] is the ids of those the setup installed, not the person."""
     if plugin.marketplace not in marketplaces(run):
-        _change(run, "marketplace", "add", plugin.source)
+        add_marketplace(run, plugin)
     run.note(part, plugins=sorted({*run.noted(part).get("plugins", ()), plugin.id}))
     _change(run, "install", plugin.id)
+
+
+def add_marketplace(run, plugin):
+    """Add the plugin's marketplace from the plugin's source. One of its name from elsewhere then comes from there, and
+    what was installed from it stays (2.1.357): uninstall() that first."""
+    _change(run, "marketplace", "add", plugin.source)
+
+
+def uninstall(run, plugin):
+    """Take an installed one off at user level."""
+    _change(run, "uninstall", plugin.id)
 
 
 def switch(run, plugin, on):

@@ -1,6 +1,6 @@
-"""The setup's commands in ~/.local/bin, `lead` first: a thin wrapper for each, and the launcher they all start, launch.py,
-beside them. A wrapper finds the launcher by its own place, so none holds a path of the PC: one written into a batch file
-is read in the console's code page, and a home with a letter that page lacks was never found (#303).
+"""The setup's commands in ~/.local/bin, `lead` and `designer`: a thin wrapper for each, and the launcher both start,
+launch.py, beside them. A wrapper finds the launcher by its own place, so none holds a path of the PC: one written into a
+batch file is read in the console's code page, and a home with a letter that page lacks was never found (#303).
 
 A wrapper starts nothing without a Python the merge gate can run with, and it asks the one the gate's hook would take:
 python, else python3 (plugins/lead/hooks/hooks.json). Why no second try when that one is too old: the hook makes none,
@@ -42,9 +42,9 @@ CMD = """@rem The %(command)s command, written by claude-setup's install.py, whi
 WORDS = {
     "launcher": LAUNCHER,
     "enough": "import sys; sys.exit(sys.version_info < (3, 11))",
-    "none": "neither python nor python3 is found on PATH, and the merge gate needs one, so %s starts nothing: install "
+    "none": "neither python nor python3 is found on PATH, and claude-setup needs one, so %s starts nothing: install "
             "Python 3.11 or later",
-    "old": "is not Python 3.11 or later, which the merge gate needs, so %s starts nothing: put such a Python first on PATH",
+    "old": "is not Python 3.11 or later, which claude-setup needs, so %s starts nothing: put such a Python first on PATH",
 }
 
 
