@@ -1,5 +1,5 @@
 """The programs the setup needs on a PC, each from the system's own package manager: winget, Homebrew, or apt on Ubuntu
-and Debian, and from its vendor where that has none. A part lists its own as Tools, calls install() and rows() with them,
+and Debian, and from npm or its vendor where that has none. A part lists its own as Tools, calls install() and rows() with them,
 and what runs after it finds them by name on PATH. One that is there already is left alone, whatever its version."""
 import hashlib
 import io
@@ -8,6 +8,7 @@ import platform
 import shutil
 import sys
 import tarfile
+import zipfile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -20,13 +21,15 @@ HOUR = 3600 # the longest a package manager may take: past it, it waits for some
 
 class Winget:
     """A package of winget's, by its id. folders are where it puts the command, each a folder variable of Windows' and a
-    path under it, which may hold a *. asks says that its installer shows Windows' permission prompt."""
+    path under it, which may hold a *. asks says that its installer, or that of a package it needs, may show Windows'
+    permission prompt. scope is winget's own --scope, for a package that has to have one named, and switches are what its
+    installer gets in place of the package's own."""
 
     # What winget says where it runs as administrator and the package installs for one user alone, 0x8A15007D.
     NOT_AS_ADMINISTRATOR = 0x8A15007D
 
-    def __init__(self, package, *folders, asks=False):
-        self.package, self.places, self.asks = package, folders, asks
+    def __init__(self, package, *folders, asks=False, scope="", switches=""):
+        self.package, self.places, self.asks, self.scope, self.switches = package, folders, asks, scope, switches
 
     def folders(self, run):
         return [folder for variable, path in self.places if os.environ.get(variable)
@@ -35,7 +38,10 @@ class Winget:
     def install(self, run, tool):
         report.line("installing %s with winget%s" % (
             tool.name, ": Windows may ask for your permission" if self.asks else ""))
-        done = commands.run("winget", "install", "-e", "--id", self.package, "--source", "winget", "--silent",
+        done = commands.run("winget", "install", "-e", "--id", self.package,
+                            *(["--scope", self.scope] if self.scope else []), "--source", "winget",
+                            # Its own switches say how quiet it is.
+                            *(["--override", self.switches] if self.switches else ["--silent"]),
                             "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity",
                             live=True, timeout=HOUR)
         if done.returncode & 0xFFFFFFFF == self.NOT_AS_ADMINISTRATOR:
@@ -44,7 +50,28 @@ class Winget:
         return "winget install %s ended with exit code %#x" % (self.package, done.returncode & 0xFFFFFFFF)
 
     def repair(self, run, missing):
-        return with_manager(run, "winget", "winget,which is App Installer in the Microsoft Store")
+        return with_manager(run, "winget", "winget, which is App Installer in the Microsoft Store")
+
+
+class Npm:
+    """A package of npm's, installed for the person on Windows. Its command is where npm puts one by default there; where
+    the person moved that, PATH has it. Node, which npm comes with, is the person's to install."""
+
+    NODE = "Node (winget install OpenJS.NodeJS) and open a new terminal"
+
+    def __init__(self, package):
+        self.package = package
+
+    def folders(self, run):
+        return [Path(os.environ["APPDATA"], "npm")]
+
+    def install(self, run, tool):
+        report.line("installing %s with npm" % tool.name)
+        done = commands.run("npm", "install", "-g", self.package, live=True, timeout=HOUR)
+        return "npm install -g %s ended with exit code %d" % (self.package, done.returncode)
+
+    def repair(self, run, missing):
+        return with_manager(run, "npm", self.NODE)
 
 
 class Homebrew:
@@ -98,15 +125,15 @@ class Apt:
 
 
 class Release:
-    """A vendor's own release, a .tar.gz with the command in it, for a tool the package manager lacks. It goes in
-    ~/.local/bin, which is the person's own, so it needs no password. pins is one of releases.py: by processor, as
-    platform.machine() names it, the file's address and its SHA-256."""
+    """A vendor's own release, a .tar.gz or a .zip with the command in it, for a tool the package manager lacks. It goes
+    in a folder of the person's own, so it needs no password: ~/.local/bin, or what folder says when it is called. pins
+    is one of releases.py: by processor, as platform.machine() names it, the file's address and its SHA-256."""
 
-    def __init__(self, pins):
-        self.pins = pins
+    def __init__(self, pins, folder=None):
+        self.pins, self.folder = pins, folder
 
     def folders(self, run):
-        return [run.home / ".local/bin"]
+        return [self.folder() if self.folder else run.home / ".local/bin"]
 
     def install(self, run, tool):
         url, pinned = self.pins.get(platform.machine(), ("", ""))
@@ -118,11 +145,8 @@ class Release:
         if found != pinned:
             raise commands.CommandFailed("%s was not installed, as its SHA-256 is %s, not the pinned %s" % (
                 url, found, pinned))
-        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-            [command] = [entry for entry in tar if entry.isfile() and entry.name.rpartition("/")[2] == tool.command]
-            data = tar.extractfile(command).read()
-        file = self.folders(run)[0] / tool.command
-        run.write(file, data)
+        file = self.folders(run)[0] / (tool.command + (".exe" if sys.platform == "win32" else ""))
+        run.write(file, unpacked(url, data, file.name))
         file.chmod(0o755)  # a run cut off before this has it done by the next, as no file that cannot run is found
         return "%s is written" % run.show(file)
 
@@ -131,6 +155,17 @@ class Release:
 
     def repair(self, run, missing):
         return "" if platform.machine() in self.pins else self.none_here() + ": install it by hand"
+
+
+def unpacked(url, data, name):
+    """The one file of that name in a release, whichever folder of it that is in."""
+    if url.endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            [file] = [entry for entry in archive.namelist() if entry.rpartition("/")[2] == name]
+            return archive.read(file)
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        [file] = [entry for entry in tar if entry.isfile() and entry.name.rpartition("/")[2] == name]
+        return tar.extractfile(file).read()
 
 
 def download(url):
@@ -169,27 +204,52 @@ def unsupported():
 class Tool(NamedTuple):
     """name is its row's, command what finds it, and windows, macos and linux how each system gets it: one of the
     classes above, each with folders() (where it may put the command besides PATH), install() (which says how that went)
-    and repair(), for the row of a tool it did not get."""
+    and repair(), for the row of a tool it did not get. by_path is of a tool no PATH ever has, which is called by its full
+    path. version is of a Python under its launcher, py: the switch that starts it, as py alone may start others."""
 
     name: str
     command: str
-    windows: Winget = None
+    windows: Winget | Npm | Release = None
     macos: Homebrew = None
     linux: Apt | Release = None
+    by_path: bool = False
+    version: str = ""
 
     @property
     def route(self):
         return {"win32": self.windows, "darwin": self.macos}.get(sys.platform, self.linux)
 
+    @property
+    def typed(self):
+        """What the person would type to start it."""
+        return " ".join(filter(None, [self.command, self.version]))
+
+    def at(self, path):
+        """Its file on that PATH, or None."""
+        found = shutil.which(self.command, path=path)
+        return found if found and (not self.version or starts(found, self.version)) else None
+
+
+# Why it is told not to: the py there may be Python's own install manager, which, asked to start a Python on a PC with
+# none, installs one, and a check changes nothing.
+NO_NEW_PYTHON = {"PYTHON_MANAGER_AUTOMATIC_INSTALL": "false"}
+
+
+def starts(launcher, version):
+    try:
+        return not commands.run(launcher, version, "-I", "-S", "-B", "-c", "pass", env=NO_NEW_PYTHON, timeout=60).returncode
+    except commands.CommandFailed:
+        return False
+
 
 def find(run, tool):
     """The tool's file and whether PATH has it; (None, False) where the PC lacks it. One in its route's folder alone is
     there too: a terminal keeps the PATH it was opened with, so none open now finds what was installed since."""
-    found = shutil.which(tool.command, path=TERMINAL_PATH)
+    found = tool.at(TERMINAL_PATH)
     if found:
         return found, True
     for folder in tool.route.folders(run):
-        found = shutil.which(tool.command, path=str(folder))
+        found = tool.at(str(folder))
         if found:
             # What this run does next finds it by name, as a new terminal will.
             if sys.platform == "win32" and not shutil.which(tool.command):
@@ -209,26 +269,31 @@ def install(run, part, tools):
             report.line("%s: yours to install, as the end of this run says" % tool.name)
             continue
         with run.step(part, tool.name):
-            run.note(part, installed=sorted({*run.noted(part).get("installed", []), tool.command}))
+            record(run, part, tool.typed)
             said = tool.route.install(run, tool)
             if not find(run, tool)[0]:
-                raise commands.CommandFailed("%s, and there is no %s" % (said, tool.command))
+                raise commands.CommandFailed("%s, and there is no %s" % (said, tool.typed))
+
+
+def record(run, part, name):
+    """Have the state file say that the setup installed it: called just before, as a run may be cut off."""
+    run.note(part, installed=sorted({*run.noted(part).get("installed", []), name}))
 
 
 def rows(run, tools):
-    """A row for each tool: only whether it is there. Why it is never run to see: gh and PowerShell write files of their
-    own as they start, and a check writes nothing."""
+    """A row for each tool: only whether it is there. Why none but Python is run to see: gh and PowerShell write files of
+    their own as they start, and a check writes nothing."""
     found = {tool: find(run, tool) for tool in tools}
     missing = [tool for tool in tools if not found[tool][0]]
     return [row(run, tool, *found[tool], missing) for tool in tools]
 
 
 def row(run, tool, found, on_path, missing):
-    expected = tool.command + " on PATH"
+    expected = tool.typed + (" in its own folder" if tool.by_path else " on PATH")
     if not found:
         return Row(tool.name, expected, "not found", FAIL, unsupported() and "%s: install %s by hand" % (
             unsupported(), tool.name) or tool.route.repair(run, missing))
-    if not on_path:
+    if not on_path and not tool.by_path:
         return Row(tool.name, expected, "%s: %s" % (
             found, "a new terminal finds it" if sys.platform == "win32" else "not on PATH yet"), KEPT)
     return Row(tool.name, expected, found, OK)

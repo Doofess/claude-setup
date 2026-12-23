@@ -33,16 +33,21 @@ def registry_path(key):
 
 def registry_value(key, name, every_windows_has_it=False):
     """The value of that name under a registry key, as it is written there, or None: of one every_windows_has_it, that
-    would say that reg itself failed, so it raises. Why not through PowerShell: each start of it writes a file of its
-    own, and a check writes none. Why chcp first: reg prints in the console's code page, which would turn a letter it
-    lacks into another."""
-    done = commands.run(os.environ["COMSPEC"], "/d", "/c", r"%SYSTEMROOT%\System32\chcp.com", "65001", ">nul", "&",
-                        "reg", "query", key, "/v", name, cwd=os.environ["SYSTEMROOT"], console=True)
-    found = re.search(r"^ +%s +REG_\w+ {4}(.*?)\r*$" % re.escape(name), done.stdout.decode("utf-8", "replace"),
-                      re.MULTILINE | re.IGNORECASE)
+    would say that reg itself failed, so it raises."""
+    said, error = reg_query(key, "/v", name)
+    found = re.search(r"^ +%s +REG_\w+ {4}(.*?)\r*$" % re.escape(name), said, re.MULTILINE | re.IGNORECASE)
     if not found and every_windows_has_it:
-        raise commands.CommandFailed("reg query %s: %s" % (key, done.stderr.decode("utf-8", "replace").strip()))
+        raise commands.CommandFailed("reg query %s: %s" % (key, error))
     return found and found[1]
+
+
+def reg_query(*args):
+    """What reg says of the registry, and its error. Why not through PowerShell: each start of it writes a file of its own,
+    and a check writes none. Why chcp first: reg prints in the console's code page, which would turn a letter it lacks
+    into another."""
+    done = commands.run(os.environ["COMSPEC"], "/d", "/c", r"%SYSTEMROOT%\System32\chcp.com", "65001", ">nul", "&",
+                        "reg", "query", *args, cwd=os.environ["SYSTEMROOT"], console=True)
+    return done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace").strip()
 
 
 def git_bash():
