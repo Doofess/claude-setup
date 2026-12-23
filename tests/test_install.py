@@ -11,10 +11,19 @@ import tempfile
 import time
 import unittest
 import uuid
-import winreg
 import zipfile
 
+if sys.platform == "win32":
+    import winreg
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def setUpModule():
+    # Why here and not by a SkipTest on import: every module must import by its dotted name and each id the runner lists
+    # must load, on every system (test_runner).
+    if sys.platform != "win32":
+        raise unittest.SkipTest("install.ps1 runs on Windows alone: its tests need PowerShell and the registry there")
 
 
 def read(*parts):
@@ -2341,12 +2350,13 @@ class DesignerCliToolsBase:
                 self.assertEqual(self.files(os.path.join(self.lad, "designer-tools")), [])
                 self.assertFalse(any(c.startswith("path ") for c in self.calls()))
 
-    def scratch_key(self, path=None, kind=winreg.REG_EXPAND_SZ):
-        """A scratch HKCU key standing in for HKCU\\Environment, with a Path value when one is given."""
+    def scratch_key(self, path=None, kind=None):
+        """A scratch HKCU key standing in for HKCU\\Environment, with a Path value (REG_EXPAND_SZ unless kind says
+        otherwise) when one is given."""
         sub = r"Software\claude-setup-test-%s" % uuid.uuid4().hex
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, sub) as k:
             if path is not None:
-                winreg.SetValueEx(k, "Path", 0, kind, path)
+                winreg.SetValueEx(k, "Path", 0, winreg.REG_EXPAND_SZ if kind is None else kind, path)
         self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, sub)
         return sub
 
