@@ -17,7 +17,7 @@ These commands are the person's to run themselves:
 
 | System | Command | When |
 |---|---|---|
-| All | `claude`, once, and its sign-in | before the first run, if Claude Code has never started on this PC |
+| All | `claude`, once, and its sign-in | step 1, if Claude Code has never started on this PC; step 4 where no terminal finds it before |
 | All | `gh auth login` | step 1 if the GitHub CLI is there already, else step 4 |
 | macOS | Homebrew's install command, from https://brew.sh, and the lines it prints at its end | step 1 |
 | Ubuntu, Debian | `sudo apt-get update && sudo apt-get install -y git python3` | step 1, if one is missing |
@@ -30,6 +30,8 @@ Try each one's command, and install only what is missing.
 **Claude Code**, on every system: `claude --version`. It must come from its native installer, which keeps it up to date; the check fails one from winget, Homebrew or npm.
 - Windows, in PowerShell: `irm https://claude.ai/install.ps1 | iex`
 - macOS, Ubuntu, Debian: `curl -fsSL https://claude.ai/install.sh | bash`
+- It may tell you to put `~/.local/bin` on PATH, with a line for the shell's profile. Leave that: `install.py` adds the folder on Windows, asks on macOS (step 3), and on Ubuntu and Debian, whose login files normally have it, names the line for the person if they do not.
+- If it has never started on this PC, the person starts it once and signs in, as soon as a new terminal finds it.
 
 **The GitHub sign-in**, on every system, only if the GitHub CLI is there already (`gh --version`): where `gh auth status` says that nobody is signed in, have the person run `gh auth login` now, as step 4 says. Where the GitHub CLI is missing, leave it: the first run gets it, and the sign-in comes after that.
 
@@ -47,7 +49,7 @@ Try each one's command, and install only what is missing.
 - git and Python 3.11 or later: `git --version` and `python3 --version`. A missing one is the person's to install, by the table above. Ubuntu 22.04's own Python is 3.10, too old: tell the person, and stop there.
 - Any other Linux is not supported: the installer gets no tools for it.
 
-A program you just installed may not be found in your own session, which keeps the PATH it started with. If its command still fails, have the person open a new terminal, start Claude Code there and point you here again.
+A program you just installed may not be found in your own session, which keeps the PATH it started with. If its command still fails, have the person open a new terminal, start Claude Code there and point you here again. On Ubuntu and Debian a new `~/.local/bin` is found only after the next login, so there they log out and in first. If a new terminal does not find `claude` either, go on without it: the first run then fails what needs it, and step 4 makes up for that.
 
 ## 2. The clone
 
@@ -57,11 +59,11 @@ Ask the person which folder their projects are in, or are to be in. The installe
 git clone https://github.com/Doofess/claude-setup
 ```
 
-Run every command from here on in that clone. The installer takes its files from the main checkout on `main` and refuses to install from a worktree or another branch. Add `--any-checkout` only if the person asks for a commit that is not on `main` yet.
+Run every command from here on in that clone. The installer takes its files from the main checkout on `main` and refuses to install from a worktree or another branch. Add `--any-checkout` only if the person asks for a commit that is not on `main` yet, and then to every run below but the check.
 
 ## 3. The choices, and the first run
 
-On a new PC, run `python install.py` with no options. With nobody at a terminal it writes nothing: it names each choice this PC still needs, with its question and what it offers. Ask the person all of them at once.
+On a new PC, run `python install.py` with none of the choices below. With nobody at a terminal it writes nothing: it names each choice this PC still needs, with its question and what it offers. Ask the person all of them at once.
 
 | Choice | Options | What the person should know |
 |---|---|---|
@@ -71,7 +73,7 @@ On a new PC, run `python install.py` with no options. With nobody at a terminal 
 | Synced folder | `--synced-folder FOLDER` or `--no-synced-folder` | A folder that a sync service (OneDrive, Dropbox and the like) keeps the same on all their PCs. Claude's memory goes there, and so do their keybindings, which only PCs on the same system share. It is the same folder as on their other PCs, where `~/.claude/claude-setup.json` names it. The service must be running on this PC first. |
 | better-tui | `--better-tui` or `--no-better-tui` | A status bar and session cards for Claude Code. The installer installs it once and never updates it. |
 | The designer, asked on Windows only | `--designer` or `--no-designer` | A graphic-designer agent, started with the `designer` command. Its tools, Node among them where the PC has none, are large downloads. It is not supported on macOS and Linux yet. |
-| A line in the shell's profile, asked on macOS only, where it is needed | `--shell-profile-line` or `--no-shell-profile-line` | It puts `~/.local/bin` on PATH, so that a terminal finds the `lead` command. |
+| A line in the shell's profile, asked on macOS only, where it is needed | `--shell-profile-line` or `--no-shell-profile-line` | It puts `~/.local/bin` on PATH, so that a terminal finds the `lead` command, and `claude`, which the installer needs. |
 
 On Windows, tell the person to stay at the PC for this run: Windows may ask them for permission for the GitHub CLI and PowerShell 7, and several times more for the designer's tools.
 
@@ -92,8 +94,9 @@ On a new PC, expect the first run to end with failures: it says how to repair ea
 1. **The `sudo` command, on Ubuntu and Debian.** The installer never runs `sudo`. For the tools that need it, it prints one command, several lines long. Give the person all of it, unchanged, to paste into a terminal.
 2. **The GitHub sign-in, on every system.** The GitHub CLI must be signed in for two things: to clone and update a private wiki, and to give each clone that lacks a commit identity one from that account, in that clone alone. The account must be allowed to read the wiki. If `gh auth status` says that it is signed in, as after step 1, there is nothing to do. Otherwise the first run has installed the GitHub CLI, or on Ubuntu and Debian the command above has. The person opens a new terminal and runs `gh auth login`, choosing GitHub.com, HTTPS and the web browser.
    - It may also ask whether git should use the GitHub CLI's sign-in. A yes can write that to their global git config, but never a name or an email. The installer works with either answer. (Read in the source of the GitHub CLI 2.108.0, not seen in a run.)
+3. **Claude Code's first start and sign-in**, if step 1 left it: in a new terminal, after a new login on Ubuntu and Debian. They then point you here again from there, as your own session does not find `claude`.
 
-Then run `python install.py` again, with no options. The wiki and the identities come with this run.
+Then run `python install.py` again, without the choices. The wiki and the identities come with this run, and what failed for want of `claude`.
 
 ## 5. The check
 
