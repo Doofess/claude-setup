@@ -12,3 +12,11 @@ def says(account):
 
 def answer(pc, account=ACCOUNT):
     pc.answer("gh", ["api", "user"], says(account))
+
+
+def signed_out(pc):
+    """Nobody is signed in: what `gh api` then says and its exit code (seen on 2.101.0)."""
+    pc.answer("gh", ["api", "user"], "sys.stderr.write(%r)\nsys.exit(4)" % (
+        "To get started with GitHub CLI, please run:  gh auth login\n"
+        "Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n"))
+    pc.answer("gh", ["auth", "git-credential"], "sys.exit(1)")

@@ -10,6 +10,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import installer_gh
 import installer_plugin_cli
 from installer_harness import InstallerTest
 from installer_parts import project as share
@@ -478,7 +479,7 @@ class CloneTest(ProjectTest):
         self.assertEqual(self.pc.calls("gh"), [])
 
     def test_signed_out_costs_the_project_nothing_else(self):
-        self.pc.answer("gh", ["api", "user"], "sys.exit('please run:  gh auth login')")
+        installer_gh.signed_out(self.pc)
         ran = self.pc.install()
         self.assertEqual(ran.code, 1, ran)
         self.assertRegex(ran.out, r"(?m)^  - Projects: .*site: Commit identity: .*gh auth login")

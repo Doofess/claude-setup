@@ -92,7 +92,9 @@ class CloneTest(WikiTest):
     def test_a_folder_that_is_not_the_wikis_clone_is_left_alone_and_fails(self):
         self.pc.put("notes.md", "mine\n", under=self.wiki)
         self.pc.install()  # what else a first run writes
-        self.assertIn("--wiki-folder", self.assertLeftAlone("FAIL", "not a clone")["repair"])
+        repair = self.assertLeftAlone("FAIL", "not a clone")["repair"]
+        self.assertIn("--wiki-folder", repair)
+        self.assertEqual(self.pc.row("Wiki commit identity")["repair"], repair)  # what cures the one cures the other
         (self.wiki / "notes.md").unlink()
         self.assertEqual(self.pc.install().code, 0)  # an empty folder is as good as none
         self.push("second.md")
@@ -103,6 +105,7 @@ class CloneTest(WikiTest):
             row = self.assertLeftAlone("FAIL", "another repository")
             self.assertEqual(row["actual"], "another repository: " + said)  # and no password of the address
             self.assertIn("--wiki-folder", row["repair"])
+            self.assertEqual(self.pc.row("Wiki commit identity")["repair"], row["repair"])
         self.pc.git("remote", "set-url", "origin", "git@github.com:Someone/Notes", at=self.wiki)
         self.assertEqual(self.pc.install().code, 0)  # the same one, by its other address
         self.assertRow("ok", "clean")
@@ -238,7 +241,7 @@ class IdentityTest(WikiTest):
         self.assertEqual(self.own(self.pc.clone), ["", "42+someone@users.noreply.github.com"])
 
     def test_signed_out_both_rows_fail_and_the_repair_they_name_works(self):
-        self.pc.answer("gh", ["api", "user"], "sys.exit('To get started with GitHub CLI, please run:  gh auth login')")
+        installer_gh.signed_out(self.pc)
         before = self.pc.snapshot()
         ran = self.pc.install()
         self.assertEqual(ran.code, 1, ran)
@@ -316,4 +319,33 @@ class SignInTest(WikiTest):
         self.assertEqual(self.pc.calls("askpass"), [])
         self.assertIn("terminal prompts disabled", ran.out)  # git's own word that it would have asked at one
         self.assertFalse(self.wiki.exists())
-        self.assertIn("gh auth login", self.pc.row("agent-wiki")["repair"])
+
+    def test_signed_out_the_three_rows_name_one_repair_and_it_works(self):
+        installer_gh.signed_out(self.pc)
+        ran = self.pc.install()
+        names = ("agent-wiki", "Repo commit identity", "Wiki commit identity")
+        rows = [self.pc.row(name) for name in names]
+        self.assertEqual([row["status"] for row in rows], ["FAIL"] * 3)
+        # The person's, as SETUP.md has an agent never sign in, then the installer; printed once for all three.
+        self.assertRegex(rows[0]["repair"], r"^sign in with gh auth login \(the person's to run, never an agent's\), as "
+                         r"someone who may read https://github\.com/someone/notes\.git, then run python3? .*install\.py")
+        self.assertIn("\nTo repair %s: %s\n" % (", ".join(names), rows[0]["repair"]), ran.out)
+        self.pc.answer("gh", ["auth", "git-credential"], "print('username=someone')\nprint('password=signed-in')")
+        installer_gh.answer(self.pc)
+        self.assertEqual(self.pc.install().code, 0)
+        self.assertEqual([self.pc.row(name)["status"] for name in names], ["ok"] * 3)
+
+    def test_signed_out_a_failure_says_so_on_one_line_and_passes_on_no_token_advice(self):
+        installer_gh.signed_out(self.pc)
+        ran = self.pc.install()
+        self.assertNotIn("TOKEN", ran.out + ran.err)
+        self.assertIn("\n  - Wiki: the commit identity of this clone: nobody is signed in to the GitHub CLI: gh auth login "
+                      "is the person's to run\n", ran.out)
+        listed = ran.out.partition("\nDONE WITH FAILURES:\n")[2].partition("\nTo repair ")[0].splitlines()
+        self.assertEqual([line for line in listed if not line.startswith("  - ")], [])
+
+    def test_what_else_github_answers_is_told_by_its_first_line(self):
+        self.pc.answer("gh", ["api", "user"], "sys.exit('gh: Bad credentials (HTTP 401)\\nThe token in GH_TOKEN is bad.')")
+        ran = self.pc.install()
+        self.assertIn("\n  - Wiki: the commit identity of this clone: gh api user: gh: Bad credentials (HTTP 401)\n", ran.out)
+        self.assertNotIn("TOKEN", ran.out + ran.err)
