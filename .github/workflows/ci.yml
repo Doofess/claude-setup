@@ -38,7 +38,7 @@ jobs:
         with:
           node-version: "26.15.1"
 
-      # The edit check's tests skip without ruff.
+      # The edit check's tests skip without ruff. installer/releases.py pins the same version for Ubuntu and Debian.
       - name: Install ruff
         run: python -m pip install ruff==0.17.1
 
