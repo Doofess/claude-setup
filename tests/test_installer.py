@@ -226,14 +226,27 @@ class ConfigTest(InstallerTest):
         person, terminal = pty.openpty()
         self.addCleanup(os.close, person)
         run = subprocess.Popen([sys.executable, self.pc.clone / "install.py"], env=self.pc.env, stdin=terminal,
-                               stdout=terminal, stderr=subprocess.PIPE)
+                               stdout=terminal, stderr=terminal)
+        self.addCleanup(run.wait)
+        self.addCleanup(run.kill)  # runs before the wait: a failure here leaves nothing running
         os.close(terminal)
+
+        def read():
+            """What it says next; nothing once it has ended, which Linux reports as an error."""
+            try:
+                return os.read(person, 1024)
+            except OSError:
+                return b""
+
         said = b""
         while b"dev]: " not in said:  # what it offers, ~/dev, is in the scratch home
-            said += os.read(person, 1024)
+            more = read()
+            self.assertTrue(more, said)
+            said += more
         os.write(person, b"\n")
-        self.assertEqual((run.wait(timeout=60), run.stderr.read()), (0, b""))
-        run.stderr.close()
+        while more := read():  # to its end: on macOS a program waits while nobody reads what it says
+            said += more
+        self.assertEqual(run.wait(timeout=60), 0, said)
         self.assertEqual(self.pc.choices(), {"projectsFolder": str(self.pc.home / "dev")})
 
     def test_a_flag_answers_once_for_every_later_run_until_another_changes_it(self):
