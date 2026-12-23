@@ -4,10 +4,24 @@ A test module puts its own folder on sys.path, imports this bare and derives fro
 `self.pc`. The installer runs as its own process, as a person starts it, and a test reads what a person could: the
 files in `pc.home`, the calls the fakes got, the output and the exit code.
 
+    PARTS = ("rules",)                           # in the class: the parts the PC's installer has, by module name
     self.pc.fake("claude", "print('2.1.357')")   # a command on the PC: Python that runs after its call is recorded
+    self.pc.answer("claude", ["plugin", "list"], "print('[]')")  # the answer to one kind of call alone
     ran = self.pc.install("--replace-existing")  # ran.code, ran.out, ran.err
     self.pc.calls("claude")                      # each call's arguments
     self.pc.row("Global rules file")["status"]   # one row of --check --json
+
+A test names the parts it is about, and the others are not in its clone at all: it neither runs them nor pays for them,
+and a new part cannot turn it red. EveryPartTest in test_installer.py runs them all together.
+
+What a part needs of a PC is in a file of its own, tests/installer_parts/<the part's module name>.py, found by itself as
+the part is, so no two parts' tickets edit one list. A part that needs nothing has none. It may hold:
+
+    CLONE = ("settings.json",)    the files and folders of the repo the part reads
+    def prepare(pc):              the PC on which the part's step goes well: pc.answer(), pc.env["NAME"] = ..., pc.put()
+
+Several parts may answer calls to one command; two that answer the same call, or set the same variable, differently
+stop the test and are named.
 
 Nothing real is in reach: PATH holds the fakes, git and Python alone, so any other command is missing until a test fakes
 it, and every folder a program finds through its environment is the scratch PC's own.
@@ -24,12 +38,12 @@ import unittest
 from pathlib import Path
 from typing import NamedTuple
 
+import support
+
 ROOT = Path(__file__).resolve().parent.parent
-# What the scratch clone holds of this checkout. A ticket whose module reads another file of the repo adds it here.
-CLONE_HOLDS = ("install.py", "installer", "global", "plugins", "skills", "workflows")
-# The commands every scratch PC has, name to the Python its fake runs. A ticket whose step calls a command in every
-# install adds the answer of a PC where all is well, so the other tickets' tests stay green.
-EVERY_PC = {}
+EVERY_PART = "every part"  # as PARTS: all there are
+# What any scratch clone holds of the checkout, the lock's command among it; what one part reads is its CLONE.
+CORE = ("install.py", "installer", "plugins")
 # What Windows needs in the environment for a program to start at all; nothing else of the real one gets through.
 KEPT = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT")
 WINDOWS = os.name == "nt"
@@ -41,24 +55,42 @@ class Ran(NamedTuple):
     err: str
 
 
+def names(folder):
+    return sorted(path.stem for path in folder.glob("*.py") if path.stem != "__init__")
+
+
+def shares(root, parts):
+    """The part names chosen, sorted, each with its file in tests/installer_parts of the checkout at root, or None."""
+    every = names(root / "installer/parts")
+    folder = root / "tests/installer_parts"
+    chosen = every if parts == EVERY_PART else sorted(parts)
+    strays = sorted({*chosen, *names(folder)} - {*every})
+    assert not strays, "no installer/parts/ module is named %s" % ", ".join(strays)
+    return {part: support.load(str(folder / (part + ".py")), "share_of_" + part)
+            if (folder / (part + ".py")).exists() else None for part in chosen}
+
+
 @functools.cache
-def template():
-    """This checkout's working files as a clone with one commit on main, made once a process and copied to each PC.
-    Why the working files, not a git clone of the checkout: a test must see an edit nobody committed yet."""
+def template(root, parts, holds):
+    """The working files of the checkout at root, with these parts alone, as a clone with one commit on main, made once
+    a process and copied to each PC. Why the working files, not a git clone of the checkout: a test must see an edit
+    nobody committed yet."""
     folder = tempfile.TemporaryDirectory(prefix="installer-template-")
     clone = Path(folder.name, "clone")
-    for name in CLONE_HOLDS:
-        source = ROOT / name
+    for name in holds:
+        source, copy = root / name, clone / name
         if source.is_dir():
-            shutil.copytree(source, clone / name, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(source, copy, ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
         else:
-            clone.mkdir(exist_ok=True)
-            shutil.copy(source, clone)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source, copy)
+    for part in {*names(clone / "installer/parts")} - {*parts}:
+        (clone / "installer/parts" / (part + ".py")).unlink()
     return folder, clone
 
 
 class PC:
-    def __init__(self, folder):
+    def __init__(self, folder, parts=(), root=ROOT):
         self.folder = Path(folder).resolve()  # macOS's temp folder is behind a link, and Windows may give a short name
         self.home, self.bin, self.tmp = (self.folder / name for name in ("home", "bin", "tmp"))
         for made in (self.home, self.bin, self.tmp):
@@ -71,13 +103,24 @@ class PC:
             TMP=str(self.tmp), LEAD_MACHINE_LOCK=str(self.lock), GIT_CONFIG_NOSYSTEM="1",
             PATH=os.pathsep.join([str(self.bin), *self._programs()]))
         self.clone = self.folder / "clone"
-        source = template()[1]
+        chosen = shares(root, parts)
+        holds = sorted({*CORE, *(name for share in chosen.values() for name in getattr(share, "CLONE", ()))})
+        source = template(root, tuple(chosen), tuple(holds))[1]
         if not (source / ".git").exists():
             self.git("init", "-q", "-b", "main", at=source)
             self.commit(at=source)
         shutil.copytree(source, self.clone)
-        for name, body in EVERY_PC.items():
-            self.fake(name, body)
+        self._answers = {}  # each fake's name to its answers: the first arguments of a call to the body it runs
+        self._preparing = ""
+        for part, share in chosen.items():
+            if hasattr(share, "prepare"):
+                before, self._preparing = dict(self.env), part
+                share.prepare(self)
+                for name, value in before.items():
+                    # Why: the part that set it first would run with the other's value, and only when both are there.
+                    assert self.env.get(name) == value, "%s and an earlier part or the harness set %s, differently" % (
+                        part, name)
+        self._preparing = ""
 
     def _programs(self):
         """What puts git and Python on PATH after the fakes, and as little else as can be: on Windows, where a link needs
@@ -91,15 +134,34 @@ class PC:
 
     # ---- What a test sets up ----
     def fake(self, name, body=""):
-        """Put the command `name` on the PC: it records its arguments, then runs body, Python that has them in `args`."""
+        """Put the command `name` on the PC: it records its arguments, then runs body, Python that has them in `args`.
+        It takes the place of every answer the parts' files gave."""
+        if not self._preparing:
+            self._answers.pop(name, None)
+        self.answer(name, (), body)
+
+    def answer(self, name, to, body=""):
+        """As fake(), for the calls whose first arguments are `to` alone, beside the command's other answers: the one
+        that names the most arguments answers. A call nothing answers fails, saying so."""
+        answers = self._answers.setdefault(name, {})
+        to = tuple(to)
+        # Why only here: a test may change its parts' answers, but one part never another's without anyone knowing.
+        assert not self._preparing or answers.get(to, body) == body, "%s and an earlier part answer %s, differently" % (
+            self._preparing, " ".join([name, *to]))
+        answers[to] = body
         script = self.folder / ("fake-%s.py" % name)
         script.write_text(
             "import json, sys\nargs = sys.argv[1:]\nwith open(%r, 'a', encoding='utf-8') as f:\n"
-            "    f.write(json.dumps(args) + '\\n')\n%s\n" % (str(self._calls(name)), body), encoding="utf-8")
+            "    f.write(json.dumps(args) + '\\n')\nfor to, body in %r:\n    if tuple(args[:len(to)]) == to:\n"
+            "        exec(compile(body, %r, 'exec'))\n        break\nelse:\n"
+            "    sys.exit('nothing on the scratch PC answers ' + ' '.join([%r, *args]))\n" % (
+                str(self._calls(name)), sorted(answers.items(), key=lambda one: -len(one[0])), "the fake " + name, name),
+            encoding="utf-8")
         if WINDOWS:
             (self.bin / (name + ".cmd")).write_text('@"%s" -I -S "%s" %%*\n' % (sys.executable, script))
         else:
             command = self.bin / name
+            command.unlink(missing_ok=True)  # a link there is git's or Python's own: writing would go through it
             command.write_text('#!/bin/sh\nexec "%s" -I -S "%s" "$@"\n' % (sys.executable, script))
             command.chmod(0o755)
 
@@ -196,12 +258,18 @@ class PC:
 
 
 class InstallerTest(unittest.TestCase):
+    PARTS = ()  # the parts self.pc's installer has, by module name: those the class tests
+
     def setUp(self):
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             self.skipTest("the installer refuses to run as root, and this suite runs as root")
+        self.pc = self.make_pc(self.PARTS)
+
+    def make_pc(self, parts, root=ROOT):
+        """Another scratch PC, whose clone is of the checkout at root."""
         folder = tempfile.TemporaryDirectory(prefix="installer-pc-")
         self.addCleanup(folder.cleanup)
-        self.pc = PC(folder.name)
+        return PC(folder.name, parts, root)
 
     def assertUnchanged(self, before):
         """Nothing was written, removed or touched since the snapshot before."""

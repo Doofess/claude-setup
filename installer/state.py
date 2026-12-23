@@ -3,7 +3,8 @@ person's and an option turned off takes back only the installer's. The person's 
 
 install.ps1 keeps its own keys there, and every key this module does not name stays. The installer's own:
   repo   the clone the last run installed from (/setup:setup-check reads it, as install.ps1 records it too)
-  files  each part's files, by the part's module name, every path from the home with forward slashes
+  files  each part's files, by the part's module name, every path from the home, or in full where it is outside, with
+         forward slashes
 """
 import json
 
