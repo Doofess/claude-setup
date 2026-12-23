@@ -137,8 +137,10 @@ class SetupCheckDesignerRowsTest(unittest.TestCase):
         for known in ("vtracer", "Photoshop", "Python 3.13", "designer in Git Bash", "Taste notes folder",
                       "Retired skills"):
             self.assertIn(known, rows)
-        with open(SETUP_CHECK, encoding="utf-8") as f:
-            skill = f.read()
+        skill = ""  # the rows of install.ps1's check alone are in the file beside it (#538)
+        for path in (SETUP_CHECK, os.path.join(os.path.dirname(SETUP_CHECK), "install-ps1.md")):
+            with open(path, encoding="utf-8") as f:
+                skill += f.read()
         self.assertEqual([row for row in rows if "`%s`" % row not in skill], [])
 
 
