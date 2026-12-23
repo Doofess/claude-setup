@@ -372,7 +372,7 @@ def machine_lock():
     spec = importlib.util.spec_from_file_location("lead_machine_lock", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    # The lock command's own choice of file: LEAD_MACHINE_LOCK, else its default in the temp folder this run started in.
+    # The lock command's own choice of file: LEAD_MACHINE_LOCK, else its LOCK.
     path = os.path.abspath(os.environ.get("LEAD_MACHINE_LOCK") or module.LOCK)
     return Lock(path, module.HELD, module.HOLDER_BYTES, module.take, module.unlock,
                 "the command that holds this PC's machine-wide lock")
@@ -388,7 +388,8 @@ def holding(lock, folder, clock):
     if os.environ.get(lock.held) == lock.path:
         yield
         return
-    fd = os.open(lock.path, os.O_RDWR | os.O_CREAT, 0o666)
+    # Why 0600: a run may be the first to make the machine-wide lock's file, which the lock command keeps to its user.
+    fd = os.open(lock.path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         start = said = None
         while not lock.take(fd):

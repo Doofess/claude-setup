@@ -173,8 +173,8 @@ name = "Machine-wide lock"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "plugins/lead/scripts/machine_lock.py runs a command under one OS file lock for the whole PC, so a whole suite run, a merge to main, an install and a capture's Terminal edit never overlap."
-decided = "#361, #487"
+does = "plugins/lead/scripts/machine_lock.py runs a command under one OS file lock, in the temp folder on Windows and one per user in the home folder on macOS and Linux, so a whole suite run, a merge to main, an install and a capture's Terminal edit never overlap."
+decided = "#361, #487, #512"
 
 [feature.lint-pins]
 name = "Lint pins"
@@ -258,8 +258,8 @@ name = "The roster"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "Nine agents in .claude/agents/ (three builders, two scouts, three verifiers and the merger), each with its model, effort, tools and guards, the builders running the ticket loop in a worktree of their own."
-decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504, #505, #506"
+does = "Nine agents in .claude/agents/ (three builders, two scouts covering Claude Code and all three systems, three verifiers and the merger), each with its model, effort, tools and guards, the builders running the ticket loop in a worktree of their own."
+decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504, #505, #506, #516"
 
 [feature.shell-matrix]
 name = "Shell matrix"
@@ -283,7 +283,7 @@ status = "shipped"
 spec = "#512"
 area = "skill-writer"
 does = "The lead's skill, adapted from Matt Pocock's, holds the agent-wiki conventions and the lead's procedures: lead sessions' notices, the case pass, the DevOps manifest steps, public writing, roster routing for Matt's plan chain and SIM records."
-decided = "#75, #76, #90, #120, #131, #135, #138, #140, #150, #157, #165, #174, #214, #246, #248, #252, #255, #259, #274, #275, #277, #285, #334, #361, #432, #499, #503"
+decided = "#75, #76, #90, #120, #131, #135, #138, #140, #150, #157, #165, #174, #214, #246, #248, #252, #255, #259, #274, #275, #277, #285, #334, #361, #432, #499, #503, #513"
 
 [feature.skill-chief-of-staff-cleanest-solution]
 name = "Cleanest solution in every brief"
