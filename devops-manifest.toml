@@ -110,7 +110,7 @@ name = "Per-PC config"
 status = "being built"
 spec = "#512"
 area = "installer-dev"
-does = "~/.claude/claude-setup.json, outside the repo, holds what is personal on a PC (its projects folder, wiki, synced folder and the better-tui and designer choices now, then the projects): install.py's first run takes each choice from a flag or asks for it, later runs ask nothing, and the installer, its check and the skills and guards that need the wiki or the synced folder read it."
+does = "~/.claude/claude-setup.json, outside the repo, holds what is personal on a PC (its projects folder, wiki, synced folder, the better-tui and designer choices and the projects set up on it): install.py's first run takes each choice from a flag or asks for it, but for the projects, which only a flag names, later runs ask nothing, and the installer, its check and the skills and guards that need the wiki or the synced folder read it."
 decided = "#512"
 
 [feature.installer-designer]
@@ -134,15 +134,15 @@ name = "Installer -Project"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "install.ps1 -Project <clone> installs the plugins a clone's tracked settings and lead settings file turn on, keeping a lead's plugins off at user scope, and shares the clone's memory through OneDrive."
-decided = "#106, #108, #115, #119, #132, #285, #294"
+does = "install.ps1 -Project <clone> installs the plugins a clone's tracked settings and lead settings file turn on, keeping a lead's plugins off at user scope, and shares the clone's memory through OneDrive; install.py --project <clone>, on Windows, macOS and Linux, does so too, keeps the project in the PC's config so that every later run and check covers it (--no-project takes it out, and one whose folder is gone is only named), turns off a lead's plugin an interrupted run left on, shares the memory through the config's synced folder and sets a commit identity the clone lacks."
+decided = "#106, #108, #115, #119, #132, #136, #285, #294, #305, #512, #530"
 
 [feature.installer-shared-memory]
 name = "Shared memory across PCs"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "install.ps1 pins a OneDrive Claude folder the PCs share, points each clone's auto-memory at it, keeps keybindings.json in step there and lists the conflict copies to merge by hand; install.py does so for its own clone in the config's synced folder, whichever service it is, on Windows, macOS and Linux, with a keybindings file for each system, pinning and conflict copies for OneDrive alone, and never copies from a folder Claude Code would not keep memory in."
+does = "install.ps1 pins a OneDrive Claude folder the PCs share, points each clone's auto-memory at it, keeps keybindings.json in step there and lists the conflict copies to merge by hand; install.py does so for its own clone and each project's in the config's synced folder, whichever service it is, on Windows, macOS and Linux, with a keybindings file for each system, pinning and conflict copies for OneDrive alone, and never copies from a folder Claude Code would not keep memory in."
 decided = "#143, #146, #147, #512, #529"
 
 [feature.installer-template]
