@@ -23,13 +23,15 @@ class Winget:
     """A package of winget's, by its id. folders are where it puts the command, each a folder variable of Windows' and a
     path under it, which may hold a *. asks says that its installer, or that of a package it needs, may show Windows'
     permission prompt. scope is winget's own --scope, for a package that has to have one named, and switches are what its
-    installer gets in place of the package's own."""
+    installer gets in place of the package's own. new_terminal is for a package that may go where only a new terminal's
+    PATH leads: its repair says to open one."""
 
     # What winget says where it runs as administrator and the package installs for one user alone, 0x8A15007D.
     NOT_AS_ADMINISTRATOR = 0x8A15007D
 
-    def __init__(self, package, *folders, asks=False, scope="", switches=""):
+    def __init__(self, package, *folders, asks=False, scope="", switches="", new_terminal=False):
         self.package, self.places, self.asks, self.scope, self.switches = package, folders, asks, scope, switches
+        self.new_terminal = new_terminal
 
     def folders(self, run):
         return [folder for variable, path in self.places if os.environ.get(variable)
@@ -50,7 +52,10 @@ class Winget:
         return "winget install %s ended with exit code %#x" % (self.package, done.returncode & 0xFFFFFFFF)
 
     def repair(self, run, missing):
-        return with_manager(run, "winget", "winget, which is App Installer in the Microsoft Store")
+        repair = with_manager(run, "winget", "winget, which is App Installer in the Microsoft Store")
+        if self.new_terminal and not repair:
+            return "open a new terminal, then run %s again" % run.checkout.command()
+        return repair
 
 
 class Npm:
@@ -232,8 +237,10 @@ class Tool(NamedTuple):
 
 
 # Why the scope: the package has a second installer, which winget takes where the person set it to install for one user, and
-# which unpacks in a folder of winget's named after its version, where the same run would not find it.
-NODE = Tool("Node", "node", windows=Winget("OpenJS.NodeJS", ("ProgramFiles", "nodejs"), scope="machine", asks=True))
+# which unpacks in a folder of winget's named after its version, where the same run would not find it. Why new_terminal: its
+# installer goes where an earlier Node of its was.
+NODE = Tool("Node", "node", windows=Winget("OpenJS.NodeJS", ("ProgramFiles", "nodejs"), scope="machine", asks=True,
+                                           new_terminal=True))
 
 # Why it is told not to: the py there may be Python's own install manager, which, asked to start a Python on a PC with
 # none, installs one, and a check changes nothing.

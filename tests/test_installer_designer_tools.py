@@ -139,13 +139,28 @@ class NodeTest(ToolsBase):
                         "svgo: npm not found on PATH", "Playwright: node not found on PATH"):
             self.assertIn("  - Designer tools: %s\n" % failure, ran.out)
         repair = self.assertRow("Node", "FAIL", "not found")["repair"]
-        self.assertRegex(repair, r"^run .*install\.py")
+        self.assertRegex(repair, r"run .*install\.py")
         self.assertEqual(self.assertRow("svgo", "FAIL", "not found")["repair"], repair)
         self.assertEqual(self.assertRow("Playwright", "FAIL", "no Node")["repair"], repair)
         self.pc.fake("winget", WINGET % str(tools_share.store(self.pc)))
         self.installed()
         for name in ("Node", "svgo", "Playwright"):
             self.assertNotEqual(self.pc.row(name)["status"], "FAIL")
+
+    def test_one_the_run_installs_and_cannot_find_sends_the_person_to_a_new_terminal(self):
+        tools_share.missing(self.pc, "node", "npm", "svgo")
+        self.pc.fake("winget")  # it goes well, and Node is where this terminal's PATH does not lead
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertIn("  - Designer tools: Node: winget install OpenJS.NodeJS ended with exit code 0x0, and there is no "
+                      "node\n", ran.out)
+        for name in ("Node", "svgo", "Playwright"):
+            self.assertRegex(self.assertRow(name, "FAIL")["repair"], r"^open a new terminal, then run .*install\.py\S* again$")
+        for file in ("node.cmd", "npm.cmd"):  # the new terminal, whose PATH has it
+            (tools_share.store(self.pc) / file).rename(self.pc.bin / file)
+        self.installed()
+        self.assertRow("Node", "ok")
+        self.assertRow("svgo", "kept")
 
     def test_with_no_winget_all_three_rows_name_where_it_comes_from(self):
         tools_share.missing(self.pc, "node", "npm", "svgo", "winget")
