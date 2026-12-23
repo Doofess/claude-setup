@@ -27,18 +27,22 @@ def new_terminal_path():
 
 
 def registry_path(key):
-    """The Path value under a registry key, as it is written there; empty where the user has none. Why not through
-    PowerShell: each start of it writes a file of its own, and a check writes none. Why chcp first: reg prints in the
-    console's code page, which would turn a letter it lacks into another."""
+    """The Path value under a registry key; empty where the user has none."""
+    return registry_value(key, "Path", every_windows_has_it=key == PATH_KEYS[0]) or ""
+
+
+def registry_value(key, name, every_windows_has_it=False):
+    """The value of that name under a registry key, as it is written there, or None: of one every_windows_has_it, that
+    would say that reg itself failed, so it raises. Why not through PowerShell: each start of it writes a file of its
+    own, and a check writes none. Why chcp first: reg prints in the console's code page, which would turn a letter it
+    lacks into another."""
     done = commands.run(os.environ["COMSPEC"], "/d", "/c", r"%SYSTEMROOT%\System32\chcp.com", "65001", ">nul", "&",
-                        "reg", "query", key, "/v", "Path", cwd=os.environ["SYSTEMROOT"], console=True)
-    found = re.search(r"^ +Path +REG_\w+ {4}(.*?)\r*$", done.stdout.decode("utf-8", "replace"),
+                        "reg", "query", key, "/v", name, cwd=os.environ["SYSTEMROOT"], console=True)
+    found = re.search(r"^ +%s +REG_\w+ {4}(.*?)\r*$" % re.escape(name), done.stdout.decode("utf-8", "replace"),
                       re.MULTILINE | re.IGNORECASE)
-    if found:
-        return found[1]
-    if key == PATH_KEYS[0]:  # every Windows has this one: without it reg itself failed, and all would look missing
+    if not found and every_windows_has_it:
         raise commands.CommandFailed("reg query %s: %s" % (key, done.stderr.decode("utf-8", "replace").strip()))
-    return ""
+    return found and found[1]
 
 
 def git_bash():

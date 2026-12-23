@@ -8,7 +8,7 @@ own JSON files), report.py (the output and the table), identity.py (a clone's co
 commands.py (the programs it calls), tools.py (how a program the setup needs gets on the PC), releases.py (the vendors'
 releases it may take one from), plugins.py (Claude Code's plugins, for the parts that install one), marketplace.py (where
 a project's come from), projects.py (the projects the person named, and what each one's settings turn on), pinned.py (a
-plugin held at the commit that was read) and designer.py (the choice of the designer, and its tools' folder). For what
-the PCs share: synced.py (the synced folder), onedrive.py (what is that one service's alone) and memory.py (one clone's
-auto-memory there).
+plugin held at the commit that was read), designer.py (the choice of the designer, and its tools' folder) and jsonc.py
+(another program's settings file, which may hold comments, changed in place). For what the PCs share: synced.py (the
+synced folder), onedrive.py (what is that one service's alone) and memory.py (one clone's auto-memory there).
 """
