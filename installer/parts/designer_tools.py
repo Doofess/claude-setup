@@ -1,5 +1,6 @@
 """The programs the designer plugin's scripts and skills run, where the person chose the designer: each from the source and in
-the folder install.ps1 has it, as the scripts look for it there. One that is there already is left alone."""
+the folder install.ps1 has it, as the scripts look for it there, and the Node two of them need, which that one left to the
+person. One that is there already is left alone."""
 import os
 import re
 import shutil
@@ -36,6 +37,7 @@ TOOLS = (
     # In a folder named after its version. It needs Microsoft's Visual C++ runtime, which asks where winget has to add it.
     Tool("pastel", "pastel", windows=Winget("sharkdp.pastel", ("LOCALAPPDATA", "Microsoft/WinGet/Packages/sharkdp.pastel_*/*"),
                                             asks=True)),
+    tools.NODE,  # before svgo, and Playwright, which is no Tool and so comes after them all
     Tool("svgo", "svgo", windows=Npm("svgo")),
     Tool("vtracer", "vtracer", windows=Release(releases.VTRACER, commands_folder)),  # winget and npm have no such command
 )
@@ -73,7 +75,7 @@ class Rembg:
 
 class Playwright:
     """Playwright in the designer's own folder, where the capture script loads it from, and the Chromium it starts, in the
-    cache every Playwright on the PC shares. Node is the person's to install, as for npm's tools."""
+    cache every Playwright on the PC shares."""
 
     name = "Playwright"
 
@@ -103,8 +105,8 @@ class Playwright:
 
     def look(self, run):
         if not shutil.which("node"):
-            return False, "no Node to run it", tools.with_manager(run, "node", tools.Npm.NODE)
-        repair = tools.with_manager(run, "npm", tools.Npm.NODE)
+            return False, "no Node to run it", tools.NODE.route.repair(run, [tools.NODE])
+        repair = tools.Npm("playwright").repair(run, [])
         if not self.folder.is_dir():
             return False, "not found", repair
         loaded = self.loaded()

@@ -55,9 +55,7 @@ class Winget:
 
 class Npm:
     """A package of npm's, installed for the person on Windows. Its command is where npm puts one by default there; where
-    the person moved that, PATH has it. Node, which npm comes with, is the person's to install."""
-
-    NODE = "Node (winget install OpenJS.NodeJS) and open a new terminal"
+    the person moved that, PATH has it. NODE, below, brings npm, so a part lists that one before it."""
 
     def __init__(self, package):
         self.package = package
@@ -71,7 +69,10 @@ class Npm:
         return "npm install -g %s ended with exit code %d" % (self.package, done.returncode)
 
     def repair(self, run, missing):
-        return with_manager(run, "npm", self.NODE)
+        if not shutil.which("node"):
+            return NODE.route.repair(run, missing)
+        # The Node there is the person's, whatever it lacks, and one more beside it could hide it.
+        return with_manager(run, "npm", "npm, which Node's own installer (https://nodejs.org) has, and open a new terminal")
 
 
 class Homebrew:
@@ -229,6 +230,10 @@ class Tool(NamedTuple):
         found = shutil.which(self.command, path=path)
         return found if found and (not self.version or starts(found, self.version)) else None
 
+
+# Why the scope: the package has a second installer, which winget takes where the person set it to install for one user, and
+# which unpacks in a folder of winget's named after its version, where the same run would not find it.
+NODE = Tool("Node", "node", windows=Winget("OpenJS.NodeJS", ("ProgramFiles", "nodejs"), scope="machine", asks=True))
 
 # Why it is told not to: the py there may be Python's own install manager, which, asked to start a Python on a PC with
 # none, installs one, and a check changes nothing.

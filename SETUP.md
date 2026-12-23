@@ -37,7 +37,6 @@ Try each one's command, and install only what is missing.
 - Git for Windows, with its Git Bash, which Claude Code runs the setup's hooks in: `git --version`. To install: `winget install -e --id Git.Git --accept-package-agreements --accept-source-agreements`
 - Python 3.11 or later: `python --version`. To install: `winget install -e --id Python.Python.3.14 --accept-package-agreements --accept-source-agreements`
 - Windows Terminal, opened once by the person: it writes its settings file at its first start, and the installer only changes a file that is there.
-- Node, only if they want the designer (ask them now; step 3 says what it is), as the installer does not install it: `node --version`. To install: `winget install -e --id OpenJS.NodeJS --accept-package-agreements --accept-source-agreements`
 
 **macOS**
 - Homebrew: `brew --version`. Installing it asks for a password, so it is the person's.
@@ -71,7 +70,7 @@ On a new PC, run `python install.py` with no options. With nobody at a terminal 
 | The wiki's folder | `--wiki-folder FOLDER` | Where its clone is, or is to be. Propose the repository's name in the projects folder. |
 | Synced folder | `--synced-folder FOLDER` or `--no-synced-folder` | A folder that a sync service (OneDrive, Dropbox and the like) keeps the same on all their PCs. Claude's memory goes there, and so do their keybindings, which only PCs on the same system share. It is the same folder as on their other PCs, where `~/.claude/claude-setup.json` names it. The service must be running on this PC first. |
 | better-tui | `--better-tui` or `--no-better-tui` | A status bar and session cards for Claude Code. The installer installs it once and never updates it. |
-| The designer, asked on Windows only | `--designer` or `--no-designer` | A graphic-designer agent, started with the `designer` command. Its tools are large downloads. It is not supported on macOS and Linux yet. |
+| The designer, asked on Windows only | `--designer` or `--no-designer` | A graphic-designer agent, started with the `designer` command. Its tools, Node among them where the PC has none, are large downloads. It is not supported on macOS and Linux yet. |
 | A line in the shell's profile, asked on macOS only, where it is needed | `--shell-profile-line` or `--no-shell-profile-line` | It puts `~/.local/bin` on PATH, so that a terminal finds the `lead` command. |
 
 On Windows, tell the person to stay at the PC for this run: Windows may ask them for permission for the GitHub CLI and PowerShell 7, and several times more for the designer's tools.
