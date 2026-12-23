@@ -9,6 +9,10 @@ option names stays. Its keys, fixed by #523 for all who read it, each written on
   betterTui       true to have better-tui installed
   designer        true to have the designer
   projects        the project clones set up with --project, a list of folders
+
+And one of #525's, on macOS alone:
+
+  shellProfileLine  true to let the installer add the line to the shell's profile that puts ~/.local/bin on PATH
 """
 import contextlib
 import os

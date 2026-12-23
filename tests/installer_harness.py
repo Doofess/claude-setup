@@ -22,7 +22,8 @@ the part is, so no two parts' tickets edit one list. A part that needs nothing h
                                   pc.put(), and pc.choose(someKey=...) for each of the part's options
 
 Several parts may answer calls to one command; two that answer the same call, set the same variable or choose one key of
-the config differently stop the test and are named.
+the config differently stop the test and are named. An answer several parts need is made once, in a module beside this
+one: installer_plugin_cli.py is the PC's `claude plugin`.
 
 The PC is one whose person has chosen: its config, ~/.claude/claude-setup.json, holds the projects folder and what the
 parts' files choose, so an install asks nothing. For one that has not, and one with a person at the terminal:
@@ -203,6 +204,8 @@ class PC:
         from outside, an old Python, being root or a crash half way."""
         folder = self.folder / "patch"
         folder.mkdir(exist_ok=True)
+        # Why: Python takes its cache for this file's while second and size are the same, so the patch before would run.
+        shutil.rmtree(folder / "__pycache__", ignore_errors=True)
         (folder / "sitecustomize.py").write_text(code, encoding="utf-8")
         self.env["PYTHONPATH"] = str(folder)
 
