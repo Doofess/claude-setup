@@ -43,8 +43,8 @@ Nothing to look at here, but it shapes every session:
   plugin (`plugins/lead` here, loaded by `lead` from the installer's copy as `lead:pre-merge-review`), which runs the
   hook itself, so every lead agent has it; it ends in `; exit 0`, so a PC without python is not blocked. The template
   has no hooks, so a plain session has no gate and `main`'s protection on GitHub stays the barrier there. A project not
-  yet on a lead agent that wants the enforcement adds `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit
-  0` as a `PreToolUse` hook on `Bash|PowerShell|Monitor`; the user-level copy of the skill and its gate script stay until
+  yet on a lead agent that wants the enforcement adds `"$(command -v python || command -v python3)" -I -S
+  ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell|Monitor`; the user-level copy of the skill and its gate script stay until
   those projects have moved. Without either the procedure is a rule Claude follows, not a check on what commands run.
 - **`setup-check`**: `/setup:setup-check` proves every shell shows the same setup and repairs drift (see
   [Check a machine](#check-a-machine)). It is in claude-setup's project plugin, not at user level: run `lead` in the

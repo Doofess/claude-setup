@@ -9,8 +9,8 @@ name = "Agent guards"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "The roster's hook scripts in .claude/hooks/ (check_edit.py, git_guard.py in its builder, merger and scout modes, and notes_guard.py) refuse an agent's push, gh write, history change on main or write outside its notes, failing closed, and hand back lint findings after each edit."
-decided = "#45, #75, #81, #100, #109, #112, #114, #131, #487, #488, #505"
+does = "The roster's hook scripts in .claude/hooks/ (check_edit.py, git_guard.py in its builder, merger and scout modes, and notes_guard.py) refuse an agent's push, gh write, history change on main or write outside its notes, failing closed, and hand back lint findings after each edit, each run by whichever Python name the PC has."
+decided = "#45, #75, #81, #100, #109, #112, #114, #131, #487, #488, #505, #512"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
@@ -173,8 +173,8 @@ name = "Machine-wide lock"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "plugins/lead/scripts/machine_lock.py runs a command under one OS file lock for the whole PC, so a whole suite run, a merge to main, an install and a capture's Terminal edit never overlap."
-decided = "#361, #487"
+does = "plugins/lead/scripts/machine_lock.py runs a command under one OS file lock, in the temp folder on Windows and one per user in the home folder on macOS and Linux, so a whole suite run, a merge to main, an install and a capture's Terminal edit never overlap."
+decided = "#361, #487, #512"
 
 [feature.lint-pins]
 name = "Lint pins"
@@ -203,8 +203,8 @@ name = "Merge gate"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "gate.py check, the lead plugin's hook on every shell command, refuses a pull request's merge until gate.py record holds its reviewed head, and gate.py release names each marketplace plugin a pull request changes without raising its version."
-decided = "#65, #95, #98, #99, #334, #342, #469, #491"
+does = "gate.py check, the lead plugin's hook on every shell command, run by whichever Python name the PC has, refuses a pull request's merge until gate.py record holds its reviewed head, and gate.py release names each marketplace plugin a pull request changes without raising its version."
+decided = "#65, #95, #98, #99, #334, #342, #469, #491, #512"
 
 [feature.plugin-designer]
 name = "The designer"
@@ -274,8 +274,8 @@ name = "advisor-switch skill"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "advisor.py switches Claude Code's advisor to Opus, Fable or off for the current project alone, from its main checkout where it has a lead agent."
-decided = "#22, #41, #90, #361, #379"
+does = "advisor.py switches Claude Code's advisor to Opus, Fable or off for the current project alone, from its main checkout where it has a lead agent, run by whichever Python name the PC has."
+decided = "#22, #41, #90, #361, #379, #512"
 
 [feature.skill-chief-of-staff]
 name = "chief-of-staff skill"
@@ -283,7 +283,7 @@ status = "shipped"
 spec = "#512"
 area = "skill-writer"
 does = "The lead's skill, adapted from Matt Pocock's, holds the agent-wiki conventions and the lead's procedures: lead sessions' notices, the case pass, the DevOps manifest steps, public writing, roster routing for Matt's plan chain and SIM records."
-decided = "#75, #76, #90, #120, #131, #135, #138, #140, #150, #157, #165, #174, #214, #246, #248, #252, #255, #259, #274, #275, #277, #285, #334, #361, #432, #499, #503"
+decided = "#75, #76, #90, #120, #131, #135, #138, #140, #150, #157, #165, #174, #214, #246, #248, #252, #255, #259, #274, #275, #277, #285, #334, #361, #432, #499, #503, #513"
 
 [feature.skill-chief-of-staff-cleanest-solution]
 name = "Cleanest solution in every brief"
@@ -305,8 +305,8 @@ name = "Pre-merge review"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "lead:pre-merge-review runs one review round on a pull request's head, Claude Code's /code-review high and Matt's code-review together, and records the reviewed head and its fixes for the merge gate."
-decided = "#65, #126, #148, #252, #334, #342"
+does = "lead:pre-merge-review runs one review round on a pull request's head, Claude Code's /code-review high and Matt's code-review together, and records the reviewed head and its fixes for the merge gate with whichever Python name the PC has."
+decided = "#65, #126, #148, #252, #334, #342, #512"
 
 [feature.skill-pre-merge-review-round-cap]
 name = "Pre-merge review round cap"

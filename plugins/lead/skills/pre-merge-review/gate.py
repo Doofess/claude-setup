@@ -1,4 +1,4 @@
-"""Gate for the pre-merge-review skill. Stdlib only: the hook runs it as `python -I -S gate.py check`.
+"""Gate for the pre-merge-review skill. Stdlib only: the hook runs `gate.py check` with Python's `-I -S`.
 
 check   PreToolUse hook (Bash, PowerShell and Monitor). Refuses a merge unless the PR's current head has a review record
         and the merge pins that head, and refuses `git push` while the branch's open PR has auto-merge on. A merge is

@@ -20,7 +20,8 @@ as reviewed or as fixes of a reviewed head, and a `git push` to a PR whose auto-
 Name the PR by its URL: a bare number resolves against the session's own repository, which may be another one.
 Every command below that fetches, tracks, pulls or pushes the PR's branch is for a same-repository PR
 (`isCrossRepository` false); on a fork's PR `origin` is the base repository, so ask the user instead. Once a record
-comment on the PR holds its review, go to step 7, any later commits through step 8.
+comment on the PR holds its review, go to step 7, any later commits through step 8. Where the PC has no `python`, run
+its commands below with `python3`.
 
 1. **Auto-merge off.** Check it even on a PR you just opened:
    `gh pr view <PR url> --json url,autoMergeRequest,headRefOid,headRefName,isCrossRepository,baseRefName,body`. If
