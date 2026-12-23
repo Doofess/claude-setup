@@ -181,7 +181,7 @@ The name a lead session gets when it starts, `<project>-lead-<name>` in lowercas
 _Avoid_: session name, tab name
 
 **Machine-wide lock**:
-The one lock that a merge to main, an install, a live-check capture and a whole test run each take, so that no two of them overlap: one for the PC on Windows, one for each user on macOS and Linux.
+The one lock that a merge to main, an install, a live-check capture and a whole test run each take, so that no two of them overlap: one for each user.
 _Avoid_: merge lock, install lock, global lock
 
 **Lead launcher**:
