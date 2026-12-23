@@ -4,7 +4,7 @@ What this PC adds to each step of [SKILL.md](SKILL.md), or has in place of it. R
 tool. `~/.claude/claude-setup.json` is expected to be missing on this PC: never report that as a fault.
 
 ## Step 4, Prove
-The matrix runs the clone's `install.ps1 -Check -Json` in every shell. For any FAIL run
+The matrix runs the clone's `install.ps1 -Check -Json` in each shell it compares. For any FAIL run
 `pwsh -NoProfile -File "<repo>\install.ps1" -Check -Json` once, in place of `install.py`: it gives each row's `expected` and
 `actual`, and no `repair`.
 
