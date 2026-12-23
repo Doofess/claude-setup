@@ -329,8 +329,8 @@ name = "Suite runner"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "tests/run.py runs the Python suite across a pool of worker processes sized to leave the PC usable, in a temp folder of its own, a whole run under the machine-wide lock, and with four workers in CI on Ubuntu, macOS and Windows, where the tests of install.ps1 skip off Windows."
-decided = "#91, #104, #281, #282, #345, #449, #461, #476, #487, #506, #507, #517"
+does = "tests/run.py runs the Python suite across a pool of worker processes sized to leave the PC usable, in a temp folder of its own, a whole run under the machine-wide lock and one lock per user of its own, and with four workers in CI on Ubuntu, macOS and Windows, where the tests that need Windows, install.ps1's among them, skip elsewhere."
+decided = "#91, #104, #281, #282, #345, #449, #461, #476, #487, #506, #507, #517, #518"
 
 [feature.superpowers-era]
 name = "Superpowers-era workflow"

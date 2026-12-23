@@ -10,12 +10,12 @@ and exit code at the end, its counts line followed by a line naming each test th
 
 A run without -p or --list is a whole run: before it finds the tests it takes the lead plugin's machine-wide lock,
 where the installed lead plugin has its lock command (RUN_PY_MACHINE_LOCK_SCRIPT names another copy), then this PC's
-whole-run lock, a file in the temp folder (RUN_PY_LOCK names another), and while another holds either, it waits,
-saying so each minute.
+whole-run lock, one for each user: a file in the temp folder on Windows, in the home folder on macOS and Linux
+(RUN_PY_LOCK names another). While another run holds either, it waits, saying so each minute.
 
-Every run keeps its temp files in a run folder of its own under %TEMP%\\claude\\claude-setup-tests (RUN_PY_TEMP names
-another parent), each worker in a folder of its own there, names it in RUN_PY_RUN_FOLDER for the files its tests share,
-and removes it when it ends, red or green; it first removes
+Every run keeps its temp files in a run folder of its own under %TEMP%\\claude\\claude-setup-tests, on macOS and Linux
+claude-setup-tests-<uid> in the temp folder (RUN_PY_TEMP names another parent), each worker in a folder of its own there,
+names it in RUN_PY_RUN_FOLDER for the files its tests share, and removes it when it ends, red or green; it first removes
 the run folders there that killed runs left, once a day old.
 """
 import argparse
@@ -62,7 +62,11 @@ RETRIES = 3
 PROGRESS = 15
 # Why one whole run at a time on a PC: four or five agents' whole runs at once failed timing tests that passed alone
 # (#282, wiki SIM 0031). An OS file lock, so a holder that crashes or is ended frees it; the file itself stays.
-LOCK = os.path.join(tempfile.gettempdir(), "claude-setup-run-py.lock")
+# Why the home folder on macOS and Linux: /tmp is every user's, so one's lock file there shuts out the next, and two
+# sessions of one user may have different TMPDIRs (#518, as the machine-wide lock since #520). On Windows, where each
+# user has a temp folder, the place never moves: a checkout with an older copy of this file and this one must meet.
+LOCK = (os.path.join(tempfile.gettempdir(), "claude-setup-run-py.lock") if sys.platform == "win32" else
+        os.path.join(os.path.expanduser("~"), ".claude-setup-run-py.lock"))
 # The holder's pid and folder sit before the locked byte, where a waiting run can read them.
 HOLDER = 1024
 HELD = "RUN_PY_LOCK_HELD"  # the lock a run's ancestor holds
@@ -78,7 +82,10 @@ MACHINE_LOCK_SCRIPT = os.path.join(os.path.expanduser("~"), ".claude", "claude-s
 # Claude Code's own temp folder, which that PC's Defender skips; under the temp folder it is the same profile-relative
 # path on every PC, and outside every checkout, as the git guard's tests need their temp folders. RUN_PY_TEMP names
 # another; a run exports the one it uses, so a run nested in it uses that one too.
-TEMP_PARENT = os.path.join(tempfile.gettempdir(), "claude", "claude-setup-tests")
+# Why the user's id in its name on macOS and Linux: in /tmp, which every user shares, the first user's folder would take
+# no run folder of the next one's (#518).
+TEMP_PARENT = (os.path.join(tempfile.gettempdir(), "claude", "claude-setup-tests") if sys.platform == "win32" else
+               os.path.join(tempfile.gettempdir(), "claude-setup-tests-%d" % os.getuid()))
 TEMP_VARS = ("TEMP", "TMP", "TMPDIR")  # Windows reads TMP then TEMP, Python and POSIX tools TMPDIR first
 # The only folders a sweep removes: mkdtemp's names with the "run-" prefix. Why: RUN_PY_TEMP can name any parent, so a
 # sweep must never delete a folder another tool made there.
@@ -333,8 +340,8 @@ def run_temp():
                 raise RuntimeError("run.py: another process holds this run folder's lock, %s, so the run stops"
                                    % os.path.join(folder, RUN_LOCK))
             before = tempfile.tempdir
-            # Why RUN_PY_LOCK too: a run nested in this one would find its default lock in its temp folder, a worker's,
-            # so it would neither see that its ancestor holds the PC's lock nor wait on another holder of it.
+            # Why RUN_PY_LOCK too: on Windows a run nested in this one would find its default lock in its temp folder, a
+            # worker's, so it would neither see that its ancestor holds the PC's lock nor wait on another holder of it.
             # Why RUN_PY_RUN_FOLDER: each worker's temp folder is its own, so a file a run's tests share across workers
             # (the capture tests' compiled window, #506) goes in the folder this names.
             values = dict.fromkeys(TEMP_VARS, folder)

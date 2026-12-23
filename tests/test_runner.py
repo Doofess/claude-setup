@@ -473,14 +473,66 @@ class RunnerTest(unittest.TestCase):
             self.fail("the nested run waited on its parent's lock")
         self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
 
-    def test_a_whole_run_nested_in_a_one_file_run_waits_on_the_pcs_lock_in_the_callers_temp_folder(self):
-        # #476: the default lock sits in the temp folder, and a worker's temp folder is its own, so a whole run started
-        # by a test would have taken a lock of its own and waited on no other whole run. The caller's TEMP is the test's,
-        # so the default lock is too.
-        temp = os.path.join(self.folder, "caller temp")
-        os.mkdir(temp)
-        env = {k: v for k, v in self.env.items() if k != "RUN_PY_LOCK"}
-        env.update(TEMP=temp, TMP=temp, TMPDIR=temp)
+    def person(self, home, temp):
+        """The environment of a session whose home and temp folders are these two, made in the test's folder, and whose
+        runs keep their files in their default places (#518), so no test takes this PC's lock."""
+        env = {k: v for k, v in self.env.items() if k not in ("RUN_PY_LOCK", "RUN_PY_LOCK_HELD", "RUN_PY_TEMP")}
+        home, temp = os.path.join(self.folder, home), os.path.join(self.folder, temp)
+        for folder in (home, temp):
+            os.makedirs(folder, exist_ok=True)
+        env.update(HOME=home, USERPROFILE=home, TEMP=temp, TMP=temp, TMPDIR=temp)
+        return env
+
+    def left_by_a_green_run(self, env, top):
+        """What is in the folder top once a whole run with env and its default places has ended green."""
+        inner = os.path.join(self.folder, "inner")
+        write(inner, "test_green.py", FIXTURE["test_green.py"])
+        p = subprocess.run([sys.executable, RUNNER, "-s", inner, *FEW], cwd=ROOT, env=env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
+        return sorted(os.path.relpath(os.path.join(at, name), top) for at, dirs, files in os.walk(top)
+                      for name in dirs + files)
+
+    @unittest.skipIf(sys.platform == "win32", "on Windows each user has a temp folder of their own")
+    def test_a_whole_run_leaves_nothing_in_a_shared_temp_folder_that_a_second_users_run_would_use(self):
+        # #518: /tmp is every user's, so a second user's run met the first user's lock file and run folders and failed.
+        env = self.person("home", "shared temp")
+        self.assertEqual(self.left_by_a_green_run(env, env["TMPDIR"]), ["claude-setup-tests-%d" % os.getuid()])
+        locks = [name for name in os.listdir(env["HOME"]) if name.endswith(".lock")]
+        self.assertEqual(len(locks), 1, locks)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(env["HOME"], locks[0])).st_mode), 0o600)
+
+    @unittest.skipIf(sys.platform == "win32", "on Windows the whole-run lock's place is the temp folder, one per user")
+    def test_two_whole_runs_of_one_user_with_different_temp_folders_wait_for_each_other(self):
+        # #518, as #520 for the machine-wide lock: macOS and some shells set TMPDIR, so two sessions' may differ.
+        holder, _, go = self.hold_the_lock(self.person("home", "temp one"))
+        inner = os.path.join(self.folder, "inner")
+        write(inner, "test_green.py", FIXTURE["test_green.py"])
+        p = subprocess.Popen([sys.executable, RUNNER, "-s", inner, *FEW], cwd=ROOT, env=self.person("home", "temp two"),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            said = p.stderr.readline()
+            open(go, "w").close()
+            _, err = p.communicate(timeout=120)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+        self.assertIn("waiting", said)
+        self.assertIn("pid %d" % holder.pid, said)
+        self.assertEqual(summary(err), ("2", "OK"), said + err)
+
+    @unittest.skipUnless(sys.platform == "win32", "the runner's places on Windows")
+    def test_on_windows_the_lock_and_the_run_folders_stay_in_the_temp_folder(self):
+        # A checkout with an older copy of the runner and this one meet only while the places never move (#518).
+        env = self.person("home", "temp")
+        self.assertEqual(self.left_by_a_green_run(env, env["TEMP"]),
+                         ["claude", "claude-setup-run-py.lock", os.path.join("claude", "claude-setup-tests")])
+        self.assertEqual(os.listdir(env["USERPROFILE"]), [])
+
+    def test_a_whole_run_nested_in_a_one_file_run_waits_on_the_callers_default_lock(self):
+        # #476: on Windows the default lock sits in the temp folder, and a worker's temp folder is its own, so a whole run
+        # started by a test would have taken a lock of its own and waited on no other whole run.
+        env = self.person("home", "caller temp")
         holder, _, go = self.hold_the_lock(env)
         inner = os.path.join(self.folder, "inner")
         write(inner, "test_green.py", FIXTURE["test_green.py"])

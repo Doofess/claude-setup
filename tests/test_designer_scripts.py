@@ -338,6 +338,7 @@ class PhotoshopRefusalTest(WrapperCase):
         self.assertEqual(r.returncode, REFUSED, r.stderr)
         self.assertIn("refused", r.stderr)
 
+    @unittest.skipUnless(os.name == "nt", "needs Windows' 8.3 short names")
     def test_an_output_naming_its_source_in_another_form_is_refused(self):
         # #204 review: an 8.3 short form and its long form name one file. Written with its fix and never run red: past
         # a missing refusal, the wrapper starts Photoshop.

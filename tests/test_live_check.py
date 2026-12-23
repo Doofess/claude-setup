@@ -174,7 +174,10 @@ def quiet_form():
 
 
 CHECK = load(CHECK_EDIT, "check_edit") if os.path.isfile(CHECK_EDIT) else None
-HAS_PS = bool(shutil.which("powershell.exe"))
+# Why Windows alone: WSL puts Windows' folders on PATH, so its Linux Python finds powershell.exe too, and would open the
+# capture tests' windows (#518).
+HAS_PS = os.name == "nt" and bool(shutil.which("powershell.exe"))
+NEEDS_PS = "needs Windows, with powershell.exe: a demo and its window live in Windows Terminal"
 
 
 LIVE_CHECK = os.path.join(ROOT, ".claude", "plugin", "skills", "live-check")  # setup:live-check (#296)
@@ -185,7 +188,7 @@ LEAD_NAME = "claude-setup-lead-353"  # a lead session's name, <project>-lead-<na
 HEX = "0123456789abcdef0123456789abcdef"
 
 
-@unittest.skipUnless(HAS_PS, "needs powershell.exe")
+@unittest.skipUnless(HAS_PS, NEEDS_PS)
 class StopDemoScriptTest(unittest.TestCase):
     """stop-demo.ps1 stops one kept demo: the claude.exe whose command line carries its literal token. The fake demos
     here are cmd.exe copies named claude.exe, waiting on stdin, each with a fresh token, so nothing else can match."""
@@ -327,7 +330,7 @@ class StopDemoScriptTest(unittest.TestCase):
             self.assertNotRegex(f.read(), r"(?i)stop-process|\.kill\(")  # one implementation: the stop is the script's
 
 
-@unittest.skipUnless(HAS_PS, "needs powershell.exe")
+@unittest.skipUnless(HAS_PS, NEEDS_PS)
 class CaptureScriptTest(unittest.TestCase):
     """capture.ps1 end to end without a real demo: a stand-in Start-Process opens a small off-screen window titled as
     the demo's would be (no claude.exe, so the demo has already exited), and Start-Sleep's waits in seconds return at
@@ -2349,6 +2352,7 @@ with open(log, "w") as f:
 """
 
 
+@unittest.skipUnless(os.name == "nt", "needs a Windows console, which type_prompt.py types into")
 class TypePromptScriptTest(unittest.TestCase):
     """type_prompt.py, which capture.ps1 runs for -Then, writes key records into the console of the process it names.
     Here that process is a stand-in demo in a hidden console of its own, which notes the records it reads."""
@@ -2478,6 +2482,11 @@ EMPTY_SCRATCH = os.path.join(LIVE_CHECK, "empty_scratch.py")
 SCRATCH = "C:\\dev\\livecheck-scratch"  # the standing folder whose lead folders the script empties; no test runs on it
 
 
+# Why the refusals run everywhere all the same: off Windows the script refuses every path, and must delete nothing (#518).
+empties_on_windows = unittest.skipUnless(
+    os.name == "nt", "needs Windows paths: empty_scratch.py empties only the live check's C:\\dev\\livecheck-scratch")
+
+
 class EmptyScratchScriptTest(unittest.TestCase):
     """#224 (SIM 0035), #375 (spec #361): empty_scratch.py empties one lead's folder in the standing scratch folder,
     C:\\dev\\livecheck-scratch\\<lead name>, and refuses any other path. Every case runs against a fixture in a fresh temp
@@ -2531,6 +2540,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
             self.assertIn(self.root.replace("\\", "/") + "/<lead name>", out)  # the usage's own spelling
             self.assertNotIn(SCRATCH, out)
 
+    @empties_on_windows
     def test_remove_takes_a_leads_folder_away_and_keeps_every_other(self):
         # PR #386 review item 4 (spec #361, Recovery): a dead lead's scratch folder goes, not just its contents.
         for given in (self.fixture, self.fixture.replace("\\", "/")):
@@ -2559,6 +2569,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertTrue(all(os.path.isfile(f) for f in self.files + self.others))
 
+    @empties_on_windows
     def test_a_leads_folder_is_emptied_and_every_other_folder_kept(self):
         # #375: one lead's check never wipes another's, nor what sits beside the lead folders.
         for given in (self.fixture, self.fixture.replace("\\", "/"), self.root.upper() + "\\" + LEAD_NAME):
@@ -2569,12 +2580,14 @@ class EmptyScratchScriptTest(unittest.TestCase):
             self.assertTrue(all(os.path.isfile(f) for f in self.others), given)
             self.assertIn(self.fixture, out)
 
+    @empties_on_windows
     def test_a_leads_first_check_makes_its_folder_and_the_root(self):
         shutil.rmtree(self.root)
         code, out = self.empty_redirected(self.fixture)
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.fixture), [])
 
+    @empties_on_windows
     def test_a_read_only_file_is_emptied_too(self):
         # PR #225 review round 1 item 1: rmtree stopped at a read-only file (a copied clone's .git objects, WinError 5),
         # blamed a running demo and left the folder half emptied.
@@ -2584,6 +2597,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.fixture), [])
 
+    @empties_on_windows
     def test_a_read_only_link_is_never_made_writable_through(self):
         # PR #225 review round 5 item 1: os.chmod follows a link, so the retry would clear the read-only bit on a
         # target outside the folder. A file symlink needs elevation on this PC (WinError 1314), so a mocked islink
@@ -2624,6 +2638,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertIn("could not empty ", out)  # PR #386 fix round: --remove's verb had turned it into "emptie"
         self.assertTrue(all(os.path.isfile(f) for f in self.files + self.others))
 
+    @empties_on_windows
     def test_a_folder_still_pending_delete_is_made_on_a_retry(self):
         # #226 item 6: a folder just deleted can stay pending-delete while an indexer holds a handle (access denied).
         fails = [PermissionError(13, "Access is denied")] * 2
@@ -2636,6 +2651,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.fixture), [])
 
+    @empties_on_windows
     def test_a_delete_still_pending_is_retried(self):
         # PR #230 review 2: the same race hits rmtree: WinError 145 (not empty) while a file inside is pending delete.
         fails = [OSError(41, "The directory is not empty", SCRATCH, 145)]
