@@ -1,7 +1,7 @@
 # A Windows PC whose installer in charge is install.ps1
 
 What this PC adds to each step of [SKILL.md](SKILL.md), or has in place of it. Run each command here with the PowerShell
-tool. What it reads as is right: `~/.claude/claude-setup.json` is missing, and no row here names it.
+tool. `~/.claude/claude-setup.json` is expected to be missing on this PC: never report that as a fault.
 
 ## Step 4, Prove
 The matrix runs the clone's `install.ps1 -Check -Json` in every shell. For any FAIL run

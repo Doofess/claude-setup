@@ -6535,7 +6535,9 @@ class SetupCheckStaticTest(unittest.TestCase):
         text = read(*SETUP_CHECK)
         self.assertRegex(text, r"\A---\n(?:.*\n)*?name: setup-check\n(?:.*\n)*?---\n")
         for word in ("shell_matrix.py", "install.ps1", "claude-setup-state.json",   # no launcher since #338
-                     "claude-setup.json", "](install-ps1.md)"):   # #538: which installer is in charge, and its file
+                     "claude-setup.json",   # #538: which installer is in charge
+                     # Its file by a full path: the machine checker preloads the skill's text, not its folder.
+                     "`<repo>/%s`" % "/".join(SETUP_CHECK_PS1)):
             self.assertIn(word, text)
         self.assertLess(len(text.splitlines()), 90)
 

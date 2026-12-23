@@ -1216,8 +1216,9 @@ class VerifierGitGuardJobsTest(GuardCase):
             self.allowed(command, tool=tool)
 
     def test_the_machine_checker_can_run_every_command_setup_check_gives_it(self):
-        # SIM 0007 attempt 12 (#538): the skill named a command the checker's own guard refused. Each command here is read
-        # from the skill, so a new one is tried too; what the guard refuses is what the skill leaves to the user.
+        # SIM 0007 attempt 12 (#538): the skill had the checker read `git config user.name` and `user.email`, and the guard
+        # refused the two in one call. Each command here is read from the skill as written, so a new one is tried too;
+        # what the guard refuses is what the skill leaves to the user.
         folder = os.path.join(ROOT, ".claude", "plugin", "skills", "setup-check")
         commands = set()
         for name in sorted(os.listdir(folder)):

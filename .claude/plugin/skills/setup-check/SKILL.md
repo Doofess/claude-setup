@@ -17,9 +17,10 @@ that installer. Never edit the repo's files here: the installer repairs the mach
    the key is missing, ask the user for the clone path (the installer records it on its next run). In charge is:
    - `install.py`, where `~/.claude/claude-setup.json` exists, and on every PC that is not Windows. The steps below are
      written for it.
-   - `install.ps1`, on a Windows PC without that file, which is no fault there. Read [install-ps1.md](install-ps1.md) now: it
-     holds that PC's commands and rows for steps 4 to 8. Leave `install.py` alone: a run of it moves the PC over, which
-     is the user's decision, and its check fails for the missing file alone.
+   - `install.ps1`, on a Windows PC without that file, which is no fault there. Read
+     `<repo>/.claude/plugin/skills/setup-check/install-ps1.md` now: it holds that PC's commands and rows for steps 4 to 8.
+     Leave `install.py` alone: a run of it moves the PC over, which is the user's decision, and its check fails for the
+     missing file alone.
 2. **Check it is the main checkout.** Both must hold, else stop and ask for the main clone:
    - `git -C "<repo>" rev-parse --git-dir` prints the same as `git -C "<repo>" rev-parse --git-common-dir`
    - `git -C "<repo>" branch --show-current` prints `main`
@@ -33,7 +34,8 @@ that installer. Never edit the repo's files here: the installer repairs the mach
    difference under it: quote those lines. A column that reads `missing` is a shell this PC lacks, which is no difference.
 
    The table holds statuses alone. For any FAIL, run `python "<repo>/install.py" --check --json` once: it gives each row's
-   `expected` and `actual`, and a failing one's `repair`.
+   `expected` and `actual`, and a failing one's `repair`. A difference no row explains (a shell's error, another `claude` or
+   `python` in one shell) has no repair here: report it as the matrix words it.
 5. **Repair.** Where a failing row's `repair` is to run `install.py`, run `python "<repo>/install.py"`, with the same
    timeout. One run repairs every such row but `Per-PC config`, which is step 6's. On Windows, where a tool's row reads
    `not found`, first tell the user that Windows may ask for their permission. Then run step 4 again. If it still fails
