@@ -10,7 +10,10 @@
     "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"
   },
   "autoCompactWindow": 300000,
-  "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": 400000 } },
+  "modelSettings": {
+    "opus": { "effortLevel": "high", "autoCompactWindow": 400000 },
+    "claude-opus-5-5": { "effortLevel": "high", "autoCompactWindow": 400000 }
+  },
   "feedbackDrafts": "off",
   "autoUpdatesChannel": "latest",
   "skipDangerousModePermissionPrompt": true,

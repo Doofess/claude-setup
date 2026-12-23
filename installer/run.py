@@ -139,7 +139,7 @@ class Run:
         """Put new into the config's or the state's values, and the file where that changes them."""
         wanted = {**file.values, **new}
         if wanted != file.values:
-            self._put(file.path, jsonfile.text(wanted).encode("utf-8"))
+            self._put(file.path, jsonfile.data(wanted))
             file.values = wanted
 
     def write(self, path, data):

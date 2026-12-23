@@ -55,6 +55,8 @@ def refusal(run, found, argv, ask):
         return why
     try:
         run.read()  # before the questions: a run stopped by a file after them would lose what was typed
+        for part in found:
+            part.read(run)
         argv += config.settle(run, found, ask)
     except Unreadable as error:
         return "%s: this installer needs what it says, so put it right or move it away, then run this again" % error

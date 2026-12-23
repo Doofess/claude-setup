@@ -7602,13 +7602,15 @@ class NewPcBase(ScratchFunctionsBase):
             "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 300000},
             "claude-sonnet-5-5": {"effortLevel": "medium", "autoCompactWindow": 500000}}})
         self.assertEqual(merged["modelSettings"], {
+            "opus": {"effortLevel": "high", "autoCompactWindow": 400000},
             "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 400000},
             "claude-sonnet-5-5": {"effortLevel": "medium", "autoCompactWindow": 500000}})
         self.assertEqual(merged["autoCompactWindow"], 300000)
 
     def test_a_pc_without_model_settings_gets_the_templates_and_a_second_merge_changes_nothing(self):
         once = self.merge({"theme": "x"})
-        self.assertEqual(once["modelSettings"], {"claude-opus-5-5": {"autoCompactWindow": 400000}})
+        opus = {"effortLevel": "high", "autoCompactWindow": 400000}
+        self.assertEqual(once["modelSettings"], {"opus": opus, "claude-opus-5-5": opus})
         self.assertEqual(self.merge(once), once)
         twice = self.merge({"modelSettings": {"claude-opus-5-5": {"effortLevel": "low"}}})
         self.assertEqual(self.merge(twice), twice)
@@ -7618,9 +7620,8 @@ class NewPcBase(ScratchFunctionsBase):
               "Get-AutoCompactRow")
 
     def template_for(self, model):
-        """A scratch template whose modelSettings gives only `model` the window 400000; None is the repo's template."""
-        if model is None:
-            return os.path.join(ROOT, "settings.json")
+        """A scratch template whose modelSettings gives only `model`, Opus 5.5 where None, the window 400000."""
+        model = model or "claude-opus-5-5"
         return self.scratch("settings.json", json.dumps({"modelSettings": {model: {"autoCompactWindow": 400000}}}))
 
     def window_rows(self, cases, model=None):
@@ -7644,6 +7645,19 @@ class NewPcBase(ScratchFunctionsBase):
     def test_the_window_row_reads_opus_window_from_its_model_settings(self):
         r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-opus-5-5": {"effortLevel": "xhigh", "autoCompactWindow": 400000}}})
         self.assertEqual(r, {"Expected": "claude-opus-5-5: 400000", "Actual": "claude-opus-5-5: 400000 (modelSettings)", "Ok": True})
+
+    def test_the_window_row_reads_the_repos_template_whose_opus_entry_is_keyed_by_the_alias(self):
+        # #524: the template's entry for whichever Opus runs is keyed opus. Known limit, as the row reads the template's
+        # own keys: a PC's own window for one exact Opus, which wins where that one runs, passes (install.py names it).
+        repos = json.loads(read("settings.json"))["modelSettings"]
+        own = dict(repos, **{"claude-opus-5-6": {"effortLevel": "high", "autoCompactWindow": 200000}})
+        rows = self.run_fn(self.WINDOW, "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                           "@(foreach ($s in $in.settings) { Get-AutoCompactRow $s $tpl '' })",
+                           settings=[{"modelSettings": m} for m in (repos, own, {"claude-opus-5-5": repos["claude-opus-5-5"]})],
+                           template=os.path.join(ROOT, "settings.json"))
+        both = "opus: 400000 (modelSettings); claude-opus-5-5: 400000 (modelSettings)"
+        self.assertEqual([(r["Actual"], r["Ok"]) for r in rows], [
+            (both, True), (both, True), ("opus: auto (unset); claude-opus-5-5: 400000 (modelSettings)", False)])
 
     def test_the_window_row_falls_back_to_the_top_level_then_auto(self):
         r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 1000000}}})
