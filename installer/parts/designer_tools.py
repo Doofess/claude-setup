@@ -85,13 +85,21 @@ class Playwright:
         return "playwright in %s, and its Chromium" % run.show(designer.tools())
 
     def loaded(self):
-        """This Playwright's version and the file of the Chromium it starts, there or not; None where it does not load."""
+        """This Playwright's version, the file of its Chromium, and which of the paths that needs are missing; None where it
+        does not load. Why not that file alone: the capture script shows no window, and Playwright has a second Chromium
+        for that, which only its own install command names."""
         done = commands.run("node", "-e", "const folder = process.argv[1]; console.log(require(folder + '/package.json')"
                             ".version); console.log(require(folder).chromium.executablePath())", self.folder, timeout=60)
-        if done.returncode:
+        plan = commands.run("node", *self.chromium_command(), "--dry-run", timeout=60)
+        if done.returncode or plan.returncode:
             return None
         version, chromium = done.stdout.decode("utf-8").splitlines()
-        return version, Path(chromium)
+        needed = [chromium, *re.findall(r"^ +Install location: +(.+?)\r*$", plan.stdout.decode("utf-8"), re.MULTILINE)]
+        return version, chromium, [path for path in needed if not Path(path).exists()]
+
+    def chromium_command(self):
+        """Playwright's own command, as npx would run it: npx fetches another Playwright where it finds none here."""
+        return self.folder / "cli.js", "install", "chromium"
 
     def look(self, run):
         if not shutil.which("node"):
@@ -102,9 +110,9 @@ class Playwright:
         loaded = self.loaded()
         if not loaded:
             return False, "there, and does not load", repair
-        version, chromium = loaded
-        if not chromium.is_file():
-            return False, version + ", no Chromium", ""
+        version, chromium, missing = loaded
+        if missing:
+            return False, "%s, no Chromium: %s is missing" % (version, missing[0]), ""
         return True, "%s, with %s" % (version, chromium), ""
 
     def install(self, run):
@@ -119,13 +127,14 @@ class Playwright:
             if done.returncode:
                 return "npm install playwright ended with exit code %d" % done.returncode
             loaded = self.loaded()
-        if not loaded or loaded[1].is_file():
+        if not loaded or not loaded[2]:
             return "npm installed Playwright"
         report.line("downloading Playwright's Chromium")
-        # Its own command, as npx would run: npx fetches another Playwright where it finds none here.
-        done = commands.run("node", self.folder / "cli.js", "install", "chromium", cwd=designer.tools(), live=True,
-                            timeout=tools.HOUR)
-        return "playwright install chromium ended with exit code %d" % done.returncode
+        done = commands.run("node", *self.chromium_command(), cwd=designer.tools(), live=True, timeout=tools.HOUR)
+        said = "playwright install chromium ended with exit code %d" % done.returncode
+        if done.returncode:  # one of its downloads may have failed with the others there
+            raise commands.CommandFailed(said)
+        return said
 
 
 # What no name on PATH finds.

@@ -51,13 +51,19 @@ import os, pathlib
 playwright = pathlib.Path(args[2]) if args[0] == "-e" else pathlib.Path(args[0]).parent
 if not all((playwright.with_name(name) / "package.json").exists() for name in ("playwright", "playwright-core")):
     sys.exit("Error: Cannot find module")
-chromium = pathlib.Path(os.environ["LOCALAPPDATA"], "ms-playwright/chromium-1255/chrome-win64/chrome.exe")
+browsers = pathlib.Path(os.environ["LOCALAPPDATA"], "ms-playwright")
+chromium, headless = browsers / "chromium-1255/chrome-win64/chrome.exe", browsers / "chromium_headless_shell-1255"
 if args[0] == "-e":
     print("1.65.2")
     print(chromium)
+elif args[1:] == ["install", "chromium", "--dry-run"]:
+    for name, folder in (("Chrome for Testing", chromium.parents[1]), ("Chrome Headless Shell", headless)):
+        print("%s 151.0 (playwright chromium v1255)\\n  Install location:    %s\\n  Download url:        https://x\\n" % (
+            name, folder))
 elif args[1:] == ["install", "chromium"] and pathlib.Path(args[0]).name == "cli.js":
     chromium.parent.mkdir(parents=True, exist_ok=True)
     chromium.write_text("a browser")
+    headless.mkdir(exist_ok=True)
 else:
     sys.exit("the scratch PC's node knows no " + " ".join(args))
 """
@@ -98,6 +104,10 @@ def chromium(pc):
     return pc.home / "AppData/Local/ms-playwright/chromium-1255/chrome-win64/chrome.exe"
 
 
+def headless(pc):
+    return pc.home / "AppData/Local/ms-playwright/chromium_headless_shell-1255"
+
+
 def prepare(pc):
     pc.choose(designer=True)
     pc.env["ProgramFiles"] = str(pc.home / "Program Files")
@@ -113,3 +123,4 @@ def prepare(pc):
     for package in ("playwright", "playwright-core"):
         pc.put("AppData/Local/designer-tools/node_modules/%s/package.json" % package, '{"version": "1.65.2"}')
     pc.put(chromium(pc).relative_to(pc.home).as_posix(), "a browser")
+    headless(pc).mkdir()

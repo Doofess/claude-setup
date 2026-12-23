@@ -1,5 +1,5 @@
 """The programs the setup needs on a PC, each from the system's own package manager: winget, Homebrew, or apt on Ubuntu
-and Debian, and from its vendor where that has none. A part lists its own as Tools, calls install() and rows() with them,
+and Debian, and from npm or its vendor where that has none. A part lists its own as Tools, calls install() and rows() with them,
 and what runs after it finds them by name on PATH. One that is there already is left alone, whatever its version."""
 import hashlib
 import io

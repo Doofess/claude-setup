@@ -201,7 +201,7 @@ class PlaywrightTest(ToolsBase):
 
     def browsers(self):
         """The calls that download a browser, each without the path of Playwright's own command."""
-        return [call[1:] for call in self.pc.calls("node") if call[0] != "-e"]
+        return [call[1:] for call in self.pc.calls("node") if call[0] != "-e" and call[-1] != "--dry-run"]
 
     def test_a_missing_one_goes_in_the_designers_folder_with_its_browser(self):
         shutil.rmtree(self.folder)
@@ -227,6 +227,22 @@ class PlaywrightTest(ToolsBase):
         self.assertEqual((self.folder / "package.json").read_text(), '{"name": "mine"}')
         self.assertRow("Playwright", "ok")
 
+    def test_a_browser_without_the_one_that_shows_no_window_is_not_whole(self):
+        # The capture script starts that one, and Playwright names the other's file alone.
+        shutil.rmtree(share.headless(self.pc))
+        self.assertRow("Playwright", "FAIL", "no Chromium")
+        self.installed()
+        self.assertEqual((self.pc.calls("npm"), self.browsers()), ([], [["install", "chromium"]]))
+        self.assertRow("Playwright", "ok")
+
+    def test_a_download_that_ends_badly_is_no_success_whatever_is_there(self):
+        self.chromium.unlink()
+        cli = str(self.folder / "node_modules/playwright/cli.js")
+        self.pc.answer("node", [cli, "install", "chromium"], share.NODE + "sys.exit(1 if len(args) == 3 else 0)\n")
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertIn("  - Designer tools: Playwright: playwright install chromium ended with exit code 1\n", ran.out)
+
     def test_one_npm_left_half_there_is_installed_again(self):
         shutil.rmtree(self.folder / "node_modules/playwright-core")
         self.assertRow("Playwright", "FAIL", "does not load")
@@ -237,12 +253,11 @@ class PlaywrightTest(ToolsBase):
     def test_a_failed_download_is_reported_and_the_next_run_repairs_it(self):
         self.chromium.unlink()
         cli = str(self.folder / "node_modules/playwright/cli.js")
-        self.pc.answer("node", [cli], "sys.exit(1)")
+        self.pc.answer("node", [cli, "install", "chromium"], "if len(args) == 3:\n    sys.exit(1)\n" + share.NODE)
         ran = self.pc.install()
         self.assertEqual(ran.code, 1, ran)
-        self.assertIn("  - Designer tools: Playwright: playwright install chromium ended with exit code 1, and the check "
-                      "says: 1.65.2, no Chromium\n", ran.out)
-        self.pc.answer("node", [cli], share.NODE)
+        self.assertIn("  - Designer tools: Playwright: playwright install chromium ended with exit code 1\n", ran.out)
+        self.pc.answer("node", [cli, "install", "chromium"], share.NODE)
         self.installed()
 
     def test_without_node_the_row_says_how_to_get_it(self):
