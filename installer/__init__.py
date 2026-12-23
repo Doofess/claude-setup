@@ -1,0 +1,7 @@
+"""The installer behind install.py (spec #512): standard library only, Python 3.11 or later, one module per concern.
+
+What it installs is in parts/, one module each, which cli.py finds by itself; part.py says what a part can have. The
+rest is what every part shares: cli.py (the order of a run), run.py (what a part gets in hand), checkout.py (this clone
+and its commit's files), state.py (what the setup wrote on this PC), report.py (the output and the table) and
+commands.py (the programs it calls).
+"""
