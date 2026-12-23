@@ -1,6 +1,6 @@
 """usage: python (or python3) -I -S <lead plugin>/scripts/machine_lock.py <command> [<argument>...]
 
-Runs the command under this PC's machine-wide lock (on macOS and Linux, one for each user), its input and output
+Runs the command under this PC's machine-wide lock (one for each user), its input and output
 straight through, and exits with its exit code, or 127 when it cannot start; a command name is found on PATH as a shell
 finds it. A merge to main, an install and a Terminal settings edit each run under it (spec #361), so while one runs the
 next waits its turn, saying on stderr which command holds the lock, then again each minute. A caller that waits gives
