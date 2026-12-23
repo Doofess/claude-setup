@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -110,15 +111,17 @@ class CloneTest(WikiTest):
         self.assertEqual(self.pc.install().code, 0)  # the same one, by its other address
         self.assertRow("ok", "clean")
 
-    def test_a_wiki_that_cannot_be_reached_fails_and_names_the_sign_in(self):
+    def test_a_wiki_that_cannot_be_reached_fails_and_names_what_is_missing(self):
         self.pc.install()
         share.github(self.pc).rename(self.pc.folder / "gone")
         row = self.assertLeftAlone("FAIL", "unreachable")
-        self.assertIn("gh auth login", row["repair"])
+        self.assertRegex(row["repair"], r"^git cannot read .* as someone, the GitHub CLI's account \(.*\): ")
         self.assertNotIn("\n", row["actual"])  # git says it in several lines, and a row is one
         for command in self.pc.bin.glob("gh*"):
             command.unlink()
-        self.assertIn("gh not found on PATH", self.assertLeftAlone("FAIL", "unreachable")["actual"])
+        row = self.assertLeftAlone("FAIL", "unreachable")
+        self.assertIn("gh not found on PATH", row["actual"])
+        self.assertRegex(row["repair"], "^sign in with gh auth login ")  # once its own row has put it there
 
     def test_a_clone_git_cannot_read_fails_its_own_rows_and_hides_no_other(self):
         self.pc.install()
@@ -335,6 +338,57 @@ class SignInTest(WikiTest):
         self.assertEqual(self.pc.install().code, 0)
         self.assertEqual([self.pc.row(name)["status"] for name in names], ["ok"] * 3)
 
+    def repairs(self):
+        """The repair of each of the three rows in one check, "" for one that does not fail."""
+        rows = {row["name"]: row for row in self.pc.checked()["rows"]}
+        return [rows[name].get("repair", "") for name in ("agent-wiki", "Repo commit identity", "Wiki commit identity")]
+
+    def test_signed_in_the_rows_send_nobody_to_sign_in_again(self):
+        run = self.repairs()[0]
+        self.assertRegex(run, r'^run python3? "[^"]+install\.py"$')  # the wiki is there to clone: only the run is left
+        self.assertEqual(self.repairs(), [run] * 3)
+        self.assertEqual(self.pc.install().code, 0)
+        self.push("second.md")
+        self.pc.git("update-server-info", at=share.github(self.pc) / "someone/notes.git")
+        for clone in (self.pc.clone, self.wiki):
+            self.pc.git("config", "--unset", "user.name", at=clone)
+        self.assertEqual(self.repairs(), ["", run, run])  # agent-wiki is kept, behind
+
+    def test_signed_in_as_someone_who_may_not_read_the_wiki_it_names_the_account_and_the_address(self):
+        self.pc.answer("gh", ["auth", "git-credential"], "print('username=someone')\nprint('password=of-another')")
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        wiki, repo, wikis = self.repairs()
+        self.assertRegex(wiki, r"^git cannot read https://github\.com/someone/notes\.git as someone, the GitHub CLI's "
+                         r"account \(.*\): .* that account access .*, run python3? .*install\.py\".* --wiki-url ")
+        self.assertEqual((repo, wikis), ("", wiki))  # this clone's identity needs no more than the account
+        self.assertNotIn("gh auth login", ran.out)
+
+    def test_signed_in_and_git_kept_from_github_it_gives_gits_reason_and_does_not_blame_the_account_alone(self):
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))  # and never listens, so whoever connects is turned away
+            self.pc.put(".gitconfig", share.GITCONFIG % ("http://127.0.0.1:%d" % taken.getsockname()[1]))
+            ran = self.pc.install()
+            wiki, repo, wikis = self.repairs()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertRegex(wiki, r"^git cannot read https://github\.com/someone/notes\.git as someone, .*unable to access "
+                         r".*: once GitHub can be reached, or ")
+        self.assertNotIn("\n", wiki)
+        self.assertEqual((repo, wikis), ("", wiki))
+        self.assertNotIn("gh auth login", ran.out)
+
+    def test_with_no_answer_from_github_the_rows_wait_for_it_and_ask_for_no_sign_in(self):
+        self.pc.answer("gh", ["auth", "git-credential"], "sys.exit(1)")
+        why = 'Get "https://api.github.com/user": dial tcp: lookup api.github.com: no such host'
+        self.pc.answer("gh", ["api", "user"], "sys.exit(%r)" % why)
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        repair = self.repairs()[0]
+        self.assertIn(why, repair)
+        self.assertRegex(repair, r': once it answers, run python3? "[^"]+install\.py"$')
+        self.assertEqual(self.repairs(), [repair] * 3)
+        self.assertNotIn("gh auth login", ran.out)
+
     def test_signed_out_a_failure_says_so_on_one_line_and_passes_on_no_token_advice(self):
         installer_gh.signed_out(self.pc)
         ran = self.pc.install()
@@ -344,8 +398,9 @@ class SignInTest(WikiTest):
         listed = ran.out.partition("\nDONE WITH FAILURES:\n")[2].partition("\nTo repair ")[0].splitlines()
         self.assertEqual([line for line in listed if not line.startswith("  - ")], [])
 
-    def test_what_else_github_answers_is_told_by_its_first_line(self):
+    def test_a_sign_in_github_no_longer_takes_is_told_by_its_first_line_and_is_to_be_done_again(self):
         self.pc.answer("gh", ["api", "user"], "sys.exit('gh: Bad credentials (HTTP 401)\\nThe token in GH_TOKEN is bad.')")
         ran = self.pc.install()
         self.assertIn("\n  - Wiki: the commit identity of this clone: gh api user: gh: Bad credentials (HTTP 401)\n", ran.out)
         self.assertNotIn("TOKEN", ran.out + ran.err)
+        self.assertRegex(self.repairs()[1], "^sign in with gh auth login ")

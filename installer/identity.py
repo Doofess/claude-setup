@@ -1,6 +1,8 @@
 """The commit identity of a clone: without one, an agent's first commit there fails with "Author identity unknown". On the
 owner's PCs git has none for the whole PC, so each clone gets its own: give() sets it, row() says how it stands."""
+import functools
 import json
+import shutil
 
 from . import commands, report
 from .commands import CommandFailed, output
@@ -29,21 +31,46 @@ def give(run, folder, like=None):
                                                   run.show(like) if like else "your GitHub account"))
 
 
+class NoSignIn(CommandFailed):
+    """There is no account to ask before somebody signs in to the GitHub CLI, or does so again."""
+
+
 def account():
     """The identity of the GitHub CLI's account: its name, or its login where it has none, and its noreply address."""
-    done = commands.run("gh", "api", "user", timeout=60)
+    user = signed_in()
+    return {"user.name": user.get("name") or user["login"],
+            "user.email": "%d+%s@users.noreply.github.com" % (user["id"], user["login"])}
+
+
+def signed_in():
+    """The account the GitHub CLI is signed in to, as GitHub has it; NoSignIn or another CommandFailed for none."""
+    said = asked()
+    if isinstance(said, CommandFailed):
+        raise said
+    return said
+
+
+@functools.cache
+def asked():
+    """signed_in()'s account, or its failure. Once a run: three rows may want it, and no network costs a minute each."""
+    if not shutil.which("gh"):
+        return NoSignIn("gh not found on PATH")
+    try:
+        done = commands.run("gh", "api", "user", timeout=60)
+    except CommandFailed as failed:
+        return failed
     if done.returncode == SIGNED_OUT:
-        raise CommandFailed("nobody is signed in to the GitHub CLI: gh auth login is the person's to run")
+        return NoSignIn("nobody is signed in to the GitHub CLI: gh auth login is the person's to run")
     if done.returncode:
         # Why the first line alone: those after it are advice, to set a token say, and an agent is never to handle one.
         said = done.stderr.decode("utf-8", "replace").strip().splitlines() or ["exit code %d" % done.returncode]
-        raise CommandFailed("gh api user: " + said[0])
+        # 401: GitHub no longer takes the sign-in, one that ran out or was taken back.
+        return (NoSignIn if "(HTTP 401)" in said[0] else CommandFailed)("gh api user: " + said[0])
     try:
         user = json.loads(done.stdout.decode("utf-8", "replace"))
-        return {"user.name": user.get("name") or user["login"],
-                "user.email": "%d+%s@users.noreply.github.com" % (user["id"], user["login"])}
-    except (ValueError, KeyError, TypeError, AttributeError) as error:
-        raise CommandFailed("gh api user gave no login and id") from error
+        return {"login": str(user["login"]), "id": int(user["id"]), "name": user.get("name")}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return CommandFailed("gh api user gave no login and id")
 
 
 def read(folder):
@@ -52,15 +79,23 @@ def read(folder):
             for key in KEYS}
 
 
-def sign_in(run, reads=""):
-    """The repair of a row that waits for the GitHub CLI's sign-in, by someone who may read the repository at `reads`.
-    Why it says whose: an agent follows the repairs, and SETUP.md has it leave every sign-in to the person."""
-    return "sign in with gh auth login (the person's to run, never an agent's)%s, then run %s" % (
-        reads and ", as someone who may read " + reads, run.checkout.command())
+def repair(run, reads=""):
+    """The repair of a row that needs the GitHub CLI's account, by how that stands: the sign-in, as someone who may read
+    the repository at `reads`, only where it is missing; "" where it is there, as running the installer does the rest.
+    Why it says whose the sign-in is: an agent follows the repairs, and SETUP.md has it leave every one to the person."""
+    try:
+        signed_in()
+    except NoSignIn:
+        return "sign in with gh auth login (the person's to run, never an agent's)%s, then run %s" % (
+            reads and ", as someone who may read " + reads, run.checkout.command())
+    except CommandFailed as failed:
+        return "GitHub did not say whose account the GitHub CLI has (%s): once it answers, run %s" % (
+            failed, run.checkout.command())
+    return ""
 
 
 def row(run, name, folder, reads=""):
-    """The row of that name for the clone in folder, its repair with sign_in()'s `reads`. Only reads."""
+    """The row of that name for the clone in folder, with repair()'s `reads`. Only reads."""
     if not (folder / ".git").exists():
         return Row(name, EXPECTED, "no clone in %s" % folder, FAIL)
     try:
@@ -70,4 +105,4 @@ def row(run, name, folder, reads=""):
     missing = [key for key in KEYS if not said[key]]
     if not missing:
         return Row(name, EXPECTED, "%(user.name)s <%(user.email)s>" % said, OK)
-    return Row(name, EXPECTED, ", ".join("no " + key for key in missing), FAIL, sign_in(run, reads))
+    return Row(name, EXPECTED, ", ".join("no " + key for key in missing), FAIL, repair(run, reads))
