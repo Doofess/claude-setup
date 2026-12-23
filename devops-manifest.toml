@@ -110,7 +110,7 @@ name = "Per-PC config"
 status = "being built"
 spec = "#512"
 area = "installer-dev"
-does = "~/.claude/claude-setup.json, outside the repo, holds what is personal on a PC (its projects folder now, then its wiki, synced folder, optional parts and projects): install.py's first run takes each choice from a flag or asks for it, later runs ask nothing, and the installer, its check and the skills and guards that need the wiki read it."
+does = "~/.claude/claude-setup.json, outside the repo, holds what is personal on a PC (its projects folder and synced folder now, then its wiki, optional parts and projects): install.py's first run takes each choice from a flag or asks for it, later runs ask nothing, and the installer, its check and the skills and guards that need the wiki read it."
 decided = "#512"
 
 [feature.installer-designer]
@@ -142,8 +142,8 @@ name = "Shared memory across PCs"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "The installer pins a OneDrive Claude folder the PCs share, points each clone's auto-memory at it, keeps keybindings.json in step there and lists the conflict copies to merge by hand."
-decided = "#143, #146"
+does = "install.ps1 pins a OneDrive Claude folder the PCs share, points each clone's auto-memory at it, keeps keybindings.json in step there and lists the conflict copies to merge by hand; install.py does so for its own clone in the config's synced folder, whichever service it is, on Windows, macOS and Linux, with a keybindings file for each system, pinning and conflict copies for OneDrive alone, and never copies from a folder Claude Code would not keep memory in."
+decided = "#143, #146, #147, #512, #529"
 
 [feature.installer-template]
 name = "The template"
