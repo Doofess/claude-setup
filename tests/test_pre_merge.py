@@ -847,11 +847,11 @@ class WaitForChecksTest(GateCase):
     lock, so other leads are not held up. Run as given, with a stand-in `gh` whose exit codes are gh 2.101's: 0 all done,
     1 one failed or none reported, 8 some still running."""
 
-    # Why an empty body for sleep: the command looks once a minute.
+    # Why an empty body for sleep: the command looks once a minute. Why the sum: macOS's wc pads its number with spaces.
     STAND_IN = """sleep() { :; }
 gh() {
   echo "$*" >> "$LOOKS"
-  case $(wc -l < "$LOOKS") in %s esac
+  case $(($(wc -l < "$LOOKS"))) in %s esac
 }
 """
 
