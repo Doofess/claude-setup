@@ -40,6 +40,7 @@ MAY_FAIL = {
 # What a row says of a command that a terminal opened from now on finds, so in a new terminal none may say it.
 LATER = ("a new terminal finds it", "in a new terminal", "after your next login", "not on PATH yet")
 UNSUPPORTED = "the designer is not supported on this system yet"
+ADD_LINE = "add this line to "  # how a row's repair starts that has the person edit a login file: its name and the line follow
 TOOL_ROW = (" on PATH", " in its own folder")  # how what a tool's row expects ends
 
 # What the images bring of the tools the setup installs: the commands that take them away, then the commands to be gone.
@@ -124,8 +125,7 @@ class Job:
         return started.wait(), "".join(said).replace("\r\n", "\n")
 
     def git(self, *args):
-        return subprocess.run([shutil.which("git"), "-C", str(ROOT), *args], stdout=subprocess.PIPE,
-                              check=True).stdout.decode("utf-8")
+        return subprocess.run([shutil.which("git"), "-C", str(ROOT), *args], stdout=subprocess.PIPE, check=True).stdout
 
     # ---- The installer ----
     def install(self, title, *choices):
@@ -182,8 +182,20 @@ class Job:
                         self.fault("the command printed for the person ended with exit code %d" % code)
                 elif how.startswith("open Windows Terminal once"):
                     self.open_windows_terminal()
+                elif how.startswith(ADD_LINE):
+                    self.add_line(*how[len(ADD_LINE):].split(": ", 1))
             self.path = self.new_terminal()
             print("a new terminal's PATH: " + self.path)
+
+    def add_line(self, named, line):
+        """As the person would: the line at the end of the login file the row names."""
+        file = Path(named).expanduser()
+        if not file.is_absolute():
+            self.fault("a row asks the person to add a line to %s, which names no file" % named)
+            return
+        held = file.read_text("utf-8") if file.exists() else ""
+        print("added to %s: %s" % (named, line))
+        file.write_text(held + ("\n" if held and not held.endswith("\n") else "") + line + "\n", "utf-8")
 
     def open_windows_terminal(self):
         wt = shutil.which("wt", path=self.path)
@@ -245,23 +257,25 @@ class Job:
                 self.fault("a run with nothing to do %s %s" % (
                     "wrote" if path not in before else "took away" if path not in after else "changed", path))
         for line in actions_of(said):
-            if not line.startswith((UNSUPPORTED, "failed: ")):  # a failure is judged above
+            if not line.startswith(UNSUPPORTED):
                 self.fault("a run with nothing to do did something: " + line)
 
     def compare(self):
         """The commit under test is what is checked out, and what the setup put in ~/.claude."""
-        head, asked = self.git("rev-parse", "HEAD").strip(), os.environ["GITHUB_SHA"]
+        head, asked = self.git("rev-parse", "HEAD").decode("ascii").strip(), os.environ["GITHUB_SHA"]
         if head != asked:
             self.fault("the checkout is at %s, and the commit under test is %s" % (head, asked))
         count = 0
         for source, copy in COPIES.items():
-            for entry in filter(None, self.git("ls-tree", "-r", "-z", "HEAD", source).split("\0")):
-                about, _, name = entry.partition("\t")
+            for name in filter(None, self.git("ls-tree", "-r", "-z", "--name-only", "HEAD", source).decode().split("\0")):
                 there = SETUP / (copy + name[len(source):])
-                data = there.read_bytes() if there.is_file() else None
                 count += 1
-                if data is None or hashlib.sha1(b"blob %d\0%s" % (len(data), data)).hexdigest() != about.split()[2]:
-                    self.fault("%s is %s" % (there, "missing" if data is None else "not the commit's"))
+                if not there.is_file():
+                    self.fault("%s is missing" % there)
+                # Why --filters: the setup installs what a checkout on this machine writes, and on Windows git ends its
+                # lines in CRLF, which the commit itself does not have.
+                elif there.read_bytes() != self.git("cat-file", "--filters", "HEAD:" + name):
+                    self.fault("%s is not the commit's" % there)
         self.tell("Compared with commit %s: %d files" % (head, count))
 
     def start_tools(self):
@@ -354,9 +368,11 @@ def failures_of(said):
 
 
 def actions_of(said):
-    """What a run says it did, before its table."""
-    return [line.strip() for line in said.partition("\n==> Same experience\n")[0].splitlines()
-            if line.startswith("    ")]
+    """What a run says it did, before its table, but for what failed, which failures_of() tells."""
+    done = said.partition("\n==> Same experience\n")[0]
+    for failure in failures_of(said):
+        done = done.replace("\n    failed: " + failure, "")  # whole, as a program's own words may be lines like the run's
+    return [line.strip() for line in done.splitlines() if line.startswith("    ")]
 
 
 def snapshot(path):

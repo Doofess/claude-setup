@@ -17,7 +17,10 @@ from installer_parts import terminals, tools
 
 SCRIPT = ".github/real_install.py"
 RUNNER = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}
-SIGNED_OUT = "sys.exit('To get started with GitHub CLI, please run:  gh auth login')"
+# What gh says there, over three lines.
+SIGNED_OUT = "sys.exit(%r)" % (
+    "gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable. Example:\n"
+    "  env:\n    GH_TOKEN: ${{ github.token }}")
 
 # A runner's system, as Python tells it; the first two modules look at the system as they are imported, and must find the
 # real one.
@@ -56,15 +59,20 @@ elif args[:2] == ["apt-get", "purge"] and args[-1] == "gh":
 elif args[:2] == ["apt-get", "install"]:
     back({"powershell": "pwsh"}.get(args[-1], args[-1]))
 """
-# The person's shell, which reads their login files or runs what they paste.
+# The person's shell, which reads their login files or runs what they paste: a login's PATH, what goes before it once one of
+# those files names the folder, and that file.
 SHELL = """
-import os
+import os, pathlib
 if args[0] == "-lc":
     print("a greeting of the person's")
-    print(%r)
+    path, first, file = %r, %r, pathlib.Path(%r)
+    print((first if file.is_file() and ".local/bin" in file.read_text("utf-8") else "") + path)
 else:
     os.execv("/bin/sh", ["sh", *args])
 """
+# The ~/.bash_profile of GitHub's Ubuntu, with which bash reads no ~/.profile, the file that has ~/.local/bin on an Ubuntu.
+# It ends in no line break here, as a person's may.
+NVM = '[ -s "$NVM_DIR/nvm.sh" ] && \\. "$NVM_DIR/nvm.sh"  # This loads nvm'
 OPENED = """
 import pathlib
 file = pathlib.Path(%r)
@@ -116,6 +124,10 @@ class RunnerTest(RealInstallTest):
                            GITHUB_STEP_SUMMARY=str(self.page))
 
     def windows(self):
+        # As Git for Windows sets it: what a checkout writes, and so what is installed, ends its lines in CRLF.
+        config = self.pc.folder / "xdg/git/config"
+        self.pc.put("xdg/git/config", config.read_text("utf-8") + "[core]\n\tautocrlf = true\n", under=self.pc.folder)
+        self.pc.git("add", "--renormalize", ".")  # the commit's own end in LF, whatever this checkout has
         self.manager("winget", WINGET)
         self.manager("choco", "away('magick')")
         self.new_terminal(self.pc.env["PATH"])
@@ -125,7 +137,11 @@ class RunnerTest(RealInstallTest):
 
     def unix(self):
         self.pc.patch(SYSTEM % self.system)
-        self.new_terminal(os.pathsep.join([str(self.pc.home / ".local/bin"), self.pc.env["PATH"]]))
+        own = str(self.pc.home / ".local/bin") + os.pathsep
+        if self.system == "linux":
+            self.new_terminal(self.pc.env["PATH"], own, self.pc.put(".bash_profile", NVM))
+        else:
+            self.new_terminal(own + self.pc.env["PATH"])
         self.pc.env["SHELL"] = str(self.pc.bin / "bash")
         self.manager("sudo", SUDO)
         self.manager("brew", BREW)
@@ -144,12 +160,12 @@ class RunnerTest(RealInstallTest):
     def manager(self, name, body):
         self.pc.fake(name, MOVES % (str(self.pc.bin), str(tools.store(self.pc))) + body)
 
-    def new_terminal(self, path):
-        """Have a terminal opened from now on get this PATH."""
+    def new_terminal(self, path, first="", profile=""):
+        """Have a terminal opened from now on get this PATH, and first before it once that profile names ~/.local/bin."""
         if WINDOWS:
             self.pc.answer("powershell", ["-NoProfile", "-NonInteractive", "-Command"], "print(%r)" % path)
         else:
-            self.pc.fake("bash", SHELL % path)
+            self.pc.fake("bash", SHELL % (path, first, str(profile)))
 
     def job(self):
         """What the job says, and each fault it ends with."""
@@ -175,9 +191,13 @@ class SignedOutTest(RunnerTest):
                          "win32": r"(?!.*magick).*pastel.*rembg, Playwright", "darwin": "none"}.get(self.system, "gh, pwsh"),
                      r"May fail: .*Repo commit identity: the name and email come from the account "):
             self.assertRegex(page, told)
-        # What the person had to do in between: run the printed command on Ubuntu, open Windows Terminal on Windows.
+        # What the person had to do in between: run the printed command and add a line to their profile on Ubuntu, open
+        # Windows Terminal on Windows.
         self.assertEqual("Wrong after the first install and right after the second: same experience: " in page,
                          self.system != "darwin", page)
+        if self.system == "linux":
+            self.assertEqual((self.pc.home / ".bash_profile").read_text("utf-8"),
+                             NVM + '\nexport PATH="$HOME/.local/bin:$PATH"\n')
 
     def test_a_named_failure_that_does_not_happen_is_a_fault(self):
         installer_gh.answer(self.pc)
@@ -232,12 +252,17 @@ class FaultyTest(RunnerTest):
                          "    move(command, bin, folder)\n")
             stays = "magick"
         else:
-            self.pc.fake("brew") if self.system == "darwin" else self.manager("sudo", SUDO.replace('"gh"', '"none"'))
+            if self.system == "darwin":
+                self.manager("brew", BREW.replace("'uninstall': away", "'uninstall': print"))
+            else:
+                self.manager("sudo", SUDO.replace('"gh"', '"none"'))
             self.new_terminal(self.pc.env["PATH"])
             stays = "gh"
         said, faults = self.job()
+        # Homebrew has a folder that every terminal looks in, so on macOS only the lead command is where none does.
+        unfound = "lead on PATH" if self.system == "darwin" else "ruff"
         for told in (r"\b%s\S* is still there" % stays, "^Second install: same experience: A calm file: expected calm",
-                     "^a new terminal does not find it: ruff: ", r"changed \S.*restless\.txt$",
+                     "^a new terminal does not find it: %s: " % unfound, r"changed \S.*restless\.txt$",
                      "did something: wrote a file$", "^the checkout is at .* the commit under test is ",
                      r"^gh --version ended with exit code 1$", "^Compare with the commit: CalledProcessError: ",
                      "^Second install: better-tui: .*no network$"):
@@ -247,12 +272,27 @@ class FaultyTest(RunnerTest):
         self.assertIn("\nTried by the setup, and failed: better-tui@rotemgrinhut\n", said)
         self.assertRegex(said, r"\nPlugins installed by the setup, with nobody signed in: (?!.*better-tui).*mattpocock-skills@")
 
+    def test_a_file_that_is_missing_or_not_as_a_checkout_writes_it_is_a_fault(self):
+        rules, gate = (self.pc.home / ".claude" / name for name in ("CLAUDE.md", "claude-setup-plugins/lead/hooks/hooks.json"))
+        # As it starts, after the last install, each line of the first ends as this system's git does not write it.
+        self.pc.answer("gh", ["--version"], "import pathlib\nfile = pathlib.Path(%r)\nheld = file.read_bytes()\n"
+                       "lf = held.replace(b'\\r\\n', b'\\n')\n"
+                       "file.write_bytes(lf if held != lf else lf.replace(b'\\n', b'\\r\\n'))\npathlib.Path(%r).unlink()" % (
+                           str(rules), str(gate)))
+        said, faults = self.job()
+        self.assertEqual(sorted(faults), sorted(["%s is not the commit's" % rules, "%s is missing" % gate]), said)
+
     def test_an_installer_that_stops_half_way_ends_the_job_with_its_last_words(self):
         self.pc.put("install.py", "raise SystemExit('install.py: no projects folder')\n", under=self.pc.clone)
         said, faults = self.job()
         self.assertEqual(len(faults), 1, said)
         self.assertRegex(faults[0], "^First install: the installer did not get to its end.*\n.*no projects folder$")
         self.assertNotIn("Second install", said)
+
+
+@unittest.skipIf(WINDOWS, "Windows' Python cannot pass for another system's")
+class MacFaultyTest(FaultyTest):
+    system = "darwin"
 
 
 if __name__ == "__main__":

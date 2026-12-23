@@ -10,14 +10,15 @@ permissions:
   contents: read
 
 env:
-  # The setup's floor (the `Claude Code version` row of both installers' check), raised together with it, so each run
-  # proves the floor still works.
-  CLAUDE_CODE_VERSION: "2.1.346"
-  # Keeps the installed Claude Code at the pin for the whole run.
+  # Keeps the Claude Code each job installs as it is for the whole run.
   DISABLE_AUTOUPDATER: "1"
 
 jobs:
   test:
+    env:
+      # The setup's floor (the `Claude Code version` row of both installers' check), raised together with it, so each run
+      # proves the floor still works.
+      CLAUDE_CODE_VERSION: "2.1.346"
     strategy:
       # Each system's failures are wanted, so one red leg stops no other.
       fail-fast: false
@@ -106,18 +107,23 @@ jobs:
           # Why: the job's own token would stay in the clone's git config, and nobody is signed in on this machine.
           persist-credentials: false
 
-      # Linked where every terminal looks, not put on PATH, which would hide whether a login finds ~/.local/bin.
+      # The latest, as a new PC gets it, and not the floor: a plugin the setup installs may need a newer one, as better-tui
+      # does. Linked where every terminal looks, not put on PATH, which would hide whether a login finds ~/.local/bin.
       - name: Install Claude Code (Linux and macOS)
         if: runner.os != 'Windows'
         run: |
-          curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION"
+          curl -fsSL https://claude.ai/install.sh | bash
           sudo ln -s "$HOME/.local/bin/claude" /usr/local/bin/claude
 
       - name: Install Claude Code (Windows)
         if: runner.os == 'Windows'
         run: |
-          & ([scriptblock]::Create((irm https://claude.ai/install.ps1))) $env:CLAUDE_CODE_VERSION
+          irm https://claude.ai/install.ps1 | iex
           "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      # A step of its own, as Windows has the folder on PATH only from the next one on.
+      - name: Say which Claude Code it is
+        run: claude --version
 
       - name: Install the setup, as a person would
         run: ${{ matrix.python }} .github/real_install.py
