@@ -9,6 +9,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # The setup's floor (the `Claude Code version` row of both installers' check), raised together with it, so each run
+  # proves the floor still works.
+  CLAUDE_CODE_VERSION: "2.1.346"
+  # Keeps the installed Claude Code at the pin for the whole run.
+  DISABLE_AUTOUPDATER: "1"
+
 jobs:
   test:
     strategy:
@@ -18,12 +25,6 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    env:
-      # The setup's floor (the `Claude Code version` row of `install.ps1 -Check`), raised together with it, so each run
-      # proves the floor still works.
-      CLAUDE_CODE_VERSION: "2.1.346"
-      # Keeps the installed Claude Code at the pin for the whole run.
-      DISABLE_AUTOUPDATER: "1"
     steps:
       # The commit under test alone: a detached checkout with one commit and no local main, which the suite copes with.
       - uses: actions/checkout@v7
@@ -81,3 +82,42 @@ jobs:
             claude plugin validate --strict "$plugin" || failed=1
           done
           exit $failed
+
+  # The new installer for real, no fakes, on a machine of its own (#541): .github/real_install.py says what it does and
+  # which failures it lets through. It gets no secret. Why it sets up no Python, Node or ruff: a person's PC has none of
+  # CI's making, and pip's ruff would hide the installer's.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, shell: bash, python: python3}
+          # Windows PowerShell, as the job takes PowerShell 7 away.
+          - {os: windows-latest, shell: powershell, python: python}
+          - {os: macos-latest, shell: bash, python: python3}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Why: the job's own token would stay in the clone's git config, and nobody is signed in on this machine.
+          persist-credentials: false
+
+      # Linked where every terminal looks, not put on PATH, which would hide whether a login finds ~/.local/bin.
+      - name: Install Claude Code (Linux and macOS)
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION"
+          sudo ln -s "$HOME/.local/bin/claude" /usr/local/bin/claude
+
+      - name: Install Claude Code (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          & ([scriptblock]::Create((irm https://claude.ai/install.ps1))) $env:CLAUDE_CODE_VERSION
+          "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install the setup, as a person would
+        run: ${{ matrix.python }} .github/real_install.py
