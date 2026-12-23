@@ -15,7 +15,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import load
+from support import load, posix_shell
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(ROOT, "tests")
@@ -840,6 +840,43 @@ class RunnerTest(unittest.TestCase):
             for at, dirs, _ in os.walk(self.env["RUN_PY_TEMP"]):
                 for name in dirs:
                     os.chmod(os.path.join(at, name), stat.S_IRWXU)
+
+    @unittest.skipUnless(sys.platform == "win32" and posix_shell(), "needs Git for Windows' shells")
+    def test_a_git_shell_prints_nothing_of_its_own_after_another_tests_temp_folder_is_gone(self):
+        # #519: every shell of one Git install takes /tmp from the TEMP of the first of them alive, so one test's shell
+        # gave another worker's hook a /tmp already removed, and the hook's stderr held "could not find /tmp" (CI run
+        # 51370142637). Why a copy of the install: a Git Bash window open on this PC holds the real one's /tmp in place.
+        real = os.path.dirname(os.path.dirname(os.path.dirname(posix_shell())))
+        git = os.path.join(self.folder, "Git")
+        for source, copy in (("usr/bin/msys-2.0.dll",) * 2, ("usr/bin/dash.exe",) * 2, ("usr/bin/sh.exe",) * 2,
+                             ("etc/fstab",) * 2, ("bin/bash.exe",) * 2, ("usr/bin/dash.exe", "cmd/git.exe")):
+            os.makedirs(os.path.dirname(os.path.join(git, copy)), exist_ok=True)
+            shutil.copy(os.path.join(real, source), os.path.join(git, copy))
+        write(self.folder, "test_shells.py", """
+            import os, shutil, subprocess, tempfile, unittest
+
+            BIN = %r
+
+            class ShellsTest(unittest.TestCase):
+                def test_a_shell_beside_one_whose_temp_folder_is_gone(self):
+                    gone = tempfile.mkdtemp()
+                    other = subprocess.Popen([os.path.join(BIN, "dash.exe"), "-c", "echo up; read line"], text=True,
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             env=dict(os.environ, TEMP=gone, TMP=gone, TMPDIR=gone))
+                    try:
+                        self.assertEqual(other.stdout.readline(), "up\\n")
+                        shutil.rmtree(gone)
+                        p = subprocess.run([os.path.join(BIN, "sh.exe"), "-c", "echo hook >&2"], capture_output=True,
+                                           text=True, timeout=60)
+                        self.assertEqual((p.returncode, p.stderr), (0, "hook\\n"))
+                    finally:
+                        other.communicate("\\n", timeout=60)
+        """ % os.path.join(git, "usr", "bin"))
+        env = dict(self.env, PATH=os.path.join(git, "cmd") + os.pathsep + os.environ["PATH"])
+        for args in ([], ["-p", "test_shells.py"]):
+            with self.subTest(args=args):
+                p = run(RUNNER, "-s", self.folder, *args, *FEW, env=env, timeout=120)
+                self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
 
     def killed_run(self):
         """The run folder a whole run leaves when its own test ends it (TerminateProcess on Windows: none of its cleanup
