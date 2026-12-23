@@ -1,0 +1,278 @@
+"""The new installer's wiki part (#528, spec #512) at its command line: the notes wiki's clone, and the commit identity of
+that clone and of this one. The wiki is on the scratch PC's own GitHub (tests/installer_parts/wiki.py), so git is the
+real one and nothing real is in its reach."""
+import base64
+import functools
+import http.server
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from installer_harness import WINDOWS, InstallerTest
+from installer_parts import wiki as share
+
+
+class WikiTest(InstallerTest):
+    PARTS = ("wiki",)
+
+    def setUp(self):
+        super().setUp()
+        self.wiki = self.pc.projects / "notes"
+        self.other = share.other_pc(self.pc)
+
+    def push(self, name, text="a page\n"):
+        """The person's other PC writes a page and pushes it."""
+        self.pc.put(name, text, under=self.other)
+        self.pc.commit(at=self.other)
+        self.pc.git("push", "-q", "origin", "main", at=self.other)
+
+
+class CloneTest(WikiTest):
+    """The clone in every state it can be found in."""
+
+    def assertRow(self, status, actual):
+        row = self.pc.row("agent-wiki")
+        self.assertEqual((row["status"], row["actual"].partition(":")[0]), (status, actual), row)
+        return row
+
+    def assertLeftAlone(self, status, actual):
+        """An install changes no byte of the clone, and the table has it so."""
+        before = self.pc.snapshot()
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1 if status == "FAIL" else 0, ran)
+        row = self.assertRow(status, actual)
+        self.assertUnchanged(before)
+        return row
+
+    def test_a_clone_that_is_only_behind_is_kept_by_a_check_and_updated_by_an_install(self):
+        self.assertRow("FAIL", "missing")
+        self.pc.install()
+        self.assertRow("ok", "clean")
+        self.push("second.md")
+        before = self.pc.snapshot()
+        self.assertIn("next install", self.assertRow("kept", "behind")["actual"])
+        self.assertUnchanged(before)
+        self.assertEqual(self.pc.install().code, 0)
+        self.assertRow("ok", "clean")
+        self.assertTrue((self.wiki / "second.md").exists())
+
+    def test_an_update_that_fails_fails_the_run(self):
+        self.pc.install()
+        self.push("second.md")
+        lock = self.pc.put(".git/index.lock", "", under=self.wiki)  # another git at work there
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertRegex(ran.out, r"(?m)^    agent-wiki .* behind: .*FAIL$")
+        lock.unlink()
+        self.assertEqual(self.pc.install().code, 0)
+
+    def test_a_clone_with_local_work_is_left_alone(self):
+        self.pc.install()
+        self.push("second.md")
+        draft = self.pc.put("draft.md", "mine\n", under=self.wiki)
+        self.assertLeftAlone("kept", "dirty")
+        draft.unlink()
+        self.pc.git("checkout", "-q", "--detach", at=self.wiki)
+        self.assertLeftAlone("kept", "detached")
+        self.pc.git("checkout", "-q", "-b", "idea", at=self.wiki)
+        self.assertLeftAlone("kept", "ahead")
+        self.pc.git("checkout", "-q", "main", at=self.wiki)
+        self.pc.put("mine.md", "mine\n", under=self.wiki)
+        self.pc.commit(at=self.wiki)
+        self.assertLeftAlone("kept", "diverged")
+        self.pc.git("pull", "-q", "--rebase", at=self.wiki)
+        self.assertLeftAlone("kept", "ahead")
+
+    def test_a_folder_that_is_not_the_wikis_clone_is_left_alone_and_fails(self):
+        self.pc.put("notes.md", "mine\n", under=self.wiki)
+        self.pc.install()  # what else a first run writes
+        self.assertIn("--wiki-folder", self.assertLeftAlone("FAIL", "not a clone")["repair"])
+        (self.wiki / "notes.md").unlink()
+        self.assertEqual(self.pc.install().code, 0)  # an empty folder is as good as none
+        self.push("second.md")
+        for origin, said in (("https://s3cret@github.com/someone/else.git", "a clone of someone/else"),
+                             ("https://me:s3cret@example.com/someone/notes", "a clone of nothing on GitHub")):
+            self.pc.git("remote", "set-url", "origin", origin, at=self.wiki)
+            row = self.assertLeftAlone("FAIL", "another repository")
+            self.assertEqual(row["actual"], "another repository: " + said)  # and no password of the address
+            self.assertIn("--wiki-folder", row["repair"])
+        self.pc.git("remote", "set-url", "origin", "git@github.com:Someone/Notes", at=self.wiki)
+        self.assertEqual(self.pc.install().code, 0)  # the same one, by its other address
+        self.assertRow("ok", "clean")
+
+    def test_a_wiki_that_cannot_be_reached_fails_and_names_the_sign_in(self):
+        self.pc.install()
+        share.github(self.pc).rename(self.pc.folder / "gone")
+        row = self.assertLeftAlone("FAIL", "unreachable")
+        self.assertIn("gh auth login", row["repair"])
+        self.assertNotIn("\n", row["actual"])  # git says it in several lines, and a row is one
+        for command in self.pc.bin.glob("gh*"):
+            command.unlink()
+        self.assertIn("gh not found on PATH", self.assertLeftAlone("FAIL", "unreachable")["actual"])
+
+    def test_a_clone_git_cannot_read_fails_its_own_rows_and_hides_no_other(self):
+        self.pc.install()
+        self.pc.put(".git/config", "[core\n", under=self.wiki)
+        row = self.assertLeftAlone("FAIL", "not a clone")
+        self.assertRegex(row["actual"], "config.*line 1")  # git's own words, on one line
+        row = self.pc.row("Wiki commit identity")
+        self.assertEqual(row["status"], "FAIL")
+        self.assertRegex(row["actual"], "^unreadable: .*line 1")
+        self.assertEqual(self.pc.row("Repo commit identity")["status"], "ok")
+
+    def test_a_clone_cut_off_half_way_is_done_over_by_the_next_run(self):
+        # A git that is ended while it writes the clone's files, for as long as there is a file named cut.
+        cut = self.pc.put("cut", "", under=self.pc.folder)
+        self.pc.fake("git", "import os, subprocess\ndone = subprocess.run([%r, *args]).returncode\n"
+                     "if 'clone' in args and os.path.exists(%r):\n"
+                     "    os.remove(os.path.join(args[-1], 'index.md'))\n    done = 1\nsys.exit(done)" % (
+                         shutil.which("git"), str(cut)))
+        self.assertEqual(self.pc.install().code, 1)
+        cut.unlink()
+        self.assertEqual(self.pc.install().code, 0)
+        self.assertRow("ok", "clean")
+        self.assertEqual([path.name for path in self.pc.projects.iterdir()], ["notes"])
+
+
+class QuestionTest(WikiTest):
+    """Where the wiki is and where its clone goes: both the person's to say."""
+
+    def test_with_no_terminal_both_are_named_and_the_folder_is_offered_by_the_wikis_name(self):
+        self.pc.never_chose()
+        projects = ("--projects-folder", self.pc.projects)
+        before = self.pc.snapshot()
+        ran = self.pc.install(*projects)
+        self.assertEqual((ran.code, ran.out), (1, ""), ran)
+        self.assertRegex(ran.err, r"(?m)^  --wiki-url URL +Your notes wiki.*[^)]$")
+        self.assertRegex(ran.err, r"(?m)^  --wiki-folder FOLDER +The folder.*[^)]$")
+        ran = self.pc.install(*projects, "--wiki-url", "https://github.com/Someone/My-Notes.git")
+        self.assertEqual(ran.code, 1, ran)
+        self.assertNotIn("--wiki-url URL", ran.err)
+        self.assertIn("(offer: %s)\n" % (self.pc.projects / "My-Notes"), ran.err)
+        self.assertUnchanged(before)
+
+    def test_what_a_person_types_is_where_the_wiki_goes_and_they_are_asked_once(self):
+        self.pc.never_chose()
+        ran = self.pc.install(typed=[str(self.pc.projects), "notes", share.URL, ""])
+        self.assertEqual(ran.code, 0, ran)
+        self.assertIn("not taken: notes is not a GitHub repository's address", ran.out)
+        self.assertEqual(self.pc.choices(), {"projectsFolder": str(self.pc.projects), "wikiUrl": share.URL,
+                                             "wikiFolder": str(self.wiki)})
+        self.assertTrue((self.wiki / "index.md").exists())
+        self.assertEqual(self.pc.install().code, 0)
+
+    def test_an_address_git_would_not_reach_as_the_github_cli_is_not_taken(self):
+        before = self.pc.snapshot()
+        for url in ("git@github.com:someone/notes.git", "ssh://git@github.com/someone/notes", "someone/notes",
+                    "https://example.com/someone/notes", "https://token@github.com/someone/notes",
+                    "https://github.com/someone"):
+            ran = self.pc.install("--wiki-url", url)
+            self.assertEqual((ran.code, ran.out), (2, ""), ran)
+            self.assertIn("is not a GitHub repository's address, https://github.com/OWNER/NAME", ran.err)
+        self.assertUnchanged(before)
+
+
+class IdentityTest(WikiTest):
+    """Whether the person can commit in this clone and in the wiki's. The installer says so and sets nothing."""
+
+    ROWS = ("Repo commit identity", "Wiki commit identity")
+
+    def forget(self):
+        """Take the person's identity out of their git config."""
+        config = self.pc.home / ".gitconfig"
+        config.write_text("[url" + config.read_text("utf-8").partition("[url")[2], encoding="utf-8", newline="\n")
+
+    def test_each_clones_identity_is_read_as_git_reads_it(self):
+        self.pc.install()
+        for name in self.ROWS:
+            row = self.pc.row(name)
+            self.assertEqual((row["status"], row["actual"]), ("ok", "Some One <someone@example.com>"), row)
+        self.forget()
+        self.pc.git("config", "user.name", "Só Here", at=self.wiki)  # as an older install left it, the clone's own
+        self.pc.git("config", "user.email", "here@example.com", at=self.wiki)
+        self.assertEqual([self.pc.row(name)["status"] for name in self.ROWS], ["FAIL", "ok"])
+        self.assertEqual(self.pc.row(self.ROWS[1])["actual"], "Só Here <here@example.com>")
+
+    def test_a_missing_one_is_reported_with_the_command_that_fixes_it_and_never_set(self):
+        self.pc.install()
+        self.forget()
+        before = self.pc.snapshot()
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertUnchanged(before)
+        rows = [self.pc.row(name) for name in self.ROWS]
+        self.assertEqual([(row["status"], row["actual"]) for row in rows], [("FAIL", "no user.name, no user.email")] * 2)
+        self.assertEqual(rows[0]["repair"], rows[1]["repair"])  # one repair for both, printed once
+        for command, still in ((r'git config --global user\.name "[^"]+"', "no user.email"),
+                               (r'git config --global user\.email "[^"]+"', "YOUR NAME <YOUR EMAIL>")):
+            typed = re.search(command, rows[0]["repair"])[0]
+            done = subprocess.run(typed if WINDOWS else shlex.split(typed), env=self.pc.env, capture_output=True)
+            self.assertEqual(done.returncode, 0, done)
+            row = self.pc.row(self.ROWS[0])
+            self.assertEqual(row["actual"], still)
+            self.assertNotIn("user.name", row.get("repair", ""))
+
+    def test_with_no_wiki_there_yet_its_row_names_the_installer(self):
+        row = self.pc.row(self.ROWS[1])
+        self.assertEqual((row["status"], row["actual"]), ("FAIL", "no clone in %s" % self.wiki))
+        self.assertIn("install.py", row["repair"])
+        self.assertEqual(self.pc.row(self.ROWS[0])["status"], "ok")
+
+
+class SignInTest(WikiTest):
+    """A private wiki, behind a server that wants a user name and a password, as GitHub does."""
+
+    def setUp(self):
+        super().setUp()
+        github = share.github(self.pc)
+        self.pc.git("update-server-info", at=github / "someone/notes.git")
+
+        class Private(http.server.SimpleHTTPRequestHandler):
+            def do_GET(self):
+                said = self.headers.get("Authorization", "")
+                if said == "Basic " + base64.b64encode(b"someone:signed-in").decode():
+                    return super().do_GET()
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="GitHub"')
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Private, directory=str(github)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.pc.put(".gitconfig", share.GITCONFIG % ("http://127.0.0.1:%d" % server.server_port))
+        # What a terminal of VS Code and Git Bash each bring, a window that asks for the password.
+        self.pc.fake("askpass", "print('typed')")
+        asks = str(self.pc.bin / ("askpass.cmd" if os.name == "nt" else "askpass"))
+        self.pc.env.update(GIT_ASKPASS=asks, SSH_ASKPASS=asks)
+
+    def test_the_clone_and_the_update_use_the_github_clis_sign_in(self):
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 0, ran)
+        self.assertEqual((self.wiki / "index.md").read_text("utf-8"), "# Notes\n")
+        self.push("second.md")
+        self.pc.git("update-server-info", at=share.github(self.pc) / "someone/notes.git")
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 0, ran)
+        self.assertEqual((self.wiki / "second.md").read_text("utf-8"), "a page\n")
+        self.assertIn(["auth", "git-credential", "get"], self.pc.calls("gh"))
+        self.assertEqual(self.pc.calls("askpass"), [])
+
+    def test_signed_out_it_fails_and_never_prompts(self):
+        self.pc.fake("gh", "sys.exit(1)")
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertIn(["auth", "git-credential", "get"], self.pc.calls("gh"))
+        self.assertEqual(self.pc.calls("askpass"), [])
+        self.assertIn("terminal prompts disabled", ran.out)  # git's own word that it would have asked at one
+        self.assertFalse(self.wiki.exists())
+        self.assertIn("gh auth login", self.pc.row("agent-wiki")["repair"])
