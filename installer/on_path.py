@@ -130,6 +130,19 @@ def login_row(run, command):
 
 
 # ---- What a part calls ----
+def cure(run):
+    """The repair of a row whose program is in the folder and not on this run's PATH: what has a terminal find it, then
+    the installer again, there, for what the run could not do without the program."""
+    again, folder = run.checkout.command(), run.show(launchers.folder(run))
+    if os.name == "nt":
+        if any(same(entry, launchers.folder(run)) for entry in shells.new_terminal_path()):
+            return "open a new terminal and run %s there" % again
+        return "run %s, which puts %s on your Path, then open a new terminal and run it again there" % (again, folder)
+    line = "" if named_at_login(run) else "add this line to %s: %s, then " % (profile_named(run), LINE)
+    return line + ("open a new terminal and run %s there" if sys.platform == "darwin" else
+                   "log out and in again, then run %s") % again
+
+
 def put(run):
     """Have a new terminal find the commands in the folder, as far as this PC lets the setup."""
     if os.name == "nt":
