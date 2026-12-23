@@ -1,6 +1,6 @@
 """The notes wiki, a GitHub repository of the person's: cloned where it is missing, and fast-forwarded while its clone
-holds no work of its own, which is never touched. With it, the rows that say whether the person can commit in it and in
-this clone."""
+holds no work of its own, which is never touched. With it, the commit identity of this clone and of the wiki's, which
+takes this one's."""
 import re
 import shlex
 import shutil
@@ -49,7 +49,17 @@ class Wiki(Part):
                Folder("wikiFolder", "The folder the wiki's clone is in, or is to be in", offer=beside_the_projects))
 
     def install(self, run):
-        url, folder = run.choices["wikiUrl"], Path(run.choices["wikiFolder"])
+        url, folder, here = run.choices["wikiUrl"], Path(run.choices["wikiFolder"]), Path(run.checkout.root)
+        # Each a step of its own, as one that fails stops neither of the others.
+        with run.step(self):
+            self.update(run, url, folder)
+        with run.step(self, "the commit identity of this clone"):
+            identity.give(run, here)
+        with run.step(self, "the commit identity of the wiki's clone"):
+            if (folder / ".git").exists() and is_of(folder, url):
+                identity.give(run, folder, like=here)
+
+    def update(self, run, url, folder):
         state, detail = look(url, folder)
         if state == MISSING:
             clone(url, folder)
@@ -78,8 +88,8 @@ class Wiki(Part):
                 run.show(folder), run.checkout.command("--wiki-folder", "ANOTHER-FOLDER"))
         actual = "%s: %s" % (state, " ".join(detail.split()))  # git says some things in several lines, and a row is one
         return [Row("agent-wiki", "a clean clone of %s in %s" % (url, run.show(folder)), actual, status, repair),
-                identity.row("Repo commit identity", Path(run.checkout.root)),
-                identity.row("Wiki commit identity", folder)]
+                identity.row(run, "Repo commit identity", Path(run.checkout.root)),
+                identity.row(run, "Wiki commit identity", folder)]
 
 
 def look(url, folder):
@@ -96,9 +106,8 @@ def look(url, folder):
 
 def compare(url, folder):
     """How the clone in folder stands against the wiki on GitHub, as look() says it."""
-    origin = repository(git(folder, "config", "--default", "", "--get", "remote.origin.url"))
-    if origin.lower() != repository(url).lower():
-        return ANOTHER, "a clone of " + (origin or "nothing on GitHub")  # not the address, which may hold a password
+    if not is_of(folder, url):
+        return ANOTHER, "a clone of " + (origin(folder) or "nothing on GitHub")  # not the address: it may hold a password
     changes = git(folder, "status", "--porcelain")
     if changes:
         return DIRTY, "files changed or new there: %d" % len(changes.splitlines())
@@ -122,6 +131,16 @@ def compare(url, folder):
     if has(folder, tip):
         return AHEAD, "commits on %s not pushed: %d" % (branch, own)
     return DIVERGED, "commits on %s not pushed: %d, and GitHub has others" % (branch, own)
+
+
+def origin(folder):
+    """The owner/name of the repository the folder is a clone of, or ""."""
+    return repository(git(folder, "config", "--default", "", "--get", "remote.origin.url"))
+
+
+def is_of(folder, url):
+    """True when the folder is a clone of the repository at url, by whichever of its addresses."""
+    return origin(folder).lower() == repository(url).lower()
 
 
 def clone(url, folder):
