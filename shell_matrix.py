@@ -2,15 +2,17 @@
 
 Usage: python shell_matrix.py [--json] [--print-commands]
 
-The shells are Windows PowerShell, PowerShell 7, Git Bash and cmd on Windows, and bash, zsh and
-PowerShell 7 elsewhere. It starts each one the PC has as a new terminal would, its startup files read
-and the PATH that terminal gives it, not the one this process has (windows_shells, posix_shells), so
-what only some shells have shows. Inside each it runs the check of the installer in charge of the PC
-(install_check: install.py's where the PC has its config, else install.ps1's), `claude --version` and
-the python that shell resolves. No status line is run since #324: the better-tui mod draws the bar
-inside Claude Code. It prints one column per shell, one the PC lacks as missing, and exits 1 when any
-shell differs or a check fails. Run it only from main after the install: it proves the setup that
-install put on this PC, and a branch's own check is the installer's, from its worktree.
+The shells are Windows PowerShell, PowerShell 7, Git Bash and cmd on Windows, and the person's own
+shell (installer/shells.py's own_shell) and PowerShell 7 elsewhere. It starts each one the PC has as a
+new terminal would, its startup files read and the PATH that terminal gives it, not the one this
+process has (windows_shells, posix_shells), so what only some shells have shows. Inside each it runs
+the check of the installer in charge of the PC (install_check: install.py's where the PC has its
+config, else install.ps1's), `claude --version` and the python that shell resolves. No status line is
+run since #324: the better-tui mod draws the bar inside Claude Code. It prints one column per shell,
+one the PC lacks as missing and, off Windows, a bash or zsh that is not the person's as not compared,
+and exits 1 when any shell it asked differs or a check fails. Run it only from main after the install:
+it proves the setup that install put on this PC, and a branch's own check is the installer's, from its
+worktree.
 """
 import contextlib
 import io
@@ -45,6 +47,8 @@ KEPT = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TMPDIR"
         "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK")
 TIMEOUT = 300
 OK_STATUSES = ("ok", "kept")
+# Why a shell was not asked, as the table says it: the PC lacks it, or it is not the person's (find_shells).
+MISSING, NOT_COMPARED = "missing", "not compared"
 NO_TERMINAL = ("bash: cannot set terminal process group", "bash: no job control in this shell")
 PY_PROBE = 'import sys;print(sys.executable, sys.version.split()[0])'
 
@@ -104,10 +108,8 @@ def system_env():
     """What a login on Linux or macOS starts from: who and where the person is, and the PATH the system gives before any
     startup file has run. Nothing else of this process's own, as what the shell that started it had exported would then
     pass for every shell's."""
-    import pwd  # Windows has none
-
     env = {name: value for name, value in os.environ.items() if name in KEPT or name.startswith(("LC_", "XDG_"))}
-    env.setdefault("SHELL", pwd.getpwuid(os.getuid()).pw_shell or "/bin/sh")
+    env["SHELL"] = installer_shells.own_shell()
     env["PATH"] = SYSTEM_PATH
     with contextlib.suppress(OSError):  # macOS has none
         named = re.findall(r"^\s*(?:export\s+)?PATH=(.*?)\s*$", Path("/etc/environment").read_text("utf-8", "replace"),
@@ -132,25 +134,27 @@ def login_env(system):
 
 
 def posix_shells():
-    """As windows_shells(). On Linux a terminal's shell is no login shell: the desktop's session was the login, and each
-    shell adds what its own startup files say to that. On macOS each terminal is a login of its own, but for PowerShell 7,
-    which a person starts in the terminal of their own shell."""
+    """As windows_shells(), for the person's own shell, whichever it is, and PowerShell 7. On Linux a terminal's shell is
+    no login shell: the desktop's session was the login, and the shell adds what its own startup files say to that. On
+    macOS each terminal is a login of its own, and PowerShell 7 is started in one."""
     system = system_env()
     login = login_env(system)
-    path = os.pathsep.join([login["PATH"], os.environ.get("PATH", "")])  # both, as in windows_shells()
-    bash, zsh, pwsh = (shutil.which(name, path=path) for name in SHELL_NAMES)
-    terminal, env = (["-l", "-i", "-c"], system) if MACOS else (["-i", "-c"], login)
+    own = system["SHELL"]
+    pwsh = shutil.which("pwsh", path=os.pathsep.join([login["PATH"], os.environ.get("PATH", "")]))  # as in windows_shells()
     return {
-        "bash": (bash and [bash, *terminal], env),
-        "zsh": (zsh and [zsh, *terminal], env),
+        Path(own).name: ([own, "-l", "-i", "-c"], system) if MACOS else ([own, "-i", "-c"], login),
         "pwsh": (pwsh and [pwsh, "-NoLogo", "-Command"], login),
     }
 
 
 def find_shells():
-    """Each of SHELL_NAMES to its Shell, or to None where the PC lacks it."""
+    """Each of SHELL_NAMES, and the person's own shell, to its Shell or to why it is not asked: MISSING where the PC lacks
+    it; NOT_COMPARED, off Windows, for one that is not the person's, there or not. Why: the setup writes into the startup
+    files of the person's own shell alone, so any other could differ for ever (the owner's decision on #535)."""
     found = windows_shells() if WINDOWS else posix_shells()
-    return {name: Shell(name, start, env) if start else None for name, (start, env) in found.items()}
+    shells = dict.fromkeys(SHELL_NAMES, NOT_COMPARED)
+    shells.update({name: Shell(name, start, env) if start else MISSING for name, (start, env) in found.items()})
+    return shells
 
 
 def quoted(name, path):
@@ -229,9 +233,9 @@ def _reason(stdout, stderr):
 
 
 def probe(shell):
-    """Runs the checks inside one shell and returns its result dict ({'missing': True} for None, one the PC lacks)."""
-    if not shell:
-        return {"missing": True}
+    """Runs the checks inside one shell and returns its result dict; of one of find_shells() that is not asked, why not."""
+    if shell in (MISSING, NOT_COMPARED):
+        return {shell: True}
     cmds = commands(shell.name)
     res = {"missing": False, "exit": -1, "rows": [], "failures": [], "claude": "", "python": "", "errors": []}
 
@@ -265,15 +269,20 @@ def probe(shell):
     return res
 
 
-def _present(results):
-    return {s: r for s, r in results.items() if not r.get("missing")}
+def _why_not_asked(result):
+    """MISSING or NOT_COMPARED, or None for a shell that was asked."""
+    return next((why for why in (MISSING, NOT_COMPARED) if result.get(why)), None)
+
+
+def _asked(results):
+    return {s: r for s, r in results.items() if not _why_not_asked(r)}
 
 
 def compare(results):
-    """One line per difference between the shells the PC has; an empty list means they match. One it lacks is no
-    difference (#535); the table still shows it, as missing."""
+    """One line per difference between the shells that were asked; an empty list means they match. One the PC lacks is no
+    difference, nor is one that is not the person's (#535); the table still shows each, as MISSING or NOT_COMPARED."""
     lines = []
-    here = _present(results)
+    here = _asked(results)
     if not here:
         # Why: nothing was asked, so nothing would differ, and a PC nobody looked at would pass.
         return ["no shell was found to ask"]
@@ -328,8 +337,8 @@ def format_table(results, diffs):
 
     def cell(shell, key):
         r = results[shell]
-        if r.get("missing"):
-            return "missing"
+        if _why_not_asked(r):
+            return _why_not_asked(r)
         if key == "claude":
             return r.get("claude", "") or "-"
         if key == "python":
@@ -347,7 +356,7 @@ def format_table(results, diffs):
         out.append(f"shell matrix: {len(diffs)} difference(s)")
         out.extend("  " + d for d in diffs)
     else:
-        out.append(f"shell matrix: all {len(_present(results))} shells match")
+        out.append(f"shell matrix: all {len(_asked(results))} shells match")
     return "\n".join(out) + "\n"
 
 
@@ -366,8 +375,9 @@ def main(argv):
             print(fault[0])
             return 1
         for name, shell in shells.items():
-            print(name, shell.start if shell else "missing")
-            if shell:
+            asked = shell not in (MISSING, NOT_COMPARED)
+            print(name, shell.start if asked else shell)
+            if asked:
                 print("  ", build_argv(shell, commands(name)["install"]))
         return 0
     with ThreadPoolExecutor(max_workers=len(SHELL_NAMES)) as pool:

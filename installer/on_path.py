@@ -68,7 +68,7 @@ def found_row(run, name, expected, file):
 def login_files(run):
     """The files the person's shell reads as a login shell, in order, the one a line for PATH goes in first; none for a
     shell not known here. Only a shell's own rules say which: bash reads the first of its three and no other."""
-    shell = Path(os.environ.get("SHELL") or ("zsh" if sys.platform == "darwin" else "bash")).name
+    shell = Path(shells.own_shell()).name
     if shell == "zsh":
         folder = Path(os.environ.get("ZDOTDIR") or run.home)
         return [folder / name for name in (".zprofile", ".zshrc", ".zshenv")]
