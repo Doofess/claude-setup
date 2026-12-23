@@ -1,4 +1,5 @@
-"""The programs the installer calls, each found on PATH: the one way it reaches anything outside the home."""
+"""The programs the installer calls, each found on PATH: the one way it reaches anything outside the home, but for a
+vendor's release, which tools.py downloads itself."""
 import contextlib
 import os
 import shutil
