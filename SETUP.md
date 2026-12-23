@@ -18,7 +18,7 @@ These commands are the person's to run themselves:
 | System | Command | When |
 |---|---|---|
 | All | `claude`, once, and its sign-in | before the first run, if Claude Code has never started on this PC |
-| All | `gh auth login` | step 4 |
+| All | `gh auth login` | step 1 if the GitHub CLI is there already, else step 4 |
 | macOS | Homebrew's install command, from https://brew.sh, and the lines it prints at its end | step 1 |
 | Ubuntu, Debian | `sudo apt-get update && sudo apt-get install -y git python3` | step 1, if one is missing |
 | Ubuntu, Debian | the `sudo` command the installer prints | step 4 |
@@ -31,11 +31,13 @@ Try each one's command, and install only what is missing.
 - Windows, in PowerShell: `irm https://claude.ai/install.ps1 | iex`
 - macOS, Ubuntu, Debian: `curl -fsSL https://claude.ai/install.sh | bash`
 
+**The GitHub sign-in**, on every system, only if the GitHub CLI is there already (`gh --version`): where `gh auth status` says that nobody is signed in, have the person run `gh auth login` now, as step 4 says. Where the GitHub CLI is missing, leave it: the first run gets it, and the sign-in comes after that.
+
 **Windows.** Windows may ask the person for permission during a winget install, so tell them before you start one.
 - Git for Windows, with its Git Bash, which Claude Code runs the setup's hooks in: `git --version`. To install: `winget install -e --id Git.Git --accept-package-agreements --accept-source-agreements`
 - Python 3.11 or later: `python --version`. To install: `winget install -e --id Python.Python.3.14 --accept-package-agreements --accept-source-agreements`
 - Windows Terminal, opened once by the person: it writes its settings file at its first start, and the installer only changes a file that is there.
-- Node, only if they want the designer (step 3), as the installer does not install it: `node --version`. To install: `winget install -e --id OpenJS.NodeJS --accept-package-agreements --accept-source-agreements`
+- Node, only if they want the designer (ask them now; step 3 says what it is), as the installer does not install it: `node --version`. To install: `winget install -e --id OpenJS.NodeJS --accept-package-agreements --accept-source-agreements`
 
 **macOS**
 - Homebrew: `brew --version`. Installing it asks for a password, so it is the person's.
@@ -69,8 +71,10 @@ On a new PC, run `python install.py` with no options. With nobody at a terminal 
 | The wiki's folder | `--wiki-folder FOLDER` | Where its clone is, or is to be. Propose the repository's name in the projects folder. |
 | Synced folder | `--synced-folder FOLDER` or `--no-synced-folder` | A folder that a sync service (OneDrive, Dropbox and the like) keeps the same on all their PCs. Claude's memory goes there, and so do their keybindings, which only PCs on the same system share. It is the same folder as on their other PCs, where `~/.claude/claude-setup.json` names it. The service must be running on this PC first. |
 | better-tui | `--better-tui` or `--no-better-tui` | A status bar and session cards for Claude Code. The installer installs it once and never updates it. |
-| The designer, asked on Windows only | `--designer` or `--no-designer` | A graphic-designer agent, started with the `designer` command. Its tools are large downloads, and Windows may ask for permission several times, so someone must be at the PC. It is not supported on macOS and Linux yet. |
+| The designer, asked on Windows only | `--designer` or `--no-designer` | A graphic-designer agent, started with the `designer` command. Its tools are large downloads. It is not supported on macOS and Linux yet. |
 | A line in the shell's profile, asked on macOS only, where it is needed | `--shell-profile-line` or `--no-shell-profile-line` | It puts `~/.local/bin` on PATH, so that a terminal finds the `lead` command. |
+
+On Windows, tell the person to stay at the PC for this run: Windows may ask them for permission for the GitHub CLI and PowerShell 7, and several times more for the designer's tools.
 
 Then run it with every answer, on Windows for example:
 
@@ -87,7 +91,7 @@ Add the person's other projects here too, if they have clones on this PC ([Their
 On a new PC, expect the first run to end with failures: it says how to repair each. Hand over what is the person's, in this order:
 
 1. **The `sudo` command, on Ubuntu and Debian.** The installer never runs `sudo`. For the tools that need it, it prints one command, several lines long. Give the person all of it, unchanged, to paste into a terminal.
-2. **The GitHub sign-in, on every system.** The GitHub CLI must be signed in for two things: to clone and update a private wiki, and to give each clone that lacks a commit identity one from that account, in that clone alone. The account must be allowed to read the wiki. If `gh auth status` says that it is signed in, there is nothing to do. If the GitHub CLI was on the PC from the start, do this before the first run. Otherwise that run installs it, or on Ubuntu and Debian the command above does, and the person then opens a new terminal and runs `gh auth login`, choosing GitHub.com, HTTPS and the web browser.
+2. **The GitHub sign-in, on every system.** The GitHub CLI must be signed in for two things: to clone and update a private wiki, and to give each clone that lacks a commit identity one from that account, in that clone alone. The account must be allowed to read the wiki. If `gh auth status` says that it is signed in, as after step 1, there is nothing to do. Otherwise the first run has installed the GitHub CLI, or on Ubuntu and Debian the command above has. The person opens a new terminal and runs `gh auth login`, choosing GitHub.com, HTTPS and the web browser.
    - It may also ask whether git should use the GitHub CLI's sign-in. A yes can write that to their global git config, but never a name or an email. The installer works with either answer. (Read in the source of the GitHub CLI 2.108.0, not seen in a run.)
 
 Then run `python install.py` again, with no options. The wiki and the identities come with this run.
@@ -100,7 +104,7 @@ python install.py --check --json
 
 It changes nothing, and exits 0 when no row fails. Each of its `rows` has a `status`:
 - `ok`: as it should be.
-- `kept`: not as the setup would have it, and fine. It is the person's own, or `actual` says what it waits for, such as a new terminal or the next login.
+- `kept`: not as the setup would have it, and no failure. It is the person's own or their choice, or it waits for something, such as a new terminal or the next login. `actual` says which. Some are for the person to settle, such as a memory file that is there twice.
 - `FAIL`: do what its `repair` says, or give it to the person if it needs their password, their sign-in or their hand. Then run the installer and the check again.
 
 If a row fails the same way after its repair, stop. Tell the person its `expected`, `actual` and `repair`, and do not work around it.
@@ -131,14 +135,14 @@ python install.py
 
 It asks nothing. If it stops and names a choice, a newer version has one more: ask the person and add its option. Then do step 5.
 
-To change a choice, run the installer with that option alone. An option that starts with `--no-` stops the installer from installing and checking the thing, and removes nothing. `--check` takes none of the choices, as it goes by those already made.
+To change a choice, run the installer with that option alone. With an option that starts with `--no-`, the installer sets the thing up no more, and removes nothing that is there. `--check` takes none of the choices, as it goes by those already made.
 
 ## A PC that `install.ps1` set up
 
 `install.py` takes over from `install.ps1`, the older installer for Windows, at its first run on the PC. Tell the person before that run:
 - With nobody at a terminal, it takes over what the PC had without asking: the projects folder, the wiki, the synced folder in OneDrive, the designer, better-tui and the projects set up there. It prints them under "Your choices, as this PC had them before". To have one otherwise, add its option to that run.
 - If the PC has no answer to a choice, it writes nothing and names it, as on a new PC: better-tui, say, where that was never installed. Ask the person that one.
-- It takes away the old `lead` and `designer` commands, after a copy into `~/.claude/backups`, and writes its own in `~/.local/bin`.
+- It takes away the old `lead` and `designer` commands, after a copy into `~/.claude/backups`, and writes its own in `~/.local/bin`: `designer` only if they have the designer.
 - From then on `install.ps1` refuses every run but `-Check` there, and the check that counts is `python install.py --check`. Its `-Project` is now `--project`, which is a whole run and is needed only once for each project.
 
 If your own session was started with the `lead` command, have the person start a plain `claude` in a new terminal for this, as the run takes that command's old file away. Update the clone with `git pull`, run `python install.py`, show the person the choices it took, and do step 5.
