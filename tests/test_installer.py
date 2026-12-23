@@ -127,6 +127,16 @@ class CheckTest(InstallerTest):
         self.pc.put(".claude/skills/advisor-switch/advisor.py", "old")
         self.assertEqual(self.pc.row("Global skills")["actual"], "advisor-switch differs (advisor.py)")
 
+    def test_no_row_is_ok_when_the_commits_files_cannot_be_read(self):
+        self.pc.install()
+        ran = self.pc.install("--check", "--json", env={"PATH": str(self.pc.tmp)})
+        self.assertEqual(ran.code, 1)
+        rows = {row["name"]: row for row in json.loads(ran.out)["rows"]}
+        for name in ("Global rules", "Global skills", "Saved workflows"):
+            self.assertEqual((rows[name]["status"], rows[name]["actual"]),
+                             ("FAIL", "unreadable: git not found on PATH"))
+        self.assertNotIn("ok", [row["status"] for row in rows.values()])
+
     def test_a_folder_with_letters_outside_ascii_reads_right(self):
         # Piped, Python writes Windows' own code page, which has no such letter and cannot be read as UTF-8 either.
         clone = self.pc.folder / "h\u00f6me \u05e8" / "claude-setup"

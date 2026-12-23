@@ -17,7 +17,7 @@ class Run:
         self.home = Path.home()
         self.claude = self.home / ".claude"
         self.failures = []
-        self._files, self._state, self._backup = {}, None, None
+        self._files, self._unread, self._state, self._backup = {}, {}, None, None
 
     @property
     def state(self):
@@ -35,11 +35,16 @@ class Run:
         return path.relative_to(self.home).as_posix()
 
     def files(self, part):
-        """What part.files() says, asked once a run; nothing, and a failure of the run, when it cannot say."""
+        """What part.files() says, asked once a run; nothing, and a failure of the run, when it cannot say, and then
+        rows() lets none of the part's rows pass."""
         if part not in self._files:
             self._files[part] = {}
             with self.step(part):
-                self._files[part] = part.files(self)
+                try:
+                    self._files[part] = part.files(self)
+                except Exception as error:
+                    self._unread[part] = error
+                    raise
         return self._files[part]
 
     @contextlib.contextmanager
@@ -57,7 +62,11 @@ class Run:
     def rows(self, part):
         """The part's rows, or one failing row with why it has none."""
         try:
-            return part.rows(self)
+            rows = part.rows(self)
+            # Why: a row reckoned from no files would find nothing wrong and say ok.
+            if part in self._unread:
+                raise self._unread[part]
+            return rows
         except Exception as error:
             return [report.Row(part.name, "a check that runs", "unreadable: %s" % (error or type(error).__name__),
                                report.FAIL)]
