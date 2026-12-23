@@ -24,6 +24,10 @@ folder, command = {
     "sharkdp.pastel": ("LOCALAPPDATA/Microsoft/WinGet/Packages/sharkdp.pastel_Microsoft.Winget.Source_8wekyb3d8bbwe/"
                        "pastel-v0.12.0-x86_64-pc-windows-msvc", "pastel"),
     "Python.Python.3.13": ("LOCALAPPDATA/Programs/Python/Launcher", "py"),
+    # Its other installer, a zip, is what winget may take without the machine's scope (its manifest, 26.12.1).
+    "OpenJS.NodeJS": ("ProgramFiles/nodejs" if "machine" in args else
+                      "LOCALAPPDATA/Microsoft/WinGet/Packages/OpenJS.NodeJS_Microsoft.Winget.Source_8wekyb3d8bbwe/"
+                      "node-v26.12.1-win-x64", "node"),
 }[args[args.index("--id") + 1]]
 variable, _, folder = folder.partition("/")
 folder = pathlib.Path(os.environ[variable], folder)
@@ -35,13 +39,17 @@ folder.mkdir(parents=True, exist_ok=True)
 if command == "inkscape.com":
     (folder / command).write_text("a program")
 else:
-    shutil.copy(pathlib.Path(%r, command + ".cmd"), folder)
+    store = pathlib.Path(%r)
+    shutil.copy(store / (command + ".cmd"), folder)
+    if command == "node":
+        shutil.copy(store / "npm.cmd", folder)
 """
 
 
 class ToolsBase(InstallerTest):
     PARTS = ("designer_tools",)
-    NAMES = ("Python 3.13", "resvg", "ImageMagick 7", "Inkscape", "pastel", "svgo", "vtracer", "rembg", "Playwright")
+    NAMES = ("Python 3.13", "resvg", "ImageMagick 7", "Inkscape", "pastel", "Node", "svgo", "vtracer", "rembg",
+             "Playwright")
 
     def rows(self):
         """The rows this part shows of its own: none where it is not on."""
@@ -103,6 +111,75 @@ class WingetTest(ToolsBase):
 
 
 @unittest.skipUnless(WINDOWS, "the designer is supported on Windows alone so far")
+class NodeTest(ToolsBase):
+    """Node, which brings the npm that svgo and Playwright come from, and runs both (the owner's K1, on #533)."""
+
+    def test_a_pc_without_it_gets_it_and_what_needs_it_in_the_same_run(self):
+        tools_share.missing(self.pc, "node", "npm", "svgo")
+        shutil.rmtree(self.local / "designer-tools")
+        self.assertRow("Node", "FAIL", "not found")
+        ran = self.installed()
+        self.assertEqual(self.pc.calls("winget"), [[
+            "install", "-e", "--id", "OpenJS.NodeJS", "--scope", "machine", "--source", "winget", "--silent",
+            "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"]])
+        self.assertIn("    installing Node with winget: Windows may ask for your permission\n", ran.out)
+        self.assertEqual([call[:2] for call in self.pc.calls("npm")], [["install", "-g"], ["install", "playwright"]])
+        self.assertRow("Node", "kept", self.pc.home / "Program Files/nodejs/node")
+        self.assertRow("svgo", "kept")
+        self.assertRow("Playwright", "ok")
+        self.installed()
+        self.assertEqual((len(self.pc.calls("winget")), len(self.pc.calls("npm"))), (1, 2))
+
+    def test_where_its_install_fails_what_needs_it_has_its_repair_and_the_next_run_gets_all(self):
+        tools_share.missing(self.pc, "node", "npm", "svgo")
+        self.pc.fake("winget", "sys.exit(1)")
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        for failure in ("Node: winget install OpenJS.NodeJS ended with exit code 0x1, and there is no node",
+                        "svgo: npm not found on PATH", "Playwright: node not found on PATH"):
+            self.assertIn("  - Designer tools: %s\n" % failure, ran.out)
+        repair = self.assertRow("Node", "FAIL", "not found")["repair"]
+        self.assertRegex(repair, r"run .*install\.py")
+        self.assertEqual(self.assertRow("svgo", "FAIL", "not found")["repair"], repair)
+        self.assertEqual(self.assertRow("Playwright", "FAIL", "no Node")["repair"], repair)
+        self.pc.fake("winget", WINGET % str(tools_share.store(self.pc)))
+        self.installed()
+        for name in ("Node", "svgo", "Playwright"):
+            self.assertNotEqual(self.pc.row(name)["status"], "FAIL")
+
+    def test_one_the_run_installs_and_cannot_find_sends_the_person_to_a_new_terminal(self):
+        tools_share.missing(self.pc, "node", "npm", "svgo")
+        self.pc.fake("winget")  # it goes well, and Node is where this terminal's PATH does not lead
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertIn("  - Designer tools: Node: winget install OpenJS.NodeJS ended with exit code 0x0, and there is no "
+                      "node\n", ran.out)
+        for name in ("Node", "svgo", "Playwright"):
+            self.assertRegex(self.assertRow(name, "FAIL")["repair"], r"^open a new terminal, then run .*install\.py\S* again$")
+        for file in ("node.cmd", "npm.cmd"):  # the new terminal, whose PATH has it
+            (tools_share.store(self.pc) / file).rename(self.pc.bin / file)
+        self.installed()
+        self.assertRow("Node", "ok")
+        self.assertRow("svgo", "kept")
+
+    def test_with_no_winget_all_three_rows_name_where_it_comes_from(self):
+        tools_share.missing(self.pc, "node", "npm", "svgo", "winget")
+        for name in ("Node", "svgo", "Playwright"):
+            self.assertRegex(self.assertRow(name, "FAIL")["repair"], "App Installer.*Microsoft Store.*install.py")
+
+    def test_one_there_without_npm_is_left_alone_and_npm_is_the_persons_to_add(self):
+        tools_share.missing(self.pc, "npm", "svgo", "resvg")
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertRow("Node", "ok", self.pc.bin / "node")
+        self.assertNotIn("OpenJS.NodeJS", [word for call in self.pc.calls("winget") for word in call])
+        self.assertIn("  - Designer tools: svgo: npm not found on PATH\n", ran.out)
+        self.assertRegex(self.assertRow("svgo", "FAIL", "not found")["repair"],
+                         r"npm.*https://nodejs\.org.*new terminal.*install\.py")
+        self.assertRow("resvg", "kept")  # and the rest is installed all the same
+
+
+@unittest.skipUnless(WINDOWS, "the designer is supported on Windows alone so far")
 class NpmTest(ToolsBase):
     def test_svgo_comes_from_npm_in_its_own_folder(self):
         tools_share.missing(self.pc, "svgo")
@@ -110,16 +187,6 @@ class NpmTest(ToolsBase):
         self.installed()
         self.assertEqual(self.pc.calls("npm"), [["install", "-g", "svgo"]])
         self.assertRow("svgo", "kept", self.pc.home / "AppData/Roaming/npm/svgo.cmd")
-
-    def test_without_node_the_row_says_how_to_get_it(self):
-        # As install.ps1 does: Node is the person's to install, and the rest is installed all the same.
-        tools_share.missing(self.pc, "svgo", "npm", "resvg")
-        ran = self.pc.install()
-        self.assertEqual(ran.code, 1, ran)
-        self.assertIn("  - Designer tools: svgo: npm not found on PATH\n", ran.out)
-        self.assertRegex(self.assertRow("svgo", "FAIL", "not found")["repair"],
-                         r"winget install OpenJS\.NodeJS.*new terminal.*install\.py")
-        self.assertRow("resvg", "kept")
 
 
 @unittest.skipUnless(WINDOWS, "the designer is supported on Windows alone so far")
@@ -260,13 +327,6 @@ class PlaywrightTest(ToolsBase):
         self.pc.answer("node", [cli, "install", "chromium"], share.NODE)
         self.installed()
 
-    def test_without_node_the_row_says_how_to_get_it(self):
-        tools_share.missing(self.pc, "node", "npm")
-        ran = self.pc.install()
-        self.assertEqual(ran.code, 1, ran)
-        self.assertRegex(self.assertRow("Playwright", "FAIL", "no Node")["repair"],
-                         r"winget install OpenJS\.NodeJS.*new terminal.*install\.py")
-
 
 @unittest.skipUnless(WINDOWS, "the designer is supported on Windows alone so far")
 class PhotoshopTest(ToolsBase):
@@ -369,7 +429,7 @@ class EveryToolTest(ToolsBase):
         nowhere = ("http://127.0.0.1:9/vtracer.zip", "0" * 64)  # no test downloads the real one
         installer_vendor.repin(self.pc, "VTRACER", {"AMD64": nowhere})
         self.pc.env["PROCESSOR_ARCHITECTURE"] = "AMD64"
-        tools_share.missing(self.pc, *share.COMMANDS, "py")
+        tools_share.missing(self.pc, *share.COMMANDS, "py", "node", "npm")
         (self.pc.home / "Program Files/Inkscape/bin/inkscape.com").unlink()
         for folder in (share.python(self.pc), self.local / "designer-tools", self.local / "ms-playwright"):
             shutil.rmtree(folder)
@@ -391,7 +451,6 @@ class EveryToolTest(ToolsBase):
 
     def test_one_that_fails_costs_no_other(self):
         self.pc.fake("winget", "sys.exit(1)")
-        self.pc.fake("npm", "sys.exit(1)")
         ran = self.pc.install()
         self.assertEqual(ran.code, 1, ran)
         for name in self.NAMES:

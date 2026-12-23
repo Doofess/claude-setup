@@ -118,7 +118,7 @@ name = "Installer designer setup"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "The installer writes the `designer` command and its settings file and installs the tools, third-party plugins and taste-notes folder the designer uses, with a row for Photoshop; install.py does so where the person chose the designer, with the taste notes only where there is a synced folder, leaves a tool that is there already alone, says before it starts an installer that may need Windows' permission prompt, names each missing tool's repair, and says on macOS and Linux that it is not supported there yet."
+does = "The installer writes the `designer` command and its settings file and installs the tools, third-party plugins and taste-notes folder the designer uses, with a row for Photoshop; install.py does so where the person chose the designer, with the taste notes only where there is a synced folder, installs Node too where the PC has none, leaves a tool that is there already alone, says before it starts an installer that may need Windows' permission prompt, names each missing tool's repair, and says on macOS and Linux that it is not supported there yet."
 decided = "#182, #196, #197, #198, #201, #215, #220, #285, #452, #512"
 
 [feature.installer-lead-launcher]
