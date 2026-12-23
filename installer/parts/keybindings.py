@@ -15,7 +15,7 @@ SHARED = {"win32": "keybindings.json", "darwin": "keybindings.macos.json"}.get(s
 
 
 class Keybindings(Part):
-    name = "Keybindings"
+    name = "Keybindings sync"
     order = 75
     old_installer = True
     options = (synced.SYNCED_FOLDER,)

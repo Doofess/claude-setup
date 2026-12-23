@@ -120,6 +120,18 @@ class FirstSyncTest(MemoryTest):
             "MEMORY.md": "- [B](b-DESK.md) \u2014 b\n- [T](Topic.md) \u2014 t\n- [N](notes-DESK) \u2014 n\n",
             "b.md": "theirs\n", "b-DESK.md": "mine\n", "Topic.md": "same\n", "Notes": "theirs\n", "notes-DESK": "mine\n"})
 
+    def test_an_index_whose_name_is_written_otherwise_is_the_index_still(self):
+        for mine, theirs in (("memory.md", "MEMORY.md"), ("MEMORY.md", "Memory.md"), ("memory.md", None)):
+            with self.subTest((mine, theirs)):
+                self.pc = self.make_pc(self.PARTS)
+                self.shared = self.pc.home / "Synced/memory"
+                self.memory({mine: "- [A](a.md)\n", "a.md": "a\n"})
+                if theirs:
+                    self.pc.put(theirs, "- [B](b.md)\n", under=self.shared)
+                self.installed()
+                index = "- [B](b.md)\n- [A](a.md)\n" if theirs else "- [A](a.md)\n"
+                self.assertEqual(self.files(self.shared), {theirs or "MEMORY.md": index, "a.md": "a\n"})
+
     @unittest.skipUnless(sys.platform == "linux", "only Linux keeps two files whose names differ in case alone")
     def test_a_link_written_as_one_file_is_never_led_to_another(self):
         self.memory({"MEMORY.md": "- [1](x.md) \u2014 1\n- [2](X.md) \u2014 2\n", "x.md": "one\n", "X.md": "two\n"})
@@ -582,10 +594,10 @@ class KeybindingsTest(SyncedTest):
 
     def test_the_one_side_that_has_them_gives_them_to_the_other(self):
         self.write(self.here, "mine", 0)
-        self.assertEqual(self.pc.row("Keybindings")["status"], "kept")  # the next install's, and nothing is wrong
+        self.assertEqual(self.pc.row("Keybindings sync")["status"], "kept")  # the next install's, and nothing is wrong
         self.installed()
         self.assertEqual(self.both(), ("mine", "mine"))
-        self.assertEqual((self.pc.row("Keybindings")["status"], self.pc.row("Keybindings")["actual"]), ("ok", "the same"))
+        self.assertEqual((self.pc.row("Keybindings sync")["status"], self.pc.row("Keybindings sync")["actual"]), ("ok", "the same"))
         self.here.unlink()
         self.installed()
         self.assertEqual(self.both(), ("mine", "mine"))
@@ -593,7 +605,7 @@ class KeybindingsTest(SyncedTest):
     def test_no_side_has_any(self):
         self.installed()
         self.assertEqual(self.both(), (None, None))
-        self.assertEqual(self.pc.row("Keybindings")["status"], "ok")
+        self.assertEqual(self.pc.row("Keybindings sync")["status"], "ok")
 
     def test_another_systems_are_never_taken_nor_touched(self):
         others = {"keybindings.json", "keybindings.macos.json", "keybindings.linux.json"} - {self.SHARED}
@@ -652,7 +664,7 @@ class KeybindingsTest(SyncedTest):
         self.pc.choose(syncedFolder=str(self.pc.home / "Dropbox/Claude"))
         self.assertEqual(self.pc.install().code, 1)
         self.assertFalse((self.pc.home / "Dropbox").exists())
-        self.assertEqual(self.pc.row("Keybindings")["status"], "FAIL")
+        self.assertEqual(self.pc.row("Keybindings sync")["status"], "FAIL")
 
     def test_no_synced_folder_leaves_them_alone(self):
         self.write(self.here, "mine", 0)

@@ -204,7 +204,10 @@ def project(path):
 def copy(run, kept, shared):
     """Put each file of the folder kept into shared, where nothing is lost: a file that is there with other text stays,
     and this PC's goes beside it under a name of its own. Their index, MEMORY.md, gets the lines it lacks."""
-    if not kept.is_dir():
+    # Why \\?\: without it Windows, as it comes, says of a path past 260 characters that nothing is there, and a clone's
+    # memory folder can have one that long. Claude Code writes there all the same.
+    reach = Path("\\\\?\\%s" % kept) if os.name == "nt" else kept
+    if not reach.is_dir():
         report.line("no memory yet in %s" % run.show(kept))
         return
     # Why once more, whatever named() took: a link too can lead there, and a drive or a home copied into the synced
@@ -213,13 +216,15 @@ def copy(run, kept, shared):
     if wide == Path(wide.anchor) or any(held.resolve().is_relative_to(wide) for held in (run.home, shared)):
         raise ValueError("%s holds far more than a clone's memory, so nothing is copied from it: give the clone a "
                          "folder of its own, in %s of its %s" % (run.show(kept), KEY, LOCAL))
-    mine = files(kept)
-    index = mine.pop(INDEX, None)
+    mine = files(reach)
     # Why by their names in small letters: two that differ in case alone are one file on Windows and macOS.
     theirs = {name.casefold(): name for name in files(shared)}
+    small = {name.casefold(): name for name in mine}
+    index = mine.pop(INDEX if INDEX in mine else small.get(INDEX.casefold()), None)
+    to = shared / theirs.get(INDEX.casefold(), INDEX)
     placed = {name: place(run, file, shared, name, theirs) for name, file in mine.items()}
     if index:
-        merge(run, index, shared / INDEX, placed)
+        merge(run, index, to, placed)
 
 
 def files(top):
