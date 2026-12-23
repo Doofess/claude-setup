@@ -13,7 +13,7 @@ import os
 import re
 import shutil
 
-from .. import commands, jsonfile, report
+from .. import commands, jsonfile, launchers, on_path, report
 from ..part import Part
 from ..report import FAIL, KEPT, OK, Row
 
@@ -104,6 +104,11 @@ def version_row(run):
     name, expected = "Claude Code version", ">= %s, native installer" % ".".join(map(str, FLOOR))
     own = "install Claude Code with its native installer, as %s says, then open a new terminal" % SETUP
     if not shutil.which("claude"):
+        # Where its installer puts it, and where no terminal looks yet right after that installer ran (#543).
+        folder = launchers.folder(run)
+        if shutil.which("claude", path=str(folder)):
+            return Row(name, expected, "installed in %s, where this terminal does not find it" % run.show(folder), FAIL,
+                       on_path.cure(run))
         return Row(name, expected, "claude not found on PATH", FAIL, own)
     try:
         found = re.search(rb"\d+\.\d+\.\d+", commands.output("claude", "--version", timeout=60))
