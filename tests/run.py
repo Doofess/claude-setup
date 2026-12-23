@@ -16,7 +16,8 @@ whole-run lock, one for each user: a file in the temp folder on Windows, in the 
 Every run keeps its temp files in a run folder of its own under %TEMP%\\claude\\claude-setup-tests, on macOS and Linux
 claude-setup-tests-<uid> in the temp folder (RUN_PY_TEMP names another parent), each worker in a folder of its own there,
 names it in RUN_PY_RUN_FOLDER for the files its tests share, and removes it when it ends, red or green; it first removes
-the run folders there that killed runs left, once a day old.
+the run folders there that killed runs left, once a day old. On Windows it holds one of Git's shells open meanwhile, so
+that the shells its tests start all have a /tmp that stays.
 """
 import argparse
 import contextlib
@@ -27,6 +28,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -36,6 +38,8 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from fractions import Fraction
 from typing import NamedTuple
+
+from support import posix_shell
 
 if sys.platform == "win32":
     import msvcrt
@@ -322,6 +326,24 @@ def sweep(parent, now):
 
 
 @contextlib.contextmanager
+def git_shell_open():
+    """On Windows, one of Git's shells held open for the block, started with the caller's own temp folder."""
+    shell = posix_shell() if sys.platform == "win32" else None
+    if not shell:
+        yield
+        return
+    # Why: every shell of one Git install takes /tmp from the TEMP of the first of them alive, until the last one ends. A
+    # test's own shell being first, its temp folder's removal made each shell started beside it, another worker's hook
+    # among them, print "could not find /tmp" on stderr (#519). Why the caller's TEMP and not the run folder: a Git Bash
+    # window opened during a run would be left with a /tmp the run then removes.
+    # Why it waits for the line: Popen returns before the shell has set /tmp. A killed run closes the pipe, which ends it.
+    with subprocess.Popen([shell, "-c", "echo up; read line"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as held_open:
+        held_open.stdout.readline()
+        yield
+
+
+@contextlib.contextmanager
 def run_temp():
     """A run folder of this run's own under the parent for the block, as the temp folder of this process and every
     process it starts, removed at the block's end whatever the run's result. A killed run leaves its folder, so each
@@ -453,7 +475,9 @@ def main(argv=None, clock=time.monotonic):
     # Why the lock comes before discovery: the workers find the tests again once the wait ends, so tests found before
     # a long wait could differ from theirs, and each unit's index would name another unit (PR #283 review).
     whole = args.pattern is None and not args.list
-    with whole_run(os.path.abspath(args.start), clock) if whole else contextlib.nullcontext(), run_temp() as temp:
+    # Why the shell comes before the run folder: it takes the caller's temp folder, which run_temp changes.
+    with whole_run(os.path.abspath(args.start), clock) if whole else contextlib.nullcontext(), \
+            contextlib.nullcontext() if args.list else git_shell_open(), run_temp() as temp:
         return suite(args, clock, temp)
 
 
