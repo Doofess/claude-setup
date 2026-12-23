@@ -48,7 +48,7 @@ You build the installers and what they install: `install.ps1`, in charge on a PC
 - Scratch files go only under `<scratchpad>/<ticket>/` (say `.../scratchpad/i94/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it; the isolation check refuses a short `HOMEOF~1` one): other agents share the scratchpad.
 
 ## Pitfalls
-- **The new installer is standard library only, Python 3.11 or later**, one module per concern in `installer/`. An older Python must still parse `install.py` as far as its version check, or the person gets a syntax error in place of the one clear line.
+- **The new installer is standard library only, Python 3.11 or later**, one module per concern in `installer/`. All of `install.py` must still parse on an older Python, and its version check runs before it imports anything from `installer/`, or the person gets a traceback in place of the one clear line.
 - **Windows PowerShell 5.1 parses `install.ps1`.** Write it for 5.1: `if`/`else` in place of `? :`, `??` and `?.`; separate statements in place of `&&` and `||`; ASCII only, with `[char]` codes for anything else (5.1 reads a file without a BOM as ANSI). The file is CRLF.
 - **Run a real installer only as a check** (`install.ps1 -Check`, `install.py --check`). A full run from a worktree puts the branch's skills and rules on the PC. Installing is done from main after the merge, and proving a PC is the machine checker's.
 - A check writes nothing, ever; a test pins it. A new step needs its own dry branch.
