@@ -3,6 +3,7 @@ on Windows, and the Python the hooks' own line picks there. All of it only reads
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 from . import commands
@@ -24,6 +25,12 @@ def new_terminal_path():
         path = ";".join(map(registry_path, PATH_KEYS))
     return [os.path.expandvars(entry.strip()) if os.name == "nt" else entry for entry in path.split(os.pathsep)
             if entry.strip()]
+
+
+def own_shell():
+    """The program of the person's own shell on Linux and macOS: what their login says it is, else the system's usual one.
+    The installer writes into its startup files alone (on_path.py), and shell_matrix.py compares it alone (#535)."""
+    return os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/bash")
 
 
 def registry_path(key):
