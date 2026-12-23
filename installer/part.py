@@ -27,6 +27,11 @@ class Part:
         """Add to the argparse parser what a single run is told, which nothing remembers; run.args then has it. A choice
         that stays is one of options, not a flag of this kind."""
 
+    def read(self, run):
+        """Read the files of the person's that install() changes, and let the jsonfile.Unreadable out of one it could
+        spoil: the run then stops with it, before it asks or writes anything. Asked of every part, with run.choices
+        still empty. A fault that need not cost the rest is install()'s to raise."""
+
     def files(self, run):
         """The whole files it owns, path on the PC to bytes. Only reads, as a check asks too. The run does the rest: it
         stops at one that is the person's, records them, backs up and writes each that is missing or differs. A file

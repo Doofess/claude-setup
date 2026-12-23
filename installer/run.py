@@ -117,7 +117,10 @@ class Run:
             # of that name is the person's. A part that is off is not here, so all it put on the PC stays the setup's.
             before = {name for name in files.get(part.key, []) if os.path.lexists(self.home / name)}
             files[part.key] = sorted({*before, *map(self.name, self.files(part))})
-        for file, new in ((self.config, self.answers), (self.state, {"repo": str(self.checkout.root), "files": files})):
+        own = {"repo": str(self.checkout.root), "files": files}
+        if self.state.old_installer_ran():
+            own["movedOver"] = True
+        for file, new in ((self.config, self.answers), (self.state, own)):
             try:
                 self._save(file, new)
             except OSError as error:
@@ -139,7 +142,7 @@ class Run:
         """Put new into the config's or the state's values, and the file where that changes them."""
         wanted = {**file.values, **new}
         if wanted != file.values:
-            self._put(file.path, jsonfile.text(wanted).encode("utf-8"))
+            self._put(file.path, jsonfile.data(wanted))
             file.values = wanted
 
     def write(self, path, data):

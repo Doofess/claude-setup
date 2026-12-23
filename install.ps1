@@ -257,7 +257,7 @@ function Remove-ClonePluginDirs($settings, [string]$repoDir, [scriptblock]$git =
 #                   by Remove-DroppedSkillOverrides, from the record Save-SkillOverrides keeps
 #   permissions     arrays unioned, scalars repo
 #   modelSettings   per model and per key (repo wins): other models and the keys the template doesn't set survive;
-#                   a key it sets (claude-opus-5-5's autoCompactWindow) is put back on every install
+#                   a key it sets (each Opus's effortLevel and autoCompactWindow, #524) is put back on every install
 #   everything else replaced wholesale by the repo's value
 # A key the template does not hold stays as the PC has it. theme and statusLine left the template with #324: step 5
 # takes our own status line out (Remove-RetiredStatusBar, another app's stays, #209), and no step moves a theme since
