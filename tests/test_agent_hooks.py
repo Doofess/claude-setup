@@ -1215,6 +1215,27 @@ class VerifierGitGuardJobsTest(GuardCase):
         ):
             self.allowed(command, tool=tool)
 
+    def test_the_machine_checker_can_run_every_command_setup_check_gives_it(self):
+        # SIM 0007 attempt 12 (#538): the skill had the checker read `git config user.name` and `user.email`, and the guard
+        # refused the two in one call. Each command here is read from the skill as written, so a new one is tried too;
+        # what the guard refuses is what the skill leaves to the user.
+        folder = os.path.join(ROOT, ".claude", "plugin", "skills", "setup-check")
+        commands = set()
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                commands |= set(re.findall(r"`((?:(?:python|pwsh|git|gh|claude|winget) |\()[^`]+)`", f.read()))
+        users = {'git -C "<repo>" pull --ff-only', 'git -C "<wiki>" ...', "gh auth login"}
+        for known in ('python -I "<repo>/shell_matrix.py"', 'python "<repo>/install.py" --check --json',
+                      'pwsh -NoProfile -File "<repo>\\install.ps1" -Check -Json', "claude plugin list --json", *users):
+            self.assertIn(known, commands)
+        for command in sorted(commands):
+            real = command.replace("...", "commit -am x")
+            for place in ("repo", "wiki", "clone"):
+                real = real.replace("<%s>" % place, ELSEWHERE + "/my " + place)
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    (self.refused if command in users else self.allowed)(real, tool=tool)
+
     def test_their_writes_are_refused(self):
         for command in ("git push origin x", "git -C C:/dev/agent-wiki commit -am x",
                         "git -C C:/dev/claude-setup pull --ff-only", "git fetch origin main:main", PR + "create --fill"):
