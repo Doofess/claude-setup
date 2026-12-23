@@ -27,18 +27,23 @@ def new_terminal_path():
 
 
 def registry_path(key):
-    """The Path value under a registry key, as it is written there; empty where the user has none. Why not through
-    PowerShell: each start of it writes a file of its own, and a check writes none. Why chcp first: reg prints in the
-    console's code page, which would turn a letter it lacks into another."""
-    done = commands.run(os.environ["COMSPEC"], "/d", "/c", r"%SYSTEMROOT%\System32\chcp.com", "65001", ">nul", "&",
-                        "reg", "query", key, "/v", "Path", cwd=os.environ["SYSTEMROOT"], console=True)
-    found = re.search(r"^ +Path +REG_\w+ {4}(.*?)\r*$", done.stdout.decode("utf-8", "replace"),
-                      re.MULTILINE | re.IGNORECASE)
+    """The Path value under a registry key, as it is written there; empty where the user has none."""
+    said, error = reg_query(key, "/v", "Path")
+    found = re.search(r"^ +Path +REG_\w+ {4}(.*?)\r*$", said, re.MULTILINE | re.IGNORECASE)
     if found:
         return found[1]
     if key == PATH_KEYS[0]:  # every Windows has this one: without it reg itself failed, and all would look missing
-        raise commands.CommandFailed("reg query %s: %s" % (key, done.stderr.decode("utf-8", "replace").strip()))
+        raise commands.CommandFailed("reg query %s: %s" % (key, error))
     return ""
+
+
+def reg_query(*args):
+    """What reg says of the registry, and its error. Why not through PowerShell: each start of it writes a file of its own,
+    and a check writes none. Why chcp first: reg prints in the console's code page, which would turn a letter it lacks
+    into another."""
+    done = commands.run(os.environ["COMSPEC"], "/d", "/c", r"%SYSTEMROOT%\System32\chcp.com", "65001", ">nul", "&",
+                        "reg", "query", *args, cwd=os.environ["SYSTEMROOT"], console=True)
+    return done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace").strip()
 
 
 def git_bash():

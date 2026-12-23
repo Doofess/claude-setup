@@ -19,8 +19,8 @@ def same(entry, folder):
     return os.path.normcase(os.path.normpath(entry)) == os.path.normcase(folder)
 
 
-def put_on_users_path(run):
-    folder = launchers.folder(run)
+def put_on_users_path(run, folder):
+    """Any folder of commands, the designer's tools' say, on the user's Path, once."""
     if any(same(entry, folder) for entry in shells.new_terminal_path()):
         return
     commands.output("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
@@ -132,7 +132,10 @@ def login_row(run, command):
 # ---- What a part calls ----
 def put(run):
     """Have a new terminal find the commands in the folder, as far as this PC lets the setup."""
-    (put_on_users_path if os.name == "nt" else put_on_login_path)(run)
+    if os.name == "nt":
+        put_on_users_path(run, launchers.folder(run))
+    else:
+        put_on_login_path(run)
 
 
 def rows(run, command):

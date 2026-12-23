@@ -1,17 +1,15 @@
 """The new installer's tools part (#526, spec #512) at its command line: the GitHub CLI, PowerShell 7 and ruff, from each
 system's package manager. Every manager is a fake, and a vendor's release comes from a server of the test's own."""
-import hashlib
-import http.server
 import io
 import json
 import os
 import subprocess
 import sys
 import tarfile
-import threading
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import installer_vendor
 from installer_harness import WINDOWS, InstallerTest
 from installer_parts import tools as share
 
@@ -298,29 +296,11 @@ class ReleaseTest(LinuxTest):
         super().setUp()
         share.missing(self.pc, "ruff")
         self.file = self.pc.home / ".local/bin/ruff"
-        served, asked = self.served, self.asked = {}, []  # each path to its bytes, and the paths asked for
-
-        class Vendor(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                asked.append(self.path)
-                self.send_response(200 if self.path in served else 404)
-                self.end_headers()
-                self.wfile.write(served.get(self.path, b""))
-
-            def log_message(self, *args):
-                pass
-
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Vendor)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        pins = {}
-        for machine in ("x86_64", "aarch64"):
-            path, data = "/ruff-%s.tar.gz" % machine, self.archive("ruff-%s/ruff" % machine)
-            self.served[path] = data
-            pins[machine] = ("http://127.0.0.1:%d%s" % (server.server_port, path), hashlib.sha256(data).hexdigest())
-        releases = self.pc.clone / "installer/releases.py"
-        releases.write_text("%s\nRUFF = %r\n" % (releases.read_text("utf-8"), pins), encoding="utf-8")
+        vendor = installer_vendor.Vendor(self)
+        self.served, self.asked = vendor.served, vendor.asked
+        installer_vendor.repin(self.pc, "RUFF", {
+            machine: vendor.serve("/ruff-%s.tar.gz" % machine, self.archive("ruff-%s/ruff" % machine))
+            for machine in ("x86_64", "aarch64")})
 
     def archive(self, name):
         """A release as the vendor packs it, the command in a folder with other files."""

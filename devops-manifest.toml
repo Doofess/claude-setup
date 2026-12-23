@@ -87,7 +87,7 @@ name = "The installer"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "install.ps1, run from the main checkout on main, backs up and puts the global layer on the PC (the global rules, skills, saved workflows, plugin copies, Matt Pocock's plugin and ruff), clones or updates the agent wiki, records its folder and sets the clones' commit identities, while install.py, its successor for Windows, macOS and Linux, puts the global rules, skills, saved workflows, the settings template, the `lead` command with its plugin copy and Matt Pocock's plugin there, with better-tui, installed once and never updated, where the person chose it, and on Windows the designer without its tools, where chosen too, installs the missing ones of the GitHub CLI, PowerShell 7 and ruff (by winget or Homebrew, on Ubuntu and Debian ruff from its pinned release and the others by a printed command, as it never runs sudo), clones or updates the configured wiki, sets a commit identity missing in either clone and shares its clone's memory and the keybindings so far, stopping before it replaces a file of the person's."
+does = "install.ps1, run from the main checkout on main, backs up and puts the global layer on the PC (the global rules, skills, saved workflows, plugin copies, Matt Pocock's plugin and ruff), clones or updates the agent wiki, records its folder and sets the clones' commit identities, while install.py, its successor for Windows, macOS and Linux, puts the global rules, skills, saved workflows, the settings template, the `lead` command with its plugin copy and Matt Pocock's plugin there, with better-tui, installed once and never updated, where the person chose it, and on Windows the designer with its tools, where chosen too, installs the missing ones of the GitHub CLI, PowerShell 7 and ruff (by winget or Homebrew, on Ubuntu and Debian ruff from its pinned release and the others by a printed command, as it never runs sudo), clones or updates the configured wiki, sets a commit identity missing in either clone and shares its clone's memory and the keybindings so far, stopping before it replaces a file of the person's."
 decided = "commit c827446, #12, #17, #47, #62, #72, #75, #77, #80, #81, #82, #87, #89, #98, #105, #220, #285, #294, #317, #324, #370, #418, #425, #452, #470, #489, #512"
 
 [feature.installer-check]
@@ -118,7 +118,7 @@ name = "Installer designer setup"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "The installer writes the `designer` command and its settings file and installs the tools, third-party plugins and taste-notes folder the designer uses, with a row for Photoshop; install.py does so where the person chose the designer, the tools and Photoshop's row still to come, with the taste notes only where there is a synced folder, and says on macOS and Linux that it is not supported there yet."
+does = "The installer writes the `designer` command and its settings file and installs the tools, third-party plugins and taste-notes folder the designer uses, with a row for Photoshop; install.py does so where the person chose the designer, with the taste notes only where there is a synced folder, leaves a tool that is there already alone, says before it starts an installer that may need Windows' permission prompt, names each missing tool's repair, and says on macOS and Linux that it is not supported there yet."
 decided = "#182, #196, #197, #198, #201, #215, #220, #285, #452, #512"
 
 [feature.installer-lead-launcher]
