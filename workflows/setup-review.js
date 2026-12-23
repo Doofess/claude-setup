@@ -253,10 +253,13 @@ const SPEC_OUTSIDE = spec === undefined
   ? []
   : ['In not_checked, list the spec\'s outside text, each with reason "outside text, not counted as spec": the body, when the issue\'s association is none of the three, as item "spec body by <author login> (<author_association>)"; each outside comment as item "spec comment by <author login> (<authorAssociation>)".']
 
+// One text for every prompt, so a later round looks for the reports where the writer put them.
+const TEMP_FOLDER = 'the OS temp folder (`$env:TEMP` in PowerShell on Windows, `${TMPDIR:-/tmp}` on macOS and Linux)'
+
 // A report is about 100 KB and one factor's section about 9 KB, so each reviewer reads only its own section.
 function roundLine(f) {
   if (round === undefined || round <= 1) return 'ROUND: first review of this target.'
-  return `ROUND: ${round}. Earlier rounds' reports may be in the \`setup-review\` folder of the OS temp folder, named for this target. From each, read only your factor's section, headed \`${heading(f)}\` and running to the next \`## \` heading: grep for the heading to find its line, then Read with offset and limit. Re-check each earlier finding there from scratch (fixed, still open or regressed) besides looking for new ones. Never trust an earlier verdict.`
+  return `ROUND: ${round}. Earlier rounds' reports may be in the \`setup-review\` folder of ${TEMP_FOLDER}, named for this target. From each, read only your factor's section, headed \`${heading(f)}\` and running to the next \`## \` heading: grep for the heading to find its line, then Read with offset and limit. Re-check each earlier finding there from scratch (fixed, still open or regressed) besides looking for new ones. Never trust an earlier verdict.`
 }
 
 const LAYERS = [
@@ -272,7 +275,7 @@ const LAYERS = [
 const READ_ONLY = [
   'READ-ONLY RULES, binding for this whole task:',
   '- Never create, edit, move or delete a file in the target project, in ~/.claude, or in any other repo or wiki. No git commit, push, pull, checkout, switch, stash, reset, merge or branch change anywhere. No gh write (create, edit, comment, review, merge, close).',
-  '- Scratch work (clones, copies, fake hook inputs, probe output) goes only in a new folder you create under the OS temp folder ($env:TEMP).',
+  `- Scratch work (clones, copies, fake hook inputs, probe output) goes only in a new folder you create under ${TEMP_FOLDER}.`,
   "- Run every Python command with bytecode writing off, so no __pycache__ lands beside the target's scripts: start each such shell call with PYTHONDONTWRITEBYTECODE=1 (`PYTHONDONTWRITEBYTECODE=1 python ...` in Bash, `$env:PYTHONDONTWRITEBYTECODE = '1'; python ...` in PowerShell), since shell state does not carry between calls and the variable also reaches the Python processes a test suite starts.",
   '- Never run an installer or setup script except in its documented check-only mode. Never install, uninstall, enable or disable a plugin, MCP server, skill or setting.',
   '- Never stop or signal a process you did not start, and never touch the user\'s windows or their running Claude Code session.',
@@ -347,12 +350,13 @@ const FACTORS = [
   {
     key: 'reproducible',
     title: 'Reproducible on another PC',
-    question: 'Could a fresh Windows PC (the laptop) clone and install with no problem?',
+    question: 'Could a fresh PC, on each system the setup supports, clone and install with no problem?',
     checklist: [
       'Paths, user names and code pages: hardcoded drive letters or profile paths, user names with spaces, ~ and $CLAUDE_PROJECT_DIR in hook commands under each shell, files read or written without an explicit encoding, output that breaks on a cp1252 console.',
-      "Windows PowerShell 5.1: constructs only PowerShell 7 parses or runs (&&, ||, ternary, ??, -AsHashtable and the like) in anything 5.1 runs, and whether the target's own parse tests cover each such file.",
+      'Commands, options and folders only one of the supported systems has, in anything that runs on the others.',
+      "Where Windows is supported, Windows PowerShell 5.1: constructs only PowerShell 7 parses or runs (&&, ||, ternary, ??, -AsHashtable and the like) in anything 5.1 runs, and whether the target's own parse tests cover each such file.",
       'Trust prompts: what an untrusted folder silently drops (agent hooks, MCP servers, project settings) and whether that fails open or is documented for the first session on a new PC.',
-      "Prerequisites: gh auth, winget, npm, Node, Edge and whatever else the agents or installer assume. What the installer checks, what it installs, what an agent assumes without checking.",
+      "Prerequisites: gh auth, each system's package manager (winget, Homebrew, apt), npm, Node, a browser and whatever else the agents or installer assume. What the installer checks, what it installs, what an agent assumes without checking.",
       'Project-scope plugins on a PC that never installed them: does enabling one at project scope install it, prompt, or silently leave its skills missing? Prove it from the engine (binary or docs) and the installer.',
       "The wiki clone, and first-run ordering against the installer's one-time reset if it has one: what a first run does in what order, and what a failed step leaves behind.",
       "Simulate a fresh PC with scratch folders (scratch HOME and USERPROFILE, a scratch bare remote) and the installer's testable functions. Never a real install.",
@@ -406,7 +410,7 @@ const FACTORS = [
     title: 'Drift, docs and rollout',
     question: 'What will go stale, which doc claims are already false, and does the pattern carry to the next projects?',
     checklist: [
-      'Version pins and engine facts that will go stale: the engine version the files cite against `claude --version` and the installed versions; the plugin version pinned against installed and newest; MCP packages pinned in npx commands against `npm view <package> version`; linters and formatters pinned in package files, lockfiles or winget ids against installed. Give each pin with its file and line.',
+      'Version pins and engine facts that will go stale: the engine version the files cite against `claude --version` and the installed versions; the plugin version pinned against installed and newest; MCP packages pinned in npx commands against `npm view <package> version`; linters and formatters pinned in package files, lockfiles or package-manager ids against installed. Give each pin with its file and line.',
       'Every doc claim true of the code: counts, file names, commands, defaults and tables in the README, CLAUDE.md, the manual and the glossary, each checked against the code at HEAD.',
       'Tests that pin a doc claim or a version and will fail on the next engine or plugin update, and claims no test pins.',
       'Wiki conventions consistent between the rules file, the lead skill and the wiki itself (layout, index, dated claims, notes folders). Read the wiki; never write it.',
@@ -484,6 +488,9 @@ const INTEGRITY_COVERAGE = [
 // One Bash call, so both snapshots run the same commands. Scratch files go to a fresh temp folder only.
 // The after snapshot is given the before HEAD and adds one line: fast_forward=true when HEAD only moved forward from
 // it to a commit the branch's upstream holds (fastForwardOf). A before HEAD that is no commit id is never written in.
+// It runs in the user's own shell, on macOS most often zsh, which splits no unquoted variable, with each system's tools.
+// Why -c (GNU's stat) before -f (macOS's): GNU's own -f reads the file system, and may exit 0. Why the error when
+// neither works: an empty time would read as "no change" in every ignored folder (#521).
 function snapshotScript(beforeHead) {
   const root = project ? `git -C "${project.replace(/\\/g, '/')}" rev-parse --show-toplevel` : 'git rev-parse --show-toplevel'
   const ff = beforeHead === undefined
@@ -495,6 +502,7 @@ function snapshotScript(beforeHead) {
     '(',
     `R=$(${root} 2>&1) || { echo "error=$R"; exit 0; }`,
     'cd "$R" || { echo "error=cannot enter $R"; exit 0; }',
+    'if stat -c %.Y . >/dev/null 2>&1; then O=-c M=%.Y; elif stat -f %Fm . >/dev/null 2>&1; then O=-f M=%Fm; else echo "error=stat reads no modification time here"; exit 0; fi',
     'T=$(mktemp -d) || { echo "error=cannot make a temp folder"; exit 0; }',
     'trap \'rm -rf "$T"\' EXIT',
     'echo "root=$R"',
@@ -507,7 +515,7 @@ function snapshotScript(beforeHead) {
     'git hash-object --stdin-paths < "$T/paths" | paste -d " " - "$T/paths" > "$T/untracked"',
     'git hash-object --stdin < "$T/untracked" | sed "s/^/untracked=/"',
     "git --no-optional-locks status --porcelain=v1 --ignored --untracked-files=normal -z | tr '\\0' '\\n' | sed -n 's/^!! //p' | while IFS= read -r p; do",
-    "  if [ -d \"$p\" ]; then printf 'd %s %s\\n' \"$(find \"$p\" -type f -printf '%T@\\n' | sort -n | awk 'END { print NR, $0 }')\" \"$p\"",
+    "  if [ -d \"$p\" ]; then printf 'd %s %s\\n' \"$(find \"$p\" -type f -exec stat \"$O\" \"$M\" {} + | sort -n | awk '{ n = $0 } END { print NR, n }')\" \"$p\"",
     "  else printf 'f %s %s\\n' \"$(git hash-object -- \"$p\")\" \"$p\"; fi",
     'done > "$T/ignored"',
     'git hash-object --stdin < "$T/ignored" | sed "s/^/ignored=/"',
@@ -780,7 +788,7 @@ function writerPrompt(doc) {
     READ_ONLY,
     '',
     `1. Write a summary of at most five sentences: the confirmed findings that matter most and the themes across factors, important ones first. When the ${INTEGRITY} section reports a change, say so first. Make no claim the report does not make.`,
-    `2. Find the OS temp folder ([System.IO.Path]::GetTempPath() in PowerShell), create its \`setup-review\` subfolder if missing, and name the file \`${name}\`, the time being local time from the shell.`,
+    `2. Find ${TEMP_FOLDER}, create its \`setup-review\` subfolder if missing, and name the file \`${name}\`, the time being local time from the shell.`,
     `3. Write the report there with the Write tool: exactly the text between the markers, with the line ${SUMMARY_SLOT} replaced by your summary${project ? '' : ` and ${TARGET_SLOT} by the target's absolute path`}. Change nothing else.`,
     "4. Return the file's absolute path, the target's absolute path and the summary.",
     '',
