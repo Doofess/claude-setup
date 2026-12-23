@@ -28,8 +28,10 @@ class Plugin(NamedTuple):
         return self.id.rpartition("@")[2]
 
 
-# Here and not in his part, as the project part leaves him to that one, whichever project turns him on.
+# Here and not in their parts: the project part leaves Matt's to that one, whichever project turns it on, and the move from
+# install.ps1 asks for better-tui.
 MATT = Plugin("mattpocock-skills@claude-plugins-official", "anthropics/claude-plugins-official")
+BETTER_TUI = Plugin("better-tui@rotemgrinhut", "Doofess/better-tui")
 
 
 class Found(NamedTuple):

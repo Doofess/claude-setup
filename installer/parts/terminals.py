@@ -226,8 +226,8 @@ def set_terminal(run, part, path):
 
 
 def ours(run, part):
-    """The start folders the setup itself has set."""
-    return run.noted(part).get("startFolders", [])
+    """The start folders the setup itself has set; until this part has set one, install.ps1's, which is recorded nowhere."""
+    return run.noted(part).get("startFolders", ["C:\\dev"] if run.state.old_installer_ran() else [])
 
 
 def git_bash_profile(bash):
