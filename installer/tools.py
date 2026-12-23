@@ -119,7 +119,10 @@ class Apt:
             return "its vendor's repository has no %s for this system on ARM: install it by hand, as %s says" % (
                 self.package, self.lacks[2])
         routes = [tool.route for tool in missing if isinstance(tool.route, Apt) and not tool.route.lacking]
-        steps = ["sudo apt-get update", "sudo apt-get install -y ca-certificates wget", "new=$(mktemp -d)",
+        steps = ["sudo apt-get update", "sudo apt-get install -y ca-certificates wget",
+                 # Why in ( ): its end, whichever step it comes at, takes the folder away, and the person's shell, which
+                 # goes on, keeps no trap. The second trap is for a shell that a Ctrl+C ends without its EXIT.
+                 "(new=$(mktemp -d)", "trap 'rm -r \"$new\"' EXIT", "trap 'exit 1' HUP INT TERM",
                  # Each tool to its end before the next, so that a fault with one leaves those before it on the PC.
                  *(step for route in routes for step in (
                      *(step % linux() for step in route.repository),
@@ -127,7 +130,7 @@ class Apt:
         # Why one command and not a line for each step: sudo, asking for the password, would drop the lines pasted after
         # it, and a step that fails must stop the rest. One for all the tools, so that the table prints it once.
         return "run this in a terminal of yours, as it asks for your password, then run %s again:\n\n%s\n" % (
-            run.checkout.command(), " && \\\n  ".join(steps))
+            run.checkout.command(), " && \\\n  ".join(steps) + ")")
 
 
 class Release:

@@ -183,7 +183,8 @@ class RunnerTest(RealInstallTest):
         self.manager("sudo", SUDO)
         self.manager("brew", BREW)
         self.pc.fake("dpkg", "print('amd64')")
-        self.pc.fake("mktemp", "print(%r)" % str(self.pc.tmp))
+        self.pc.fake("mktemp", "import tempfile\nprint(tempfile.mkdtemp())")
+        self.pc.fake("rm", "import shutil\nshutil.rmtree(args[-1])")
         self.pc.fake("wget", "open(args[args.index('-O') + 1], 'w').close()")
         installer_vendor.repin(self.pc, "RUFF", {"x86_64": installer_vendor.Vendor(self).serve("/ruff.tar.gz", self.ruff())})
 
