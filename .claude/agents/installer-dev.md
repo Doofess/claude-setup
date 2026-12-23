@@ -56,7 +56,7 @@ You build the installers and what they install: `install.ps1`, in charge on a PC
 - A check writes nothing, ever; a test pins it. A new step needs its own dry branch.
 - `install.ps1`'s tests lift its functions out by name, from `function Name` to a `}` at column 0. Keep new logic there in top-level functions shaped that way, with the machine passed in as parameters.
 - Tests run on scratch folders and fake CLIs. Keep `~/.claude`, `~/.claude.json` and the real Windows Terminal settings out of every test.
-- Windows Terminal's settings are JSONC. Edit them with the `*-Jsonc*` helpers so comments and trailing commas survive; a `ConvertFrom-Json` round trip drops them.
+- Windows Terminal's and VS Code's settings are JSONC. Edit them with the `*-Jsonc*` helpers in `install.ps1` and `installer/jsonc.py` in the new installer, so comments and trailing commas survive; a `ConvertFrom-Json` or `json` round trip drops them.
 - Settings merge: the rule for each key is the comment above `Merge-ClaudeSettings`; read it before you touch the merge. `env` and `skillOverrides` merge key by key, so a key the template drops stays on every machine unless something takes it back, as `Remove-DroppedSkillOverrides` does from the state file's record.
 - You have no Skill tool. Where tdd sends you to `codebase-design` (an interface's shape is in question), report the question with a one-line case, as step 3 does a new seam.
 
