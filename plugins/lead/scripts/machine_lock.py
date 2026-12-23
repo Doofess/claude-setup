@@ -1,11 +1,12 @@
 """usage: python -I -S <lead plugin>/scripts/machine_lock.py <command> [<argument>...]
 
-Runs the command under this PC's machine-wide lock, its input and output straight through, and exits with its exit
-code, or 127 when it cannot start; a command name is found on PATH as a shell finds it. A merge to main, an install and
-a Terminal settings edit each run under it (spec #361), so while one runs the next waits its turn, saying on stderr
-which command holds the lock, then again each minute. A caller that waits gives up, running nothing and exiting 1, once
-the process that started it is gone. The lock is freed when the command ends, or when this process does, a crash
-included; on Windows the command ends with it. A command run under the lock that runs this again goes straight on.
+Runs the command under this PC's machine-wide lock (on macOS and Linux, one for each user), its input and output
+straight through, and exits with its exit code, or 127 when it cannot start; a command name is found on PATH as a shell
+finds it. A merge to main, an install and a Terminal settings edit each run under it (spec #361), so while one runs the
+next waits its turn, saying on stderr which command holds the lock, then again each minute. A caller that waits gives
+up, running nothing and exiting 1, once the process that started it is gone. The lock is freed when the command ends, or
+when this process does, a crash included; on Windows the command ends with it. A command run under the lock that runs
+this again goes straight on.
 """
 import errno
 import os
@@ -17,8 +18,8 @@ import time
 
 # Why an OS file lock, held by this process while its command runs: one a session wrote and deleted stayed behind when
 # the session died and blocked every other until someone removed it (ADR 0005). The OS frees this one when its holder
-# ends, a crash included; the file itself stays. LEAD_MACHINE_LOCK names another file (the tests' own).
-LOCK = os.path.join(tempfile.gettempdir(), "claude-lead-machine.lock")
+# ends, a crash included; the file itself stays. LOCK, below, is its place on each system; LEAD_MACHINE_LOCK names
+# another file (the tests' own).
 # The holder's pid, command and folder fill this many bytes before the locked byte, where a waiting caller reads them.
 HOLDER_BYTES = 1024
 NAME = "machine_lock"
@@ -30,6 +31,9 @@ if sys.platform == "win32":
     import ctypes
     import msvcrt
     from ctypes import wintypes
+
+    # Why this place never moves: a session still running an older copy of this script and a new one must meet (#520).
+    LOCK = os.path.join(tempfile.gettempdir(), "claude-lead-machine.lock")
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateJobObjectW.restype = wintypes.HANDLE
@@ -99,6 +103,11 @@ if sys.platform == "win32":
 else:
     import fcntl
 
+    # Why the home folder, not the temp folder: /tmp is every user's, so one person's file there shuts out the next, and
+    # with TMPDIR set, as macOS and some shells set it, two sessions of one user would each take a lock of their own.
+    # Why the home itself, not ~/.claude: it is there before the first install, which runs under this lock (#520).
+    LOCK = os.path.join(os.path.expanduser("~"), ".claude-lead-machine.lock")
+
     def lock(fd):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
@@ -146,7 +155,8 @@ def main(argv, clock=time.monotonic):
     if os.environ.get(HELD) == path:
         return run(argv)
     starter_gone = starter_watch()
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    # Why 0600: anyone who can open the file, even only to read it, can take a flock on it and hold this user up.
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         start = said = None
         while not take(fd):
