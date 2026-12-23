@@ -1,6 +1,10 @@
 line-length = 120
 target-version = "py311"
 
+[per-file-target-version]
+# An older Python reads all of install.py before its version check can say what is wrong (#522); ruff goes no lower.
+"install.py" = "py37"
+
 [lint]
 ignore = [
     "PLW1510",  # subprocess.run without check=: callers read returncode themselves; adding check would change behaviour
@@ -16,3 +20,5 @@ ignore = [
 ".claude/hooks/git_guard.py" = ["BLE001"]
 ".claude/hooks/notes_guard.py" = ["BLE001"]
 "plugins/lead/skills/pre-merge-review/gate.py" = ["BLE001"]
+# The installer collects whatever one step raises and goes on, so one fault never costs the rest of the install (#522).
+"installer/run.py" = ["BLE001"]
