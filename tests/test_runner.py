@@ -1280,6 +1280,26 @@ class OneFileCommandTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 0, p.stderr)
 
 
+class SharedHelpersEncodingTest(unittest.TestCase):
+    """The helpers in tests/support.py that write and read a text fixture hold it as UTF-8, whatever the PC's own."""
+
+    def test_a_fixture_file_holds_the_same_bytes_on_every_pc(self):
+        # #536: write() named no encoding, so a byte order mark passed on a PC whose code page is UTF-8 and failed on
+        # CI's cp1252. Python's warning about a default encoding, made an error, fails here on any PC.
+        folder = tempfile.mkdtemp(prefix="shared helpers ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        p = run("-X", "warn_default_encoding", "-W", "error::EncodingWarning", "-c", textwrap.dedent("""
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            from support import pythons_ran, write
+            write(sys.argv[2], "ran", "\\ufeff\\u05d0\\n")
+            assert pythons_ran(sys.argv[2]) == ["\\ufeff\\u05d0"]
+            """), TESTS, folder)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        with open(os.path.join(folder, "ran"), "rb") as f:
+            self.assertEqual(f.read(), b"\xef\xbb\xbf\xd7\x90\n")
+
+
 class RerunByIdTest(unittest.TestCase):
     """A failure the runner prints is rerun by its id with `tests.` in front, from the root (test-runner's rerun)."""
 
