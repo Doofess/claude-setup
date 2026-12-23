@@ -14,7 +14,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import git_bash, load, section
+from support import git_bash, hook_shells, load, python_folder, pythons_ran, section
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # #289: the lead plugin is the skill's one source; the installer copies it to the user level from there (#292).
@@ -857,7 +857,7 @@ class PluginHookTest(GateCase):
         self.assertEqual(len(entries), 1)
         self.entry = entries[0]
 
-    def run_hook(self, command, path=None):
+    def run_hook(self, command, path=None, shell=GIT_BASH):
         (hook,) = self.entry["hooks"]
         self.assertEqual(hook["type"], "command")
         env = self.env()
@@ -865,7 +865,7 @@ class PluginHookTest(GateCase):
         if path is not None:
             env["PATH"] = path
         payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.cwd}
-        return subprocess.run([GIT_BASH, "-c", hook["command"]], input=json.dumps(payload), capture_output=True,
+        return subprocess.run([shell, "-c", hook["command"]], input=json.dumps(payload), capture_output=True,
                               text=True, encoding="utf-8", env=env, timeout=60)
 
     def test_it_meets_every_tool_that_runs_a_shell_command(self):
@@ -885,9 +885,23 @@ class PluginHookTest(GateCase):
         p = self.run_hook("gh pr merge 7 --squash" + PIN)
         self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
 
-    def test_without_python_it_lets_every_command_run(self):
-        p = self.run_hook("gh pr merge 7 --squash", path=self.tmp)  # a PATH holding no python
-        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+    def test_it_refuses_an_unreviewed_merge_by_whichever_python_name_the_pc_has(self):
+        # #519 (spec #512): Ubuntu and macOS may have `python3` alone, where the gate let every merge through. `python`
+        # comes first, as `python3` may be the Microsoft Store's stub on Windows.
+        for shell, exe in hook_shells().items():
+            for names, stub, ran in ((["python3"], [], "python3"), (["python"], [], "python"),
+                                     (["python", "python3"], ["python3"], "python")):
+                with self.subTest(shell=shell, names=names):
+                    path = python_folder(os.path.join(self.tmp, "%s with %s" % (shell, " and ".join(names))), names, stub)
+                    p = self.run_hook("gh pr merge 7 --squash" + PIN, path, exe)
+                    self.assertEqual((p.returncode, pythons_ran(path)), (0, [ran]), p.stderr)
+                    self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_with_neither_python_name_it_lets_every_command_run(self):
+        for shell, exe in hook_shells().items():
+            with self.subTest(shell=shell):
+                p = self.run_hook("gh pr merge 7 --squash", python_folder(os.path.join(self.tmp, "none"), []), exe)
+                self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
 
 
 class RecordTest(GateCase):
@@ -1360,6 +1374,12 @@ class FixStepTest(unittest.TestCase):
         # A step runs to the next unindented numbered step or section heading, so the last step reads too.
         end = re.compile(r"\n(\d+\. \*\*|## )").search(text, start + 1)
         return self.flat(text[start:end.start() if end else len(text)])
+
+    def test_its_python_commands_hold_on_a_pc_with_python3_alone(self):
+        # #519 (spec #512): said once, before the first step that runs one.
+        text = self.text()
+        self.assertEqual(text.count("`python3`"), 1)
+        self.assertLess(text.index("`python3`"), text.index('python "<this skill\'s folder>'))
 
     def test_a_prose_finding_is_fixed_by_removing_redundant_text_or_pointing_before_adding(self):
         # SIM 0016 (#126): on prose rules, each clause added to answer a finding drew new findings the next round;

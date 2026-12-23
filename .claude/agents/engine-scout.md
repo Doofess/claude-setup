@@ -12,14 +12,14 @@ hooks:
     - matcher: Write
       hooks:
         - type: command
-          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/notes_guard.py" "C:/dev/agent-wiki/shared/notes/claude-code"
+          command: '"$(command -v python || command -v python3)" -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/notes_guard.py" "C:/dev/agent-wiki/shared/notes/claude-code"'
           timeout: 30
           onFailure: block
     # Why: a scout is read-only; its shell reads git and GitHub but writes neither, in this repo or the wiki clone, whose notes the lead files and commits. A probe's own scratch repo under the temp folder is the one place git writes pass.
     - matcher: Bash|PowerShell
       hooks:
         - type: command
-          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout
+          command: '"$(command -v python || command -v python3)" -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout'
           timeout: 30
           onFailure: block
 ---

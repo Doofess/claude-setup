@@ -14,7 +14,7 @@ hooks:
     - matcher: Edit|Write
       hooks:
         - type: command
-          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/check_edit.py"
+          command: '"$(command -v python || command -v python3)" -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/check_edit.py"'
           timeout: 60
   # Why: onFailure is block on every guard below, as a guard that cannot run (no python, a syntax error) would otherwise let the call through.
   PreToolUse:
@@ -22,7 +22,7 @@ hooks:
     - matcher: Bash|PowerShell
       hooks:
         - type: command
-          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder
+          command: '"$(command -v python || command -v python3)" -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" builder'
           timeout: 30
           onFailure: block
 ---

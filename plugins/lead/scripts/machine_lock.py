@@ -1,4 +1,4 @@
-"""usage: python -I -S <lead plugin>/scripts/machine_lock.py <command> [<argument>...]
+"""usage: python (or python3) -I -S <lead plugin>/scripts/machine_lock.py <command> [<argument>...]
 
 Runs the command under this PC's machine-wide lock (on macOS and Linux, one for each user), its input and output
 straight through, and exits with its exit code, or 127 when it cannot start; a command name is found on PATH as a shell
