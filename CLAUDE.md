@@ -45,6 +45,7 @@ Each ticket stays inside one builder's area, as the roster table under `## Agent
 - The suite needs Python 3.11 or later (`tests/test_devops_manifest.py` reads TOML with `tomllib`), the floor `-Check`'s `Python version` row holds and `ruff.toml`'s target follows.
 - Helpers more than one test module needs (the Git Bash lookup, frontmatter and section reading, loading a module by path, writing a fixture file, PNG helpers) live in `tests/support.py`, which a module imports bare after putting its own folder on `sys.path`; add a new shared one there (#507).
 - Each plugin and the project plugin, with Bash: `for p in plugins/*/ .claude/plugin/; do claude plugin validate --strict "$p" || exit 1; done` (a manifest warning exits 1; the one plugin-directory warning, no icon, does not fail it).
+- CI (`.github/workflows/ci.yml`) runs the suite and these validates on Ubuntu, macOS and Windows, on every pull request and every commit on `main`, which does not require it yet (#512). `tests/test_install.py` skips off Windows.
 
 ## Install
 - Only from main, after merging: `pwsh -NoProfile -File install.ps1`. A worktree's install would put the branch's skills and rules on the PC, so every run but `-Check` refuses (exit 1, one line) from a worktree or a checkout off `main`, unless `-AnyCheckout` makes it deliberate (#470).

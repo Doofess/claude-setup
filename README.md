@@ -53,7 +53,7 @@ Per project: the global layer puts the lead's rules, the `chief-of-staff` skill,
 
 ## Testing
 
-Python `unittest` files under `tests/`. `unittest` reports more tests than there are methods, because the installer-helper tests (and the 5.1 parse check) run once under each PowerShell engine. The installer tests check its functions and source text; two opt-in tests run `-Check` on the real machine. The designer's Photoshop tests start Photoshop, which takes focus, so they run only with `DESIGNER_PHOTOSHOP_TESTS=1` set (`python -m unittest tests.test_designer_scripts.PhotoshopTest`). The background-removal test runs only with `DESIGNER_CUTOUT_TESTS=1` set and rembg's 928 MB `birefnet-general` model already downloaded, so the suite never fetches it. There is no CI. `tests/run.py` runs the tests `python -m unittest discover -s tests` finds, in slices of each test class shared out to worker processes, by default 3/8 of the CPU count, rounded down and at least one, each with `OMP_NUM_THREADS=2` unless that is set and not empty, which on the 32-CPU dev PC leaves about six CPUs free, judged at a run's 95th percentile (#449; `-j` sets the count), and reports as unittest does, then names each test that failed the run after the counts line. Each run keeps its temp files in a run folder under `%TEMP%\claude\claude-setup-tests` (a folder the dev PC's Defender skips), removes it when it ends, and first removes any a killed run left there over a day ago.
+Python `unittest` files under `tests/`. `unittest` reports more tests than there are methods, because the installer-helper tests (and the 5.1 parse check) run once under each PowerShell engine. The installer tests check its functions and source text; two opt-in tests run `-Check` on the real machine. The designer's Photoshop tests start Photoshop, which takes focus, so they run only with `DESIGNER_PHOTOSHOP_TESTS=1` set (`python -m unittest tests.test_designer_scripts.PhotoshopTest`). The background-removal test runs only with `DESIGNER_CUTOUT_TESTS=1` set and rembg's 928 MB `birefnet-general` model already downloaded, so the suite never fetches it. `tests/run.py` runs the tests `python -m unittest discover -s tests` finds, in slices of each test class shared out to worker processes, by default 3/8 of the CPU count, rounded down and at least one, each with `OMP_NUM_THREADS=2` unless that is set and not empty, which on the 32-CPU dev PC leaves about six CPUs free, judged at a run's 95th percentile (#449; `-j` sets the count), and reports as unittest does, then names each test that failed the run after the counts line. Each run keeps its temp files in a run folder under `%TEMP%\claude\claude-setup-tests` (a folder the dev PC's Defender skips), removes it when it ends, and first removes any a killed run left there over a day ago.
 
 ```powershell
 python tests/run.py
@@ -86,7 +86,7 @@ To check a PC afterwards and repair drift, run `lead` in the claude-setup clone 
 
 ## Status
 
-In daily use. Windows only, no CI. The setup has no releases.
+In daily use. Windows only. The setup has no releases.
 
 ## License
 

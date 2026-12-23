@@ -25,8 +25,8 @@ name = "CI"
 status = "being built"
 spec = "#512"
 area = "installer-dev"
-does = "GitHub Actions runs the suite and the plugin validates on Ubuntu, macOS and Windows for every pull request and for main, with one real install per system."
-decided = "#512"
+does = "GitHub Actions (.github/workflows/ci.yml) runs the suite and the strict plugin validates on Ubuntu, macOS and Windows for every pull request and every commit on main, which does not require them yet; one real install per system is still to come."
+decided = "#512, #517"
 
 [feature.devops-manifest]
 name = "claude-setup's DevOps manifest"
@@ -329,8 +329,8 @@ name = "Suite runner"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "tests/run.py runs the Python suite across a pool of worker processes sized to leave the PC usable, in a temp folder of its own, a whole run under the machine-wide lock."
-decided = "#91, #104, #281, #282, #345, #449, #461, #476, #487, #506, #507"
+does = "tests/run.py runs the Python suite across a pool of worker processes sized to leave the PC usable, in a temp folder of its own, a whole run under the machine-wide lock, and with four workers in CI on Ubuntu, macOS and Windows, where the tests of install.ps1 skip off Windows."
+decided = "#91, #104, #281, #282, #345, #449, #461, #476, #487, #506, #507, #517"
 
 [feature.superpowers-era]
 name = "Superpowers-era workflow"
