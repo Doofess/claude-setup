@@ -329,7 +329,7 @@ class ScratchPCTest(InstallerTest):
                              ("shell matrix: all %d shells match" % len(compared(own)), 0), ran)
             for name, said in self.results(own).items():
                 self.assertEqual((said["rows"][0]["name"], said["claude"]), ("Per-PC config", CLAUDE), name)
-        self.assertEqual(list(self.pc.clone.rglob("__pycache__")), [])  # the matrix only reads
+        self.assertEqual(list(self.pc.clone.rglob("__pycache__")), [])  # it writes nothing of its own
         skip_lacking(self)
 
     def terminals_bash_adds(self, says):

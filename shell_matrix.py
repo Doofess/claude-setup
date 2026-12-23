@@ -13,6 +13,13 @@ one the PC lacks as missing and, off Windows, a bash or zsh that is not the pers
 and exits 1 when any shell it asked differs or a check fails. Run it only from main after the install:
 it proves the setup that install put on this PC, and a branch's own check is the installer's, from its
 worktree.
+
+It changes nothing of the setup and writes nothing of its own, but a shell or program it starts may
+write its own files in the home, as in any terminal: PowerShell 7 a startup cache, a telemetry id and
+an empty Modules folder (~/.cache/powershell and ~/.local/share/powershell on Linux). Why that is let
+be: POWERSHELL_TELEMETRY_OPTOUT stops the id alone, -NoProfile nothing more, and XDG_CACHE_HOME with
+XDG_DATA_HOME only moves the rest, and hides the person's own modules from their profile (7.7.1, run
+on Ubuntu, #535).
 """
 import contextlib
 import io
@@ -29,7 +36,7 @@ from typing import NamedTuple
 
 REPO = Path(__file__).resolve().parent
 if __name__ == "__main__":
-    # The matrix only reads, and importing installer/ would leave its __pycache__ in the clone.
+    # The matrix writes nothing of its own, and importing installer/ would leave its __pycache__ in the clone.
     sys.dont_write_bytecode = True
 sys.path.insert(0, str(REPO))  # python -I, as /setup:setup-check runs this, leaves the script's own folder out
 
@@ -42,7 +49,7 @@ PYTHON = "python" if WINDOWS else "python3"  # as a person types it there, and a
 # The PATH a login starts from on macOS, and on a Linux whose /etc/environment names none.
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin" if MACOS else "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # What a terminal has on Linux and macOS before its shell reads a file, beside LC_* and XDG_*. Why not TERM_PROGRAM: by
-# it macOS's own startup files keep a session file in the home for each Terminal window, and the matrix only reads.
+# it macOS's own startup files keep a session file in the home for each Terminal window, and none was opened.
 KEPT = ("HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TMPDIR", "DISPLAY", "WAYLAND_DISPLAY",
         "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK")
 TIMEOUT = 300
