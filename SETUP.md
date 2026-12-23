@@ -59,7 +59,7 @@ Ask the person which folder their projects are in, or are to be in. The installe
 git clone https://github.com/Doofess/claude-setup
 ```
 
-Run every command from here on in that clone. The installer takes its files from the main checkout on `main` and refuses to install from a worktree or another branch. Add `--any-checkout` only if the person asks for a commit that is not on `main` yet, and then to every run below but the check.
+Run every command from here on in that clone. The installer takes its files from the main checkout on `main` and refuses to install from a worktree or another branch. Add `--any-checkout` only if the person asks for a commit that is not on `main` yet, and then to every run below, the check too: its repairs then carry it.
 
 ## 3. The choices, and the first run
 
@@ -93,7 +93,7 @@ On a new PC, expect the first run to end with failures: it says how to repair ea
 
 1. **The `sudo` command, on Ubuntu and Debian.** The installer never runs `sudo`. For the tools that need it, it prints one command, several lines long. Give the person all of it, unchanged, to paste into a terminal.
 2. **The GitHub sign-in, on every system.** The GitHub CLI must be signed in for two things: to clone and update a private wiki, and to give each clone that lacks a commit identity one from that account, in that clone alone. The account must be allowed to read the wiki. If `gh auth status` says that it is signed in, as after step 1, there is nothing to do. Otherwise the first run has installed the GitHub CLI, or on Ubuntu and Debian the command above has. The person opens a new terminal and runs `gh auth login`, choosing GitHub.com, HTTPS and the web browser.
-   - It may also ask whether git should use the GitHub CLI's sign-in. A yes can write that to their global git config, but never a name or an email. The installer works with either answer. (Read in the source of the GitHub CLI 2.108.0, not seen in a run.)
+   - It may also ask whether git should use the GitHub CLI's sign-in. A yes puts credential helpers for github.com and gist.github.com in their global git config, and no name or email (seen on Ubuntu on 2026-12-24). The installer works with either answer.
 3. **Claude Code's first start and sign-in**, if step 1 left it: in a new terminal, after a new login on Ubuntu and Debian. They then point you here again from there, as your own session does not find `claude`.
 
 Then run `python install.py` again, without the choices. The wiki and the identities come with this run, and what failed for want of `claude`.
