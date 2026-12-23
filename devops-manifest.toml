@@ -283,7 +283,7 @@ status = "shipped"
 spec = "#512"
 area = "skill-writer"
 does = "The lead's skill, adapted from Matt Pocock's, holds the agent-wiki conventions and the lead's procedures: lead sessions' notices, the case pass, the DevOps manifest steps, public writing, roster routing for Matt's plan chain and SIM records."
-decided = "#75, #76, #90, #120, #131, #135, #138, #140, #150, #157, #165, #174, #214, #246, #248, #252, #255, #259, #274, #275, #277, #285, #334, #361, #432, #499, #503"
+decided = "#75, #76, #90, #120, #131, #135, #138, #140, #150, #157, #165, #174, #214, #246, #248, #252, #255, #259, #274, #275, #277, #285, #334, #361, #432, #499, #503, #513"
 
 [feature.skill-chief-of-staff-cleanest-solution]
 name = "Cleanest solution in every brief"
