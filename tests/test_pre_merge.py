@@ -795,23 +795,43 @@ class MonitorTest(GateCase):
         self.assertEqual(self.calls(), [])
 
 
+def flow():
+    """The project's merge flow, in the lead agent's own file (#505)."""
+    with open(os.path.join(ROOT, ".claude", "agents", "claude-setup.md"), encoding="utf-8") as f:
+        return section(f.read(), "Flow")
+
+
+def flow_command(holding):
+    """The Flow's one command that holds these words."""
+    (command,) = [c for c in re.findall(r"`([^`]+)`", flow()) if holding in c]
+    return command
+
+
 class LockedMergeTest(GateCase):
     """#376 (spec #361): the merge the project's Flow gives runs under the lead plugin's machine-wide lock, so two leads'
     merges to main take turns, and the gate still finds, checks and pins the merge the lock command wraps."""
 
     def flow_merge(self):
-        # #505: the Flow is the lead agent's own file's.
-        with open(os.path.join(ROOT, ".claude", "agents", "claude-setup.md"), encoding="utf-8") as f:
-            flow = section(f.read(), "Flow")
-        (command,) = [c for c in re.findall(r"`([^`]+)`", flow) if "gh pr merge <PR url>" in c]
-        return command
+        return flow_command("gh pr merge <PR url>")
 
-    def test_the_flows_merge_runs_under_the_lock_of_the_lead_plugin_copy(self):
-        m = re.match(r"python -I -S (\S+)/scripts/machine_lock\.py gh pr merge <PR url> ", self.flow_merge())
-        self.assertIsNotNone(m, self.flow_merge())
-        # The copy `lead` loads (install.ps1 copies plugins/lead there), so the path resolves on every PC.
-        self.assertEqual(m.group(1), "~/.claude/claude-setup-plugins/lead")
-        self.assertTrue(os.path.isfile(os.path.join(PLUGIN, "scripts", "machine_lock.py")))
+    def test_the_flows_merge_runs_under_the_lock_of_the_lead_plugin_copy_by_whichever_python_name_the_pc_has(self):
+        # #539 (spec #512): by either name, `python` first, as the hooks pick theirs (#519).
+        lock, _, merge = self.flow_merge().partition(" gh pr merge <PR url> ")
+        self.assertTrue(merge, self.flow_merge())
+        # The copy `lead` loads (the installer copies plugins/lead there), so the path resolves on every PC.
+        copy = "~/.claude/claude-setup-plugins/lead"
+        self.assertIn(" %s/scripts/machine_lock.py" % copy, lock)
+        shutil.copytree(PLUGIN, copy.replace("~", self.tmp), ignore=shutil.ignore_patterns("__pycache__"))
+        command = '%s "%s" -c "print(\'merged\')"' % (lock, sys.executable.replace("\\", "/"))
+        env = dict(self.env(), LEAD_MACHINE_LOCK=os.path.join(self.tmp, "machine.lock"))
+        env.pop("LEAD_MACHINE_LOCK_HELD", None)
+        for shell, exe in hook_shells(self):
+            for names, stub, ran in ((["python3"], [], "python3"), (["python", "python3"], ["python3"], "python")):
+                with self.subTest(shell=shell, names=names):
+                    path = python_folder(os.path.join(self.tmp, "%s with %s" % (shell, " and ".join(names))), names, stub)
+                    p = subprocess.run([exe, "-c", command], capture_output=True, text=True, encoding="utf-8",
+                                       env=dict(env, PATH=path), timeout=60)
+                    self.assertEqual((p.returncode, p.stdout.strip(), pythons_ran(path)), (0, "merged", [ran]), p.stderr)
 
     def test_the_gate_checks_and_pins_the_merge_inside_the_lock_command(self):
         command = self.flow_merge().replace("<PR url>", URL).replace("<full headRefOid>", SHA_A)
@@ -820,6 +840,58 @@ class LockedMergeTest(GateCase):
         self.assertIsNone(self.check(command))
         self.set_state([pr(sha=SHA_B)])  # a commit pushed after the record
         self.assertIn("bbbbbbb", self.denial(command))
+
+
+class WaitForChecksTest(GateCase):
+    """#539 (spec #512, N15): the Flow's command that waits for the pull request's checks, before the merge takes the
+    lock, so other leads are not held up. Run as given, with a stand-in `gh` whose exit codes are gh 2.101's: 0 all done,
+    1 one failed or none reported, 8 some still running."""
+
+    # Why an empty body for sleep: the command looks once a minute.
+    STAND_IN = """sleep() { :; }
+gh() {
+  echo "$*" >> "$LOOKS"
+  case $(wc -l < "$LOOKS") in %s esac
+}
+"""
+
+    def flow_wait(self):
+        return flow_command("gh pr checks <PR url>")
+
+    def wait(self, looks):
+        """Run the command with a gh that answers by looks, the cases of a shell `case` on how many times it was asked;
+        returns the exit code, what was printed and how often it asked."""
+        if not GIT_BASH:
+            self.skipTest("needs bash (Git Bash on Windows), which this PC lacks")
+        path = os.path.join(self.tmp, "looks")
+        script = self.STAND_IN % looks + self.flow_wait().replace("<PR url>", URL)
+        p = subprocess.run([GIT_BASH, "-c", script], capture_output=True, text=True, encoding="utf-8",
+                           env=dict(self.env(), LOOKS=path.replace("\\", "/")), timeout=120)
+        self.assertEqual(p.stderr, "")
+        with open(path, encoding="utf-8") as f:
+            asked = f.read().splitlines()
+        self.assertEqual(set(asked), {"pr checks " + URL})  # every check: `--required` finds none until main requires CI
+        return p.returncode, p.stdout.strip(), len(asked)
+
+    def test_it_comes_before_the_merge_and_outside_the_lock(self):
+        steps = ["`lead:pre-merge-review`", self.flow_wait(), flow_command("gh pr merge <PR url>")]
+        at = [flow().index(step) for step in steps]
+        self.assertEqual(at, sorted(at))
+        self.assertNotIn("machine_lock", self.flow_wait())
+        self.assertIsNone(self.check(self.flow_wait().replace("<PR url>", URL)))
+
+    def test_it_looks_again_while_checks_run_and_prints_them_once_all_are_done(self):
+        looks = "1|2) echo 'test pending'; return 8;; *) echo 'test pass';;"
+        self.assertEqual(self.wait(looks), (0, "test pass", 3))
+
+    def test_a_failed_check_or_none_at_all_ends_it_at_once(self):
+        self.assertEqual(self.wait("*) echo 'test fail'; return 1;;"), (1, "test fail", 1))
+
+    def test_no_checks_reported_ends_it_with_ghs_words(self):
+        self.assertEqual(self.wait("*) echo 'no checks reported' >&2; return 1;;"), (1, "no checks reported", 1))
+
+    def test_a_check_that_never_ends_ends_it_after_an_hour_of_looks(self):
+        self.assertEqual(self.wait("*) echo 'test pending'; return 8;;"), (8, "test pending", 60))
 
 
 class PassThroughTest(GateCase):

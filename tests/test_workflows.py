@@ -43,6 +43,9 @@ INTEGRITY = "Workflow integrity"
 # Names that belong to one project, and must be discovered from the target's files instead of written into the script:
 # this repo, its GitHub owner and the wiki (public, part of the setup), and the user's own projects below.
 SETUP_NAMES = ("claude-setup", "doofess", "agent-wiki")
+# #539: the installed lead plugin's folder, the one path that carries this repo's name on every PC, whichever installer
+# is in charge there and whatever project is reviewed (installer/plugin_copy.py says why it never moves).
+LEAD_PLUGIN_COPY = "~/.claude/claude-setup-plugins/lead"
 # The user's own projects, as sha256(NAME_SALT + the lowercase name). Why hashed: this repo is public, so a list of the
 # names in plain text would itself be the leak the tests guard against. Each is one alphanumeric token.
 NAME_SALT = "claude-setup/project-names/1:"
@@ -220,7 +223,7 @@ class SetupReviewFileTest(unittest.TestCase):
 
     def test_no_project_specific_path_name_or_version_is_written_in(self):
         text = read(SETUP_REVIEW)
-        lower = text.lower()
+        lower = text.lower().replace(LEAD_PLUGIN_COPY, "")
         for name in SETUP_NAMES:
             self.assertNotIn(name, lower)
         self.assertEqual(private_name_lines(text), [], "a line naming one of the user's projects")
@@ -313,8 +316,10 @@ class SetupReviewRunTest(unittest.TestCase):
         # lead plugin, in place of a .claude/settings.json every session loads; the paths are the ones the command reads.
         out = self.ok()
         for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+            # #539 (spec #512): the plugin's folder by its path, as the `lead` command is a thin wrapper since #525 and
+            # names no folder.
             for token in (".claude/agents/<name>.md", ".claude/<name>-settings.json", ".claude/plugin/",
-                          "lead plugin"):
+                          "lead plugin", LEAD_PLUGIN_COPY):
                 self.assertIn(token, c["prompt"], c["label"])
 
     def test_in_a_lead_agents_project_the_live_probe_starts_as_the_lead_command_does(self):
