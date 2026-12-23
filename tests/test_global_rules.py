@@ -959,9 +959,15 @@ class PublicWritingTest(unittest.TestCase):
             self.assertIn(token, steps)
         # PR #501 review: the names kept out are the brief's, the repo's own rules' among them, so no list is assumed.
         self.assertIn("the names to keep out of the text, those the repository's own rules keep out among them", steps)
-        # #513: wrong facts in a brief came back as finished text, so they are checked before the user gets it.
-        self.assertRegex(steps, r"Before the user gets it, .*fresh agent check each fact.* against the code it describes "
-                                r"or by running the thing.* cannot check, for the user to settle.*The user gives it to")
+
+    def test_a_fresh_agent_checks_the_facts_between_the_writing_of_the_brief_and_the_user_giving_it(self):
+        # #513: wrong facts in a brief came back as finished text, so each is checked, or settled by the user, first.
+        steps = self.bullet("Steps")
+        between = steps[steps.index("Write a brief"):steps.index("The user gives it to the Project")]
+        for token in ("fresh agent", "each fact", "against the code it describes", "or by running the thing",
+                      "not only against the docs", "mark in the brief", "cannot check", "the user to settle",
+                      "before sending"):
+            self.assertIn(token, between)
 
     def test_the_text_is_placed_unchanged_but_for_the_four_fixes_and_every_change_is_reported(self):
         # Decision 4: any other wording change, a review finding's too, goes back through the user.
