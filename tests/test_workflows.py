@@ -43,6 +43,11 @@ INTEGRITY = "Workflow integrity"
 # Names that belong to one project, and must be discovered from the target's files instead of written into the script:
 # this repo, its GitHub owner and the wiki (public, part of the setup), and the user's own projects below.
 SETUP_NAMES = ("claude-setup", "doofess", "agent-wiki")
+# #539: the only two paths let through, as they carry this repo's name on every PC, whichever installer is in charge there
+# and whatever project is reviewed: the installed lead plugin's folder (installer/plugin_copy.py says why it never moves)
+# and the state file both installers write (installer/state.py).
+LEAD_PLUGIN_COPY = "~/.claude/claude-setup-plugins/lead"
+STATE_FILE = "~/.claude/claude-setup-state.json"
 # The user's own projects, as sha256(NAME_SALT + the lowercase name). Why hashed: this repo is public, so a list of the
 # names in plain text would itself be the leak the tests guard against. Each is one alphanumeric token.
 NAME_SALT = "claude-setup/project-names/1:"
@@ -220,7 +225,7 @@ class SetupReviewFileTest(unittest.TestCase):
 
     def test_no_project_specific_path_name_or_version_is_written_in(self):
         text = read(SETUP_REVIEW)
-        lower = text.lower()
+        lower = text.lower().replace(LEAD_PLUGIN_COPY, "").replace(STATE_FILE, "")
         for name in SETUP_NAMES:
             self.assertNotIn(name, lower)
         self.assertEqual(private_name_lines(text), [], "a line naming one of the user's projects")
@@ -313,9 +318,19 @@ class SetupReviewRunTest(unittest.TestCase):
         # lead plugin, in place of a .claude/settings.json every session loads; the paths are the ones the command reads.
         out = self.ok()
         for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+            # #539 (spec #512): the plugin's folder by its path, as the `lead` command is a thin wrapper since #525 and
+            # names no folder.
             for token in (".claude/agents/<name>.md", ".claude/<name>-settings.json", ".claude/plugin/",
-                          "lead plugin"):
+                          "lead plugin", LEAD_PLUGIN_COPY):
                 self.assertIn(token, c["prompt"], c["label"])
+
+    def test_every_reviewer_and_verifier_finds_the_setups_source_repo_where_both_installers_record_it(self):
+        # #539 (spec #512): `repo` in the state file, which install.ps1 (Set-StateRepo) and install.py (Run.record) both
+        # write. The settings template no longer sets the variable the script pointed at before (#336).
+        out = self.ok()
+        for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+            self.assertIn("`repo` in " + STATE_FILE, c["prompt"], c["label"])
+            self.assertNotIn("env.CLAUDE_CODE_PLUGIN_DIRS", c["prompt"], c["label"])
 
     def test_in_a_lead_agents_project_the_live_probe_starts_as_the_lead_command_does(self):
         # Spec #285 story 53: a probe from a plain session lacks the lead's settings and plugins, so a roster agent
