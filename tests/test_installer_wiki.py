@@ -95,6 +95,7 @@ class CloneTest(WikiTest):
         (self.wiki / "notes.md").unlink()
         self.assertEqual(self.pc.install().code, 0)  # an empty folder is as good as none
         self.push("second.md")
+        self.pc.git("config", "--unset", "user.name", at=self.wiki)  # not the setup's to set in a clone of another
         for origin, said in (("https://s3cret@github.com/someone/else.git", "a clone of someone/else"),
                              ("https://me:s3cret@example.com/someone/notes", "a clone of nothing on GitHub")):
             self.pc.git("remote", "set-url", "origin", origin, at=self.wiki)
@@ -178,50 +179,89 @@ class QuestionTest(WikiTest):
 
 
 class IdentityTest(WikiTest):
-    """Whether the person can commit in this clone and in the wiki's. The installer says so and sets nothing."""
+    """The commit identity of this clone and of the wiki's: a missing name or email is set in that clone's own config,
+    and nothing else of the person's git config is written."""
 
-    ROWS = ("Repo commit identity", "Wiki commit identity")
+    ACCOUNTS = "Zoë One <42+someone@users.noreply.github.com>"
 
-    def forget(self):
-        """Take the person's identity out of their git config."""
+    def assertRows(self, *wanted):
+        """What the rows of this clone and of the wiki's say, in that order; one that ends in > is an identity."""
+        rows = [self.pc.row(name) for name in ("Repo commit identity", "Wiki commit identity")]
+        self.assertEqual([row["actual"] for row in rows], [*wanted])
+        self.assertEqual([row["status"] for row in rows], ["ok" if one.endswith(">") else "FAIL" for one in wanted])
+        return rows
+
+    def own(self, clone):
+        """The identity in the clone's own config, name and email, "" for one it has not."""
+        return [self.pc.git("config", "--local", "--default", "", "--get", key, at=clone)
+                for key in ("user.name", "user.email")]
+
+    def assertOnlyTheClonesWritten(self, before):
+        """Of the person's git config, no file but a clone's own .git/config changed or came."""
+        now = self.pc.snapshot()
+        changed = {path for path in {**before, **now} if before.get(path) != now.get(path)}
+        self.assertEqual({path for path in changed if "config" in path.name and path.name != self.pc.config.name}
+                         - {self.pc.clone / ".git/config", self.wiki / ".git/config"}, set())
+
+    def test_a_clone_with_none_gets_the_github_accounts_and_no_global_config_is_written(self):
+        before = self.pc.snapshot()
+        self.assertRows("no user.name, no user.email", "no clone in %s" % self.wiki)
+        self.assertUnchanged(before)  # a check only says so
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 0, ran)
+        self.assertRows(self.ACCOUNTS, self.ACCOUNTS)
+        self.assertEqual(self.own(self.pc.clone), ["Zoë One", "42+someone@users.noreply.github.com"])
+        self.assertEqual(self.own(self.wiki), self.own(self.pc.clone))
+        self.assertOnlyTheClonesWritten(before)
+
+    def test_an_account_with_no_name_gives_its_login(self):
+        self.pc.answer("gh", ["api", "user"], share.says({**share.ACCOUNT, "name": None}))
+        self.assertEqual(self.pc.install().code, 0)
+        self.assertRows(*["someone <42+someone@users.noreply.github.com>"] * 2)
+
+    def test_a_value_from_any_config_is_never_replaced(self):
         config = self.pc.home / ".gitconfig"
-        config.write_text("[url" + config.read_text("utf-8").partition("[url")[2], encoding="utf-8", newline="\n")
+        config.write_text(config.read_text("utf-8") + "[user]\n\tname = Everywhere\n", encoding="utf-8")
+        self.pc.git("config", "user.email", "here@example.com")
+        before = self.pc.snapshot()
+        self.assertEqual(self.pc.install().code, 0)
+        self.assertRows(*["Everywhere <here@example.com>"] * 2)  # the wiki's email is this clone's, not the account's
+        self.assertEqual(self.own(self.pc.clone), ["", "here@example.com"])
+        self.assertEqual(self.own(self.wiki), ["", "here@example.com"])
+        self.assertOnlyTheClonesWritten(before)
+        self.assertNotIn(["api", "user"], self.pc.calls("gh"))  # nobody is asked for what is there
+        self.pc.git("config", "user.name", "Só Wiki", at=self.wiki)
+        self.pc.git("config", "--unset", "user.email")
+        self.assertEqual(self.pc.install().code, 0)
+        self.assertRows("Everywhere <42+someone@users.noreply.github.com>", "Só Wiki <here@example.com>")
+        self.assertEqual(self.own(self.pc.clone), ["", "42+someone@users.noreply.github.com"])
 
-    def test_each_clones_identity_is_read_as_git_reads_it(self):
-        self.pc.install()
-        for name in self.ROWS:
-            row = self.pc.row(name)
-            self.assertEqual((row["status"], row["actual"]), ("ok", "Some One <someone@example.com>"), row)
-        self.forget()
-        self.pc.git("config", "user.name", "Só Here", at=self.wiki)  # as an older install left it, the clone's own
-        self.pc.git("config", "user.email", "here@example.com", at=self.wiki)
-        self.assertEqual([self.pc.row(name)["status"] for name in self.ROWS], ["FAIL", "ok"])
-        self.assertEqual(self.pc.row(self.ROWS[1])["actual"], "Só Here <here@example.com>")
-
-    def test_a_missing_one_is_reported_with_the_command_that_fixes_it_and_never_set(self):
-        self.pc.install()
-        self.forget()
+    def test_signed_out_both_rows_fail_and_the_repair_they_name_works(self):
+        self.pc.answer("gh", ["api", "user"], "sys.exit('To get started with GitHub CLI, please run:  gh auth login')")
         before = self.pc.snapshot()
         ran = self.pc.install()
         self.assertEqual(ran.code, 1, ran)
-        self.assertUnchanged(before)
-        rows = [self.pc.row(name) for name in self.ROWS]
-        self.assertEqual([(row["status"], row["actual"]) for row in rows], [("FAIL", "no user.name, no user.email")] * 2)
+        self.assertTrue((self.wiki / "index.md").exists())  # it costs the wiki nothing
+        rows = self.assertRows(*["no user.name, no user.email"] * 2)
         self.assertEqual(rows[0]["repair"], rows[1]["repair"])  # one repair for both, printed once
-        for command, still in ((r'git config --global user\.name "[^"]+"', "no user.email"),
-                               (r'git config --global user\.email "[^"]+"', "YOUR NAME <YOUR EMAIL>")):
-            typed = re.search(command, rows[0]["repair"])[0]
-            done = subprocess.run(typed if WINDOWS else shlex.split(typed), env=self.pc.env, capture_output=True)
-            self.assertEqual(done.returncode, 0, done)
-            row = self.pc.row(self.ROWS[0])
-            self.assertEqual(row["actual"], still)
-            self.assertNotIn("user.name", row.get("repair", ""))
+        self.assertIn("gh auth login", rows[0]["repair"])
+        self.assertNotIn("--global", rows[0]["repair"])
+        self.pc.answer("gh", ["api", "user"], share.says(share.ACCOUNT))  # signed in, as it says
+        typed = re.search(r'python3? "[^"]+install\.py"', rows[0]["repair"])[0]
+        done = subprocess.run(typed if WINDOWS else shlex.split(typed), env=self.pc.env, capture_output=True,
+                              stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, 0, done)
+        self.assertRows(self.ACCOUNTS, self.ACCOUNTS)
+        self.assertOnlyTheClonesWritten(before)
 
-    def test_with_no_wiki_there_yet_its_row_names_the_installer(self):
-        row = self.pc.row(self.ROWS[1])
-        self.assertEqual((row["status"], row["actual"]), ("FAIL", "no clone in %s" % self.wiki))
-        self.assertIn("install.py", row["repair"])
-        self.assertEqual(self.pc.row(self.ROWS[0])["status"], "ok")
+    def test_an_answer_that_is_no_account_sets_nothing(self):
+        for said in ("print('<html>')", "print('[]')", share.says({"name": "Zoë One"})):
+            with self.subTest(said):
+                self.pc.answer("gh", ["api", "user"], said)
+                ran = self.pc.install()
+                self.assertEqual(ran.code, 1, ran)
+                self.assertIn("gh api user gave no login and id", ran.out)
+                self.assertEqual(self.own(self.pc.clone), ["", ""])
 
 
 class SignInTest(WikiTest):

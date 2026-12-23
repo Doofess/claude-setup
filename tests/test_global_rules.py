@@ -103,7 +103,8 @@ SKILL_ANCHORS = {
     "Remember": [
         # #377: the wiki's commit steps ("no PR" among them) moved to lead-sessions.md, pinned in LeadSessionsTest;
         # #378: so did the notes' push with the pages.
-        "Doofess/agent-wiki", "C:\\dev\\agent-wiki", "index.md", "named after its repo", "shared/",
+        # #536: the folder is the config's; where a PC without one looks is in lead-sessions.md, pinned in LeadSessionsTest.
+        "Doofess/agent-wiki", "`wikiFolder`", "`~/.claude/claude-setup.json`", "index.md", "named after its repo", "shared/",
         "one thing", "cite", "auto-memory", "Ingest", "Query", "Lint",
         "Write history, not the present", "Date every claim", "commit", "superseded",
     ],
@@ -791,8 +792,9 @@ class LeadSessionsTest(unittest.TestCase):
     def test_the_steps_serve_every_project_with_a_lead_agent(self):
         # Spec #361, "Scope": the skill is global, so the file names no repo, Windows path or issue of this one. The
         # live-check scratch folder (PR #386 review) is named only where the project has that skill, in forward slashes.
+        # #536: the PC's config and state file, in ~/.claude, carry the repo's name, but every project's lead has them.
         text = read(os.path.join(SKILL_DIR, "lead-sessions.md"))
-        self.assertNotRegex(text, r"Doofess|claude-setup|[A-Z]:\\|#\d")
+        self.assertNotRegex(text, r"Doofess|(?<!~/\.claude/)claude-setup|claude-setup(?!(-state)?\.json`)|[A-Z]:\\|#\d")
 
     def test_the_wiki_commit_steps_moved_whole_from_the_skill(self):
         # #377 (the owner's budget rule of 2026-12-17): the bullet left SKILL.md to make room for the pointer.
@@ -891,6 +893,12 @@ class LeadSessionsTest(unittest.TestCase):
     def test_every_session_that_writes_the_wiki_takes_its_steps(self):
         # #378 (spec #361, "Wiki"; the owner's Q224): every wiki writer follows the wiki steps, not only lead sessions.
         self.assertTrue(lines_with(lead_sessions()["Wiki"], "every session that writes the wiki"))
+
+    def test_the_wiki_is_where_the_config_says_else_the_state_file_else_the_pc_is_not_set_up(self):
+        # #536 (spec #512): a PC the old installer set up has no config until it moves over, so the state file names the
+        # folder there; with neither, a lead that guessed one would read, or start, a wiki that is not the user's.
+        self.assertRegex(lead_sessions()["Wiki"], r"`wikiFolder`[^\n]*`~/\.claude/claude-setup\.json`[^\n]*without that "
+                                                  r"file[^\n]*`~/\.claude/claude-setup-state\.json`[^\n]*not set up")
 
     def test_each_lead_writes_from_its_own_wiki_worktree_and_stages_by_name(self):
         # #378 (spec #361, "Wiki", Q230) and #214 (SIM 0011): on 2026-12-04 a `git add -A` in the one wiki clone swept

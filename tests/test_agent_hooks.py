@@ -26,6 +26,8 @@ PR = "gh pr "  # joined below, so no line of this file holds a whole PR command
 # A folder outside the temp folder. Why one per system: off Windows C:/dev is a relative path, a folder inside whichever
 # one a command runs in, so git would write in the scratch folder there and the guard rightly lets it (#518).
 ELSEWHERE = "C:/dev" if os.name == "nt" else "/opt/dev"
+# The two files the notes guard finds the wiki by, from the home folder, by the names installer/config.py and state.py fix.
+CONFIG, STATE = ".claude/claude-setup.json", ".claude/claude-setup-state.json"
 
 
 HOOK_TEMP = None  # the hooks' temp folder, the scouts' scratch root: a fresh folder that holds no checkout
@@ -42,11 +44,16 @@ def tearDownModule():
     shutil.rmtree(HOOK_TEMP, True)
 
 
-def run_hook(script, payload, *args, raw=None):
-    """Run a hook the way the agent files do (python -I -S), with HOOK_TEMP as its temp folder, and return (exit code,
-    stderr)."""
+def home_at(folder):
+    """The variables that make folder a program's home folder: Python reads USERPROFILE on Windows and HOME elsewhere."""
+    return {"HOME": folder, "USERPROFILE": folder}
+
+
+def run_hook(script, payload, *args, raw=None, home=None):
+    """Run a hook the way the agent files do (python -I -S), with HOOK_TEMP as its temp folder and home, when given, as
+    its home folder, and return (exit code, stderr)."""
     text = raw if raw is not None else json.dumps(payload)
-    env = dict(os.environ, TEMP=HOOK_TEMP, TMP=HOOK_TEMP, TMPDIR=HOOK_TEMP)
+    env = dict(os.environ, TEMP=HOOK_TEMP, TMP=HOOK_TEMP, TMPDIR=HOOK_TEMP, **(home_at(home) if home else {}))
     p = subprocess.run([sys.executable, "-I", "-S", script, *args], input=text, capture_output=True, text=True, env=env)
     return p.returncode, p.stderr
 
@@ -1567,7 +1574,6 @@ class HookInputEncodingTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="encoding test ")
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.notes = os.path.join(self.tmp, "notes")
 
     def utf8(self, payload):
         return json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -1583,10 +1589,17 @@ class HookInputEncodingTest(unittest.TestCase):
         return p.returncode, p.stderr.decode("utf-8", "replace")
 
     def test_notes_guard_reads_utf8_whatever_the_code_page(self):
-        payload = {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.notes, "שלום.md"), "content": self.TEXT}}
-        with self.on_cp1252(payload):
-            self.assertEqual(load(NOTES_GUARD, "notes_guard_enc").main(["notes_guard.py", self.notes]), 0)
-        self.assertEqual(self.run_bytes(NOTES_GUARD, payload, self.notes), (0, ""))
+        # The config too: the installer writes it as UTF-8 with such letters as they are.
+        wiki = os.path.join(self.tmp, "ויקי")
+        os.makedirs(os.path.join(self.tmp, ".claude"))
+        with open(os.path.join(self.tmp, *CONFIG.split("/")), "wb") as f:
+            f.write(self.utf8({"wikiFolder": wiki}))
+        note = os.path.join(wiki, "shared", "notes", "windows", "שלום.md")
+        payload = {"tool_name": "Write", "tool_input": {"file_path": note, "content": self.TEXT}}
+        with mock.patch.dict(os.environ, home_at(self.tmp)):
+            with self.on_cp1252(payload):
+                self.assertEqual(load(NOTES_GUARD, "notes_guard_enc").main(["notes_guard.py", "windows"]), 0)
+            self.assertEqual(self.run_bytes(NOTES_GUARD, payload, "windows"), (0, ""))
 
     def test_check_edit_reads_utf8_whatever_the_code_page(self):
         path = write(self.tmp, "m.py", "X = 1\n")
@@ -1610,22 +1623,86 @@ class NotesGuardTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="notes test ")
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.root = os.path.join(self.tmp, "wiki", "shared", "notes", "claude-code")  # not created: Write makes it
+        self.wiki = os.path.join(self.tmp, "wiki")
+        self.root = os.path.join(self.wiki, "shared", "notes", "claude-code")  # not created: Write makes it
+        self.names_the_wiki(CONFIG, self.wiki)
 
-    def write_to(self, path, cwd=None, root=None):
+    def names_the_wiki(self, file, folder):
+        return write(self.tmp, file, json.dumps({"projectsFolder": self.tmp, "wikiFolder": folder}))
+
+    def write_to(self, path, cwd=None, notes="claude-code"):
         payload = {"tool_name": "Write", "tool_input": {"file_path": path, "content": "x"}, "cwd": cwd or ROOT}
-        return run_hook(NOTES_GUARD, payload, root or self.root)
+        return run_hook(NOTES_GUARD, payload, notes, home=self.tmp)
 
     def test_a_file_in_the_notes_folder_passes(self):
         self.assertEqual(self.write_to(os.path.join(self.root, "2026-11-29-levers.md")), (0, ""))
         self.assertEqual(self.write_to(os.path.join(self.root, "sub", "a.md")), (0, ""))
 
     def test_slashes_case_and_a_trailing_slash_do_not_matter(self):
-        root = self.root.replace("\\", "/") + "/"
+        wiki = self.wiki.replace("\\", "/") + "/"
         path = os.path.join(self.root, "a.md")
-        self.assertEqual(self.write_to(path.replace("\\", "/"), root=root), (0, ""))
+        self.names_the_wiki(CONFIG, wiki)
+        self.assertEqual(self.write_to(path.replace("\\", "/")), (0, ""))
         if os.name == "nt":
-            self.assertEqual(self.write_to(path.upper(), root=root.lower()), (0, ""))
+            self.names_the_wiki(CONFIG, wiki.lower())
+            self.assertEqual(self.write_to(path.upper()), (0, ""))
+
+    def test_with_no_config_the_state_file_names_the_wiki(self):
+        # #536 (spec #512): a PC the old installer set up has no config until it moves over; install.ps1 records the
+        # folder in the state file.
+        os.remove(os.path.join(self.tmp, *CONFIG.split("/")))
+        self.names_the_wiki(STATE, self.wiki)
+        self.assertEqual(self.write_to(os.path.join(self.root, "a.md")), (0, ""))
+        self.assertEqual(self.write_to(os.path.join(ROOT, "README.md"))[0], 2)
+
+    def test_where_there_is_a_config_the_state_files_folder_counts_for_nothing(self):
+        old = os.path.join(self.tmp, "old wiki")
+        self.names_the_wiki(STATE, old)
+        self.assertEqual(self.write_to(os.path.join(self.root, "a.md")), (0, ""))
+        self.assertEqual(self.write_to(os.path.join(old, "shared", "notes", "claude-code", "a.md"))[0], 2)
+
+    def assert_no_wiki(self, *said):
+        """A note that would land in the wiki, and one in the hook's own folder, are both refused, with said in the
+        reason."""
+        for path in (os.path.join(self.root, "a.md"), os.path.join(ROOT, "shared", "notes", "claude-code", "a.md")):
+            code, err = self.write_to(path)
+            self.assertEqual(code, 2, path)
+            for token in ("Refused by notes_guard", "Why:", *said):
+                self.assertIn(token, err)
+
+    def test_with_neither_file_it_refuses_and_says_the_pc_is_not_set_up(self):
+        os.remove(os.path.join(self.tmp, *CONFIG.split("/")))
+        self.assert_no_wiki("not set up", CONFIG, STATE)
+        # A PC whose last install.ps1 did not record the folder yet.
+        write(self.tmp, STATE, '{"repo": "C:\\\\dev\\\\claude-setup"}')
+        self.assert_no_wiki("not set up", CONFIG, STATE)
+
+    def test_a_config_it_cannot_use_is_refused_by_name_whatever_the_state_file_says(self):
+        self.names_the_wiki(STATE, self.wiki)
+        relative = json.dumps({"wikiFolder": "."})  # it would stand for the folder the hook runs in, a repo's
+        for text in ("", "{", "[]", '"x"', "{}", '{"wikiFolder": null}', '{"wikiFolder": ""}', '{"wikiFolder": 1}', relative):
+            with self.subTest(config=text):
+                write(self.tmp, CONFIG, text)
+                self.assert_no_wiki(CONFIG)
+                self.assertNotIn(STATE, self.write_to(os.path.join(self.root, "a.md"))[1])
+
+    def test_a_state_file_it_cannot_use_is_refused_by_name(self):
+        os.remove(os.path.join(self.tmp, *CONFIG.split("/")))
+        for text in ("{", "[]", '{"wikiFolder": "."}'):
+            with self.subTest(state=text):
+                write(self.tmp, STATE, text)
+                self.assert_no_wiki(STATE)
+
+    def test_a_config_an_editor_saved_with_a_byte_order_mark_is_read(self):
+        write(self.tmp, CONFIG, "\ufeff" + json.dumps({"wikiFolder": self.wiki}))
+        self.assertEqual(self.write_to(os.path.join(self.root, "a.md")), (0, ""))
+
+    def test_the_notes_folder_is_a_name_never_a_path(self):
+        # Why: a path could lead out of the wiki the config names, as the full one wired before #536 would.
+        for notes in ("C:/dev/agent-wiki/shared/notes/claude-code", self.root, "../..", "..", "a/b", "a\\b", " "):
+            code, err = self.write_to(os.path.join(self.root, "a.md"), notes=notes)
+            self.assertEqual(code, 2, notes)
+            self.assertIn("guard", err)
 
     def test_a_file_anywhere_else_is_refused(self):
         for path in (
@@ -1648,10 +1725,11 @@ class NotesGuardTest(unittest.TestCase):
 
     def test_it_fails_closed(self):
         for raw in ("", "not json", "[1]", json.dumps({"tool_name": "Write", "tool_input": {}})):
-            code, err = run_hook(NOTES_GUARD, None, self.root, raw=raw)
+            code, err = run_hook(NOTES_GUARD, None, "claude-code", raw=raw, home=self.tmp)
             self.assertEqual(code, 2, raw)
             self.assertIn("guard", err)
-        code, err = run_hook(NOTES_GUARD, {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.root, "a.md")}})
+        payload = {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.root, "a.md")}}
+        code, err = run_hook(NOTES_GUARD, payload, home=self.tmp)
         self.assertEqual(code, 2)  # no notes folder given
         self.assertIn("guard", err)
 
@@ -1794,8 +1872,8 @@ class HookCommandTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def run_command(self, shell_path, command, path, payload):
-        env = dict(os.environ, PATH=path, CLAUDE_PROJECT_DIR=ROOT, HOME=self.tmp, TEMP=HOOK_TEMP, TMP=HOOK_TEMP,
-                   TMPDIR=HOOK_TEMP)
+        env = dict(os.environ, PATH=path, CLAUDE_PROJECT_DIR=ROOT, TEMP=HOOK_TEMP, TMP=HOOK_TEMP, TMPDIR=HOOK_TEMP,
+                   **home_at(self.tmp))
         return subprocess.run([shell_path, "-c", command], input=json.dumps(payload), capture_output=True, text=True,
                               encoding="utf-8", env=env, timeout=60)
 
@@ -1804,9 +1882,11 @@ class HookCommandTest(unittest.TestCase):
         if "check_edit.py" in command:  # advice, not a guard: its own findings need ruff or PowerShell on PATH
             return None, {"tool_input": {}, "cwd": ROOT}
         if "notes_guard.py" in command:
-            notes = re.search(r'"([^"]+/shared/notes/[^"]+)"', command).group(1)
+            wiki = os.path.join(self.tmp, "wiki")
+            write(self.tmp, CONFIG, json.dumps({"wikiFolder": wiki}))
+            note = os.path.join(wiki, "shared", "notes", command.split()[-1], "2026-12-23-a-note.md")
             return tuple({"tool_name": "Write", "tool_input": {"file_path": path}, "cwd": ROOT}
-                         for path in (os.path.join(ROOT, "README.md"), notes + "/2026-12-23-a-note.md"))
+                         for path in (os.path.join(ROOT, "README.md"), note))
         return shell("git push --force origin x"), shell("ls")
 
     def each_command(self, names, stub=()):
