@@ -258,8 +258,8 @@ name = "The roster"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "Nine agents in .claude/agents/ (three builders, two scouts, three verifiers and the merger), each with its model, effort, tools and guards, the builders running the ticket loop in a worktree of their own."
-decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504, #505, #506"
+does = "Nine agents in .claude/agents/ (three builders, two scouts, one for Claude Code and one for Windows, macOS and Linux, three verifiers and the merger), each with its model, effort, tools and guards, the builders running the ticket loop in a worktree of their own."
+decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504, #505, #506, #516"
 
 [feature.shell-matrix]
 name = "Shell matrix"

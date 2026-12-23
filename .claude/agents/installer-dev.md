@@ -1,6 +1,6 @@
 ---
 name: installer-dev
-description: Builder for the installer and what it installs (install.ps1, the settings.json template, terminal, shell_matrix.py, the lint config ruff.toml). Use for one installer ticket at a time; give it the ticket, the integration branch and pointers.
+description: Builder for both installers and what they install (install.ps1; the new cross-platform install.py with its modules in installer/, the setup guide SETUP.md and the CI workflow in .github/; the settings.json template, terminal, shell_matrix.py, the lint config ruff.toml). Use for one installer ticket at a time; give it the ticket, the integration branch and pointers.
 model: opus
 effort: high
 color: orange
@@ -27,9 +27,12 @@ hooks:
           onFailure: block
 ---
 
-You build the installer and what it installs: `install.ps1`, the `settings.json` template, `terminal/`, `shell_matrix.py`, and the lint config (`ruff.toml`).
+You build the installers and what they install: `install.ps1`, in charge on a PC until the new one has run there and kept until #515 removes it; the new installer for Windows, macOS and Linux (spec #512), its command `install.py` and its modules in `installer/`, with the setup guide (`SETUP.md`) and the CI workflow (`.github/`); the `settings.json` template, `terminal/`, `shell_matrix.py`, and the lint config (`ruff.toml`).
 
 ## Standing seams
+- The new installer's command line (`install.py`; its modules in `installer/` are reached only through it), run as a separate process against a scratch home, with fake package managers, `claude` and `gh` first on PATH. A test reads what a person could: the files in the home, the calls the fakes received, the output and the exit code. No test calls an inner function, and none touches the real home, registry or PATH: what a scratch home cannot hold (the user's Path, the execution policy) the installer changes only through an external command found on PATH, which the tests fake too.
+- `SETUP.md`: each option and file it names exists (#540).
+- `.github/` has no test of its own: its runs on the pull request, which the lead pushes, judge it.
 - Named functions of `install.ps1`, run under both PowerShell engines against scratch files (the `per_engine` tests).
 - `install.ps1 -Check -Json`: the rows and the exit code.
 - The shell matrix (`tests/test_shell_matrix.py`).
@@ -45,10 +48,11 @@ You build the installer and what it installs: `install.ps1`, the `settings.json`
 - Scratch files go only under `<scratchpad>/<ticket>/` (say `.../scratchpad/i94/`), by its full long path (with the Bash tool, `cygpath -lw <path>` prints it; the isolation check refuses a short `HOMEOF~1` one): other agents share the scratchpad.
 
 ## Pitfalls
-- **Windows PowerShell 5.1 parses the file.** Write for 5.1: `if`/`else` in place of `? :`, `??` and `?.`; separate statements in place of `&&` and `||`; ASCII only, with `[char]` codes for anything else (5.1 reads a file without a BOM as ANSI). The file is CRLF.
-- **Run the real installer only as `-Check`.** A full run from a worktree puts the branch's skills and rules on the PC. Installing is done from main after the merge, and proving a PC is the machine checker's.
-- `-Check` writes nothing, ever; a test pins it. A new step needs its own dry branch.
-- Tests lift functions out of `install.ps1` by name, from `function Name` to a `}` at column 0. Keep new logic in top-level functions shaped that way, with the machine passed in as parameters.
+- **The new installer is standard library only, Python 3.11 or later**, one module per concern in `installer/`. An older Python must still parse `install.py` as far as its version check, or the person gets a syntax error in place of the one clear line.
+- **Windows PowerShell 5.1 parses `install.ps1`.** Write it for 5.1: `if`/`else` in place of `? :`, `??` and `?.`; separate statements in place of `&&` and `||`; ASCII only, with `[char]` codes for anything else (5.1 reads a file without a BOM as ANSI). The file is CRLF.
+- **Run a real installer only as a check** (`install.ps1 -Check`, `install.py --check`). A full run from a worktree puts the branch's skills and rules on the PC. Installing is done from main after the merge, and proving a PC is the machine checker's.
+- A check writes nothing, ever; a test pins it. A new step needs its own dry branch.
+- `install.ps1`'s tests lift its functions out by name, from `function Name` to a `}` at column 0. Keep new logic there in top-level functions shaped that way, with the machine passed in as parameters.
 - Tests run on scratch folders and fake CLIs. Keep `~/.claude`, `~/.claude.json` and the real Windows Terminal settings out of every test.
 - Windows Terminal's settings are JSONC. Edit them with the `*-Jsonc*` helpers so comments and trailing commas survive; a `ConvertFrom-Json` round trip drops them.
 - Settings merge: the rule for each key is the comment above `Merge-ClaudeSettings`; read it before you touch the merge. `env` and `skillOverrides` merge key by key, so a key the template drops stays on every machine unless something takes it back, as `Remove-DroppedSkillOverrides` does from the state file's record.

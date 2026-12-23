@@ -81,9 +81,11 @@ NO_BUILDER = {
     "devops-manifest.schema.json": "it changes with tests/test_devops_manifest.py, which checks the manifest by it (#261)",
 }
 # Files the user gave a builder on 2026-11-30 (#103): named in its description, scope line, standing seams and row.
+# #516 (spec #512): the new installer's entries have their owner before the tickets that create them (#517, #522, #540).
 OWNED_FILES = {
     "skill-writer": ("tests/run.py", "tests/test_runner.py"),
-    "installer-dev": ("ruff.toml",),   # #489: the Node package and its linter's config left with the mod (spec #480)
+    # #489: the Node package and its linter's config left with the mod (spec #480)
+    "installer-dev": ("ruff.toml", "install.py", "installer/", "SETUP.md", ".github/"),
 }
 SKILL_TOOL = ("skill-writer",)
 OMIT_CLAUDE_MD =("test-runner", "merger", "live-checker", "machine-checker")
@@ -406,6 +408,14 @@ class RosterTest(unittest.TestCase):
             found = [h[:3] for h in hooks_of(front)]
             self.assertEqual([h[:2] for h in found[:2]], [("PreToolUse", "Write"), ("PreToolUse", "Bash|PowerShell")])
             self.assertIn(HOOK_COMMAND + 'git_guard.py" scout', [h[2] for h in found])
+
+    def test_the_platform_scout_covers_all_three_systems_in_its_description_scope_and_sources(self):
+        # #516 (spec #512): the installer runs on three systems, so the scout the lead sends has sources for each.
+        for where, part in (("description", self.agents["platform-scout"][0]["description"]),
+                            ("scope", self.scope("platform-scout")),
+                            ("sources", self.section("platform-scout", "Sources, strongest first"))):
+            for system in ("Windows", "macOS", "Linux"):
+                self.assertRegex(part, r"\b%s\b" % system, where)
 
     def test_every_agent_with_a_shell_carries_a_git_guard(self):
         # Why: a shell can push or write to GitHub; each role's profile (builder, merger, scout) says what it may do.
@@ -1121,15 +1131,15 @@ class RosterTest(unittest.TestCase):
         self.assertTrue(route, rule)
         for entry in NO_BUILDER:
             self.assertNotIn(entry, rule.replace("`tests/test_roster.py`", ""))
-        # #122 item 2: the scouts cover Claude Code and Windows only and write only their wiki notes, so codebase
-        # exploration stays with the lead, and the lead files what lasts in the wiki. PR #123 review: picked by its lead
-        # words, so a later line naming Matt's research skill leaves it alone.
+        # #122 item 2: the scouts cover Claude Code and the platforms only (Windows; macOS and Linux too since #516) and
+        # write only their wiki notes, so codebase exploration stays with the lead, and the lead files what lasts in the
+        # wiki. PR #123 review: picked by its lead words, so a later line naming Matt's research skill leaves it alone.
         research = [line for line in rule.splitlines() if line.startswith("- Research is no ticket")]
         self.assertEqual(len(research), 1, rule)
         # PR #123 review round 2: an outside fact that is neither Claude Code nor Windows (Matt's repo, Biome, GitHub's
         # API) had no route, so the line covers the web too: WebSearch or the web-fetch agent.
-        for token in ("scout", "Claude Code", "Windows", "codebase", "the lead", "Explore", "wiki", "WebSearch",
-                      "`web-fetch`"):
+        for token in ("scout", "Claude Code", "Windows", "macOS", "Linux", "codebase", "the lead", "Explore", "wiki",
+                      "WebSearch", "`web-fetch`"):
             self.assertIn(token, research[0])
         # Round 2: Matt's setup rewrites the block in place when re-run, so the subsection carries its reason to stay.
         self.assertTrue([line for line in lines_with_text(rule, "Why:") if "setup" in line], rule)
