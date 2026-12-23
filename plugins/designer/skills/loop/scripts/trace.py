@@ -9,17 +9,14 @@ import shutil
 import subprocess
 import sys
 
-MISSING_TOOL = 3
+from render import missing
 
 
 def vtracer():
-    """install.ps1's pinned vtracer in designer-tools\\bin, else one on PATH."""
+    """The setup's pinned vtracer in designer-tools\\bin, else one on PATH."""
     pinned = os.path.join(os.environ.get("LOCALAPPDATA", ""), "designer-tools", "bin", "vtracer.exe")
     found = pinned if os.path.isfile(pinned) else shutil.which("vtracer")
-    if not found:
-        print("missing tool: vtracer (install.ps1 puts it in %LOCALAPPDATA%\\designer-tools\\bin)", file=sys.stderr)
-        sys.exit(MISSING_TOOL)
-    return found
+    return found or missing("vtracer", "in %LOCALAPPDATA%\\designer-tools\\bin")
 
 
 def scalable(svg):
