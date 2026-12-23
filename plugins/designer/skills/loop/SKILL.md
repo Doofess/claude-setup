@@ -37,7 +37,7 @@ Each platform's own icon rules (sizes, safe zones, layers) are in the `designer:
 
 ## Scripts
 
-In this skill's `scripts/` folder. A script that exits 3 names its missing tool on stderr: tell the user, as `install.ps1` installs each one.
+In this skill's `scripts/` folder. A script that exits 3 names its missing tool on stderr, and the installer that installs it on this PC: tell the user both.
 - `python "<this skill's folder>/scripts/sheet.py" "<svg>"` writes the review sheet beside the SVG as `<name>-sheet.png`: light and dark backgrounds, full colour and one colour, the 16, 32 and 64 px renders at native size, and the 16 and 32 px renders in a nearest-neighbour zoom.
 - `python "<this skill's folder>/scripts/render.py" "<svg>" "<folder>" 16 32 64` renders the SVG alone at each size, as `<name>-<size>.png`.
 - `node "<this skill's folder>/scripts/capture.js" "<page.html>" "<out.png>" "<selector>"` captures that element at 2x on a transparent background; without a selector, the whole page, 800 px wide.
@@ -61,7 +61,7 @@ Each project's design work lives in a `design/` folder at its root:
 
 - Quote the price and ask the user before any step that costs money or credits: Recraft credits, any other paid generation, Adobe generative credits. Their yes covers that one step.
 - Third-party logos, the logo-design plugin's library among them, are for study only: draw every mark from your own shapes.
-- Call `python`, never `python3`, and quote every Windows path.
+- Call `python`, or `python3` on a PC that has no `python`, and quote every path.
 - Your one subagent is `designer:design-critic`, for finalists; do the rest of the work yourself.
 - Run rembg only with `-m birefnet-general`, the model whose licence allows commercial use, as `cutout.py` does.
 - Trace and cut out with `trace.py` and `cutout.py`, which run locally and cost nothing, before you turn to Recraft for either.

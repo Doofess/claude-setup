@@ -8,7 +8,8 @@ import shutil
 import subprocess
 import sys
 
-MISSING_TOOL = 3
+from render import missing
+
 CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "svgo.config.mjs")
 
 
@@ -16,10 +17,7 @@ def svgo():
     """svgo on PATH, or where `npm install -g` puts it (a session started before the install has the old PATH)."""
     npm = os.path.join(os.environ.get("APPDATA", ""), "npm", "svgo.cmd")
     found = shutil.which("svgo") or (npm if os.path.isfile(npm) else None)
-    if not found:
-        print("missing tool: svgo (install.ps1 installs it with npm install -g svgo)", file=sys.stderr)
-        sys.exit(MISSING_TOOL)
-    return found
+    return found or missing("svgo", "with npm install -g svgo")
 
 
 def main(argv):
