@@ -761,6 +761,10 @@ class PushTest(GateCase):
             self.assertEqual(gate.norm_dir("/tmp/x", "C:\\cwd"), gate.UNKNOWN)
             self.assertEqual(gate.norm_dir("\\x", "C:\\cwd"), gate.UNKNOWN)
             self.assertEqual(gate.norm_dir("//server/share", "C:\\cwd"), "//server/share")
+        else:  # a rooted path is one folder in every shell there, and /c is a folder like any other (#518)
+            self.assertEqual(gate.norm_dir("/c/dev/x", "/cwd"), "/c/dev/x")
+            self.assertEqual(gate.norm_dir("'/tmp/a b'", "/cwd"), "/tmp/a b")
+            self.assertEqual(gate.norm_dir("sub", "/cwd"), "/cwd/sub")
         self.assertEqual(gate.norm_dir("sub", gate.UNKNOWN), gate.UNKNOWN)
 
 
@@ -848,8 +852,6 @@ class PluginHookTest(GateCase):
     naming a path. Run as Claude Code runs a plugin's command hook: through Git Bash, with CLAUDE_PLUGIN_ROOT set."""
 
     def setUp(self):
-        if not GIT_BASH:
-            self.skipTest("Git Bash is not on this PC")
         super().setUp()
         with open(os.path.join(PLUGIN, "hooks", "hooks.json"), encoding="utf-8") as f:
             self.config = json.load(f)
@@ -858,6 +860,8 @@ class PluginHookTest(GateCase):
         self.entry = entries[0]
 
     def run_hook(self, command, path=None, shell=GIT_BASH):
+        if not shell:  # here and not in setUp, so the tests that name a shell still run (#518)
+            self.skipTest("needs bash (Git Bash on Windows), which this PC lacks")
         (hook,) = self.entry["hooks"]
         self.assertEqual(hook["type"], "command")
         env = self.env()
@@ -888,7 +892,7 @@ class PluginHookTest(GateCase):
     def test_it_refuses_an_unreviewed_merge_by_whichever_python_name_the_pc_has(self):
         # #519 (spec #512): Ubuntu and macOS may have `python3` alone, where the gate let every merge through. `python`
         # comes first, as `python3` may be the Microsoft Store's stub on Windows.
-        for shell, exe in hook_shells().items():
+        for shell, exe in hook_shells(self):
             for names, stub, ran in ((["python3"], [], "python3"), (["python"], [], "python"),
                                      (["python", "python3"], ["python3"], "python")):
                 with self.subTest(shell=shell, names=names):
@@ -898,7 +902,7 @@ class PluginHookTest(GateCase):
                     self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_with_neither_python_name_it_lets_every_command_run(self):
-        for shell, exe in hook_shells().items():
+        for shell, exe in hook_shells(self):
             with self.subTest(shell=shell):
                 p = self.run_hook("gh pr merge 7 --squash", python_folder(os.path.join(self.tmp, "none"), []), exe)
                 self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)

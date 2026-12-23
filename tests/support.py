@@ -26,14 +26,24 @@ def git_bash():
     return None
 
 
-def hook_shells():
-    """The shells a hook's command must hold in, by name: git_bash()'s, and a plain POSIX one, as Claude Code runs a hook
-    through `sh -c` on macOS and Linux (dash on Ubuntu, and Git for Windows ships it). One the PC lacks is left out."""
-    bash = git_bash()
-    posix = "/bin/sh"
+def posix_shell():
+    """A plain POSIX shell: /bin/sh (dash on Ubuntu), or on Windows the dash Git for Windows ships, if any."""
+    path = "/bin/sh"
     if os.name == "nt":
-        posix = os.path.join(os.path.dirname(os.path.dirname(bash or "")), "usr", "bin", "dash.exe")
-    return {name: path for name, path in (("bash", bash), ("posix", posix)) if path and os.path.isfile(path)}
+        path = os.path.join(os.path.dirname(os.path.dirname(git_bash() or "")), "usr", "bin", "dash.exe")
+    return path if os.path.isfile(path) else None
+
+
+def hook_shells(case):
+    """Each shell a hook's command must hold in, as (name, path): git_bash()'s, and a plain POSIX one, as Claude Code runs
+    a hook through `sh -c` on macOS and Linux. One the PC lacks is a skip in the test `case` that names it (#518)."""
+    for name, path, what in (("bash", git_bash(), "bash (Git Bash on Windows)"),
+                             ("posix", posix_shell(), "a plain POSIX shell (/bin/sh, Git for Windows' dash.exe)")):
+        if path:
+            yield name, path
+        else:
+            with case.subTest(shell=name):
+                case.skipTest("needs %s, which this PC lacks" % what)
 
 
 def python_folder(folder, names, stub=()):

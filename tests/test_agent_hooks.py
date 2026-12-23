@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
+import support
 from support import front_and_body, hook_shells, hooks_of, load, python_folder, pythons_ran, write
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -22,6 +23,9 @@ CHECK_EDIT = os.path.join(HOOKS, "check_edit.py")
 GIT_GUARD = os.path.join(HOOKS, "git_guard.py")
 NOTES_GUARD = os.path.join(HOOKS, "notes_guard.py")
 PR = "gh pr "  # joined below, so no line of this file holds a whole PR command
+# A folder outside the temp folder. Why one per system: off Windows C:/dev is a relative path, a folder inside whichever
+# one a command runs in, so git would write in the scratch folder there and the guard rightly lets it (#518).
+ELSEWHERE = "C:/dev" if os.name == "nt" else "/opt/dev"
 
 
 HOOK_TEMP = None  # the hooks' temp folder, the scouts' scratch root: a fresh folder that holds no checkout
@@ -57,7 +61,8 @@ def git(cwd, *args):
 
 CHECK = load(CHECK_EDIT, "check_edit") if os.path.isfile(CHECK_EDIT) else None
 HAS_RUFF = bool(CHECK and CHECK.find_ruff())
-HAS_PS = bool(shutil.which("powershell.exe"))
+# Why Windows alone: WSL puts Windows' folders on PATH, and a powershell.exe started there reads no Linux path (#518).
+HAS_PS = os.name == "nt" and bool(shutil.which("powershell.exe"))
 
 
 class CheckEditTest(unittest.TestCase):
@@ -70,13 +75,13 @@ class CheckEditTest(unittest.TestCase):
         path = write(self.tmp, name, text)
         return run_hook(CHECK_EDIT, {"tool_input": {"file_path": path}, "cwd": self.tmp})
 
-    @unittest.skipUnless(HAS_PS, "needs powershell.exe")
+    @unittest.skipUnless(HAS_PS, "needs Windows PowerShell 5.1 (powershell.exe), which only Windows has")
     def test_a_ps1_that_51_cannot_parse_comes_back(self):
         code, err = self.edit("bad.ps1", "$x ??= 1\n")
         self.assertEqual(code, 2)
         self.assertIn("bad.ps1:1:", err)
 
-    @unittest.skipUnless(HAS_PS, "needs powershell.exe")
+    @unittest.skipUnless(HAS_PS, "needs Windows PowerShell 5.1 (powershell.exe), which only Windows has")
     def test_a_valid_ps1_passes(self):
         self.assertEqual(self.edit("good.ps1", "Write-Output 1\n"), (0, ""))
 
@@ -727,7 +732,7 @@ class MergerGitGuardStartPointTest(GuardCase):
 class ScoutGitGuardTest(GuardCase):
     """A scout reads git and GitHub and writes neither, in this repo or the wiki clone."""
     script, args = GIT_GUARD, ("scout",)
-    WIKI = "C:/dev/agent-wiki"
+    WIKI = ELSEWHERE + "/agent-wiki"
 
     def test_git_and_gh_writes_are_refused(self):
         for command in (
@@ -1414,14 +1419,14 @@ class ScoutScratchRepoTest(GuardCase):
         for command, cwd in (
             ("git init", ROOT),
             ("git init probe", ROOT),
-            ("git init C:/dev/probe", self.tmp),
-            ('git init "%s" --separate-git-dir C:/dev/probe.git' % os.path.join(self.tmp, "p"), ROOT),
+            ("git init %s/probe" % ELSEWHERE, self.tmp),
+            ('git init "%s" --separate-git-dir %s/probe.git' % (os.path.join(self.tmp, "p"), ELSEWHERE), ROOT),
             ("git commit --allow-empty -m x", ROOT),
             ('git -C "%s" commit -m x' % ROOT, self.repo),
-            ("cd C:/dev/agent-wiki && git commit -m x", self.repo),
-            ("git worktree add C:/dev/wt", self.repo),
+            ("cd %s/agent-wiki && git commit -m x" % ELSEWHERE, self.repo),
+            ("git worktree add %s/wt" % ELSEWHERE, self.repo),
             ("cd $d && git init", ROOT),
-            ("GIT_DIR=C:/dev/claude-setup/.git git commit -m x", self.repo),
+            ("GIT_DIR=%s/claude-setup/.git git commit -m x" % ELSEWHERE, self.repo),
         ):
             self.refused(command, cwd=cwd)
 
@@ -1438,7 +1443,7 @@ class ScoutScratchRepoTest(GuardCase):
     def test_a_scratch_write_cannot_point_git_outside_the_scratch_folder(self):
         # PR #96 review round 4: `-c core.worktree=<checkout>` made a scratch repo's checkout write the real checkout.
         # A scratch write takes no -c option and writes no config that points git elsewhere (the user, 2026-11-30).
-        repo, checkout = self.repo, "C:/dev/claude-setup"
+        repo, checkout = self.repo, ELSEWHERE + "/claude-setup"
         for command, cwd in (
             ('git -C "%s" -c core.worktree=%s checkout .' % (repo, checkout), ROOT),
             ('git -C "%s" config core.worktree %s' % (repo, checkout), ROOT),
@@ -1447,8 +1452,8 @@ class ScoutScratchRepoTest(GuardCase):
             ("git config core.hooksPath hooks", repo),
             ("git config set core.worktree %s" % checkout, repo),
             ("git config --add core.worktree %s" % checkout, repo),
-            ("git config --replace-all core.hooksPath C:/dev/hooks", repo),
-            ("git config core.fsmonitor C:/dev/x.exe", repo),
+            ("git config --replace-all core.hooksPath %s/hooks" % ELSEWHERE, repo),
+            ("git config core.fsmonitor %s/x.exe" % ELSEWHERE, repo),
             ("git config core.excludesFile ../../../x", repo),
             ("git config include.path C:/Users/x/.gitconfig", repo),
             ("git config includeIf.gitdir:C:/dev/.path x.cfg", repo),
@@ -1809,7 +1814,7 @@ class HookCommandTest(unittest.TestCase):
         commands = wired_commands()
         self.assertTrue(commands)
         return [(shell_path, command, python_folder(os.path.join(self.tmp, "%s path %d" % (shell_name, i)), names, stub))
-                for shell_name, shell_path in hook_shells().items() for i, command in enumerate(commands)]
+                for shell_name, shell_path in hook_shells(self) for i, command in enumerate(commands)]
 
     def assert_runs_by(self, name, names, stub=()):
         for shell_path, command, path in self.each_command(names, stub):
@@ -1843,6 +1848,16 @@ class HookCommandTest(unittest.TestCase):
         for shell_path, command, path in self.each_command(["python3"], stub=["python3"]):
             with self.subTest(shell=shell_path, command=command):
                 self.assertEqual(self.run_command(shell_path, command, path, self.payloads(command)[1]).returncode, 49)
+
+    def test_a_shell_this_pc_lacks_is_a_skip_that_names_it(self):
+        # #518: the shell was left out without a word, so each test above passed having run in no shell at all.
+        result = unittest.TestResult()
+        with mock.patch.object(support, "git_bash", lambda: None), mock.patch.object(support, "posix_shell", lambda: None):
+            type(self)("test_with_python3_alone_every_hook_runs").run(result)
+        self.assertEqual((result.failures, result.errors), ([], []))
+        self.assertEqual(len(result.skipped), 2, result.skipped)
+        for (_, reason), name in zip(result.skipped, ("bash", "plain POSIX shell")):
+            self.assertIn(name, reason)
 
 
 if __name__ == "__main__":
