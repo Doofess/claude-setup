@@ -56,7 +56,7 @@ name = "The READMEs"
 status = "shipped"
 spec = "#512"
 area = "docs-writer"
-does = "README.md is the short front page (what the setup is, what is in it and how to install it), and terminal/README.md says what the terminal/ folder still holds."
+does = "README.md is the short front page (what the setup is, how it works, how to build a roster for a project, what it gives and how to install it), and terminal/README.md says what the terminal/ folder still holds."
 decided = "#17, #23, #68, #317, #324, #334, #343, #418, #490, #508, #542"
 
 [feature.docs-readme-roster]
