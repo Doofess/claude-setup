@@ -9,8 +9,8 @@ name = "Agent guards"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "The roster's hook scripts in .claude/hooks/ (check_edit.py, git_guard.py in its builder, merger and scout modes, and notes_guard.py) refuse an agent's push, gh write, history change on main or write outside its notes, failing closed, and hand back lint findings after each edit, each run by whichever Python name the PC has."
-decided = "#45, #75, #81, #100, #109, #112, #114, #131, #487, #488, #505, #512"
+does = "The roster's hook scripts in .claude/hooks/ (check_edit.py, git_guard.py in its builder, merger and scout modes, and notes_guard.py) refuse an agent's push, gh write, history change on main or write outside its notes in the wiki the PC's config names (else its state file), failing closed, and hand back lint findings after each edit, each run by whichever Python name the PC has."
+decided = "#45, #75, #81, #100, #109, #112, #114, #131, #487, #488, #505, #512, #536"
 
 [feature.agent-lead]
 name = "claude-setup's lead agent"
@@ -258,8 +258,8 @@ name = "The roster"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "Nine agents in .claude/agents/ (three builders, two scouts covering Claude Code and all three systems, three verifiers and the merger), each with its model, effort, tools and guards, the builders running the ticket loop in a worktree of their own."
-decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504, #505, #506, #516"
+does = "Nine agents in .claude/agents/ (three builders, two scouts covering Claude Code and all three systems, their notes in the wiki the PC's config names, three verifiers and the merger), each with its model, effort, tools and guards, the builders running the ticket loop in a worktree of their own."
+decided = "#74, #75, #78, #84, #101, #103, #111, #114, #222, #256, #273, #278, #314, #317, #326, #329, #341, #345, #357, #361, #365, #375, #388, #390, #432, #455, #487, #488, #489, #491, #499, #504, #505, #506, #516, #536"
 
 [feature.shell-matrix]
 name = "Shell matrix"
@@ -282,8 +282,8 @@ name = "chief-of-staff skill"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "The lead's skill, adapted from Matt Pocock's, holds the agent-wiki conventions and the lead's procedures: lead sessions' notices, the case pass, the DevOps manifest steps, public writing, roster routing for Matt's plan chain and SIM records."
-decided = "#75, #76, #90, #120, #131, #135, #138, #140, #150, #157, #165, #174, #214, #246, #248, #252, #255, #259, #274, #275, #277, #285, #334, #361, #432, #499, #503, #513"
+does = "The lead's skill, adapted from Matt Pocock's, holds the agent-wiki conventions, with where the PC's config or state file says the wiki is, and the lead's procedures: lead sessions' notices, the case pass, the DevOps manifest steps, public writing, roster routing for Matt's plan chain and SIM records."
+decided = "#75, #76, #90, #120, #131, #135, #138, #140, #150, #157, #165, #174, #214, #246, #248, #252, #255, #259, #274, #275, #277, #285, #334, #361, #432, #499, #503, #512, #513, #536"
 
 [feature.skill-chief-of-staff-cleanest-solution]
 name = "Cleanest solution in every brief"
