@@ -48,6 +48,21 @@ class ScratchPCTest(InstallerTest):
         self.assertEqual(self.pc.calls("gh"), [["auth", "a b"]])
         self.assertEqual(self.pc.calls("claude"), [])
 
+    def test_no_git_command_leaves_another_at_work_when_it_returns(self):
+        # Git's own record of what it starts, not a look for the leftover, which comes only now and then.
+        trace, hub = self.pc.folder / "trace", self.pc.folder / "hub.git"
+        self.pc.env["GIT_TRACE2_EVENT"] = str(trace)
+        self.pc.git("clone", "-q", "--bare", ".", str(hub))
+        self.pc.put("a.md", "a page\n", under=self.pc.clone)
+        self.pc.commit()
+        self.pc.git("push", "-q", str(hub), "main")  # git at work in the other repository, too
+        self.pc.git("fetch", "-q", str(hub), "main")
+        self.pc.git("merge", "-q", "--ff-only", "FETCH_HEAD")
+        events = [json.loads(line) for line in trace.read_text("utf-8").splitlines()]
+        ran = {event["name"] for event in events if event["event"] == "cmd_name"}
+        self.assertLessEqual({"clone", "commit", "receive-pack", "fetch", "merge"}, ran)
+        self.assertEqual(ran & {"maintenance", "gc"}, set())
+
 
 class ShareTest(InstallerTest):
     """What each part brings to the scratch PC, on a checkout with the global rules and two parts more, both calling
