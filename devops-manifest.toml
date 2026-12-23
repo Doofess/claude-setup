@@ -72,8 +72,8 @@ name = "The setup guide"
 status = "being built"
 spec = "#512"
 area = "installer-dev"
-does = "SETUP.md tells a person's agent how to set up a PC: what to install first, what to ask the person, which installer options to pass and how to check the result."
-decided = "#512"
+does = "SETUP.md tells a person's agent how to set up a PC with install.py on Windows, macOS, Ubuntu or Debian: what to install first, what to ask the person, which options to pass, which commands are the person's own to run (the GitHub sign-in and all that takes a password), how to check the result, and how to update, add a project or take over a PC install.ps1 set up."
+decided = "#512, #540"
 
 [feature.global-rules]
 name = "The global rules"
