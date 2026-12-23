@@ -13,6 +13,7 @@ import sys
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import installer_gh
 from installer_harness import WINDOWS, InstallerTest
 from installer_parts import wiki as share
 
@@ -215,7 +216,7 @@ class IdentityTest(WikiTest):
         self.assertOnlyTheClonesWritten(before)
 
     def test_an_account_with_no_name_gives_its_login(self):
-        self.pc.answer("gh", ["api", "user"], share.says({**share.ACCOUNT, "name": None}))
+        self.pc.answer("gh", ["api", "user"], installer_gh.says({**installer_gh.ACCOUNT, "name": None}))
         self.assertEqual(self.pc.install().code, 0)
         self.assertRows(*["someone <42+someone@users.noreply.github.com>"] * 2)
 
@@ -246,7 +247,7 @@ class IdentityTest(WikiTest):
         self.assertEqual(rows[0]["repair"], rows[1]["repair"])  # one repair for both, printed once
         self.assertIn("gh auth login", rows[0]["repair"])
         self.assertNotIn("--global", rows[0]["repair"])
-        self.pc.answer("gh", ["api", "user"], share.says(share.ACCOUNT))  # signed in, as it says
+        self.pc.answer("gh", ["api", "user"], installer_gh.says(installer_gh.ACCOUNT))  # signed in, as it says
         typed = re.search(r'python3? "[^"]+install\.py"', rows[0]["repair"])[0]
         done = subprocess.run(typed if WINDOWS else shlex.split(typed), env=self.pc.env, capture_output=True,
                               stdin=subprocess.DEVNULL)
@@ -255,7 +256,7 @@ class IdentityTest(WikiTest):
         self.assertOnlyTheClonesWritten(before)
 
     def test_an_answer_that_is_no_account_sets_nothing(self):
-        for said in ("print('<html>')", "print('[]')", share.says({"name": "Zoë One"})):
+        for said in ("print('<html>')", "print('[]')", installer_gh.says({"name": "Zoë One"})):
             with self.subTest(said):
                 self.pc.answer("gh", ["api", "user"], said)
                 ran = self.pc.install()

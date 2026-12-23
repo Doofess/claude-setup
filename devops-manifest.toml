@@ -87,7 +87,7 @@ name = "The installer"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "install.ps1, run from the main checkout on main, backs up and puts the global layer on the PC (the global rules, skills, saved workflows, plugin copies, Matt Pocock's plugin and ruff), clones or updates the agent wiki, records its folder and sets the clones' commit identities, while install.py, its successor for Windows, macOS and Linux, puts the global rules, skills, saved workflows, the settings template, the `lead` command with its plugin copy and Matt Pocock's plugin there, with better-tui, installed once and never updated, where the person chose it, and on Windows the designer without its tools, where chosen too, installs the missing ones of the GitHub CLI, PowerShell 7 and ruff (by winget or Homebrew, on Ubuntu and Debian ruff from its pinned release and the others by a printed command, as it never runs sudo), clones or updates the configured wiki, sets a commit identity missing in either clone and shares its clone's memory and the keybindings so far, stopping before it replaces a file of the person's."
+does = "install.ps1, run from the main checkout on main, backs up and puts the global layer on the PC (the global rules, skills, saved workflows, plugin copies, Matt Pocock's plugin and ruff), clones or updates the agent wiki, records its folder and sets the clones' commit identities, while install.py, its successor for Windows, macOS and Linux, puts the global rules, skills, saved workflows, the settings template, the `lead` command with its plugin copy and Matt Pocock's plugin there, with better-tui, installed once and never updated, where the person chose it, and on Windows the designer without its tools, where chosen too, installs the missing ones of the GitHub CLI, PowerShell 7 and ruff (by winget or Homebrew, on Ubuntu and Debian ruff from its pinned release and the others by a printed command, as it never runs sudo), sets up the terminals on Windows, clones or updates the configured wiki, sets a commit identity missing in either clone and shares its clone's memory and the keybindings so far, stopping before it replaces a file of the person's."
 decided = "commit c827446, #12, #17, #47, #62, #72, #75, #77, #80, #81, #82, #87, #89, #98, #105, #220, #285, #294, #317, #324, #370, #418, #425, #452, #470, #489, #512"
 
 [feature.installer-check]
@@ -110,7 +110,7 @@ name = "Per-PC config"
 status = "being built"
 spec = "#512"
 area = "installer-dev"
-does = "~/.claude/claude-setup.json, outside the repo, holds what is personal on a PC (its projects folder, wiki, synced folder and the better-tui and designer choices now, then the projects): install.py's first run takes each choice from a flag or asks for it, later runs ask nothing, and the installer, its check and the skills and guards that need the wiki or the synced folder read it."
+does = "~/.claude/claude-setup.json, outside the repo, holds what is personal on a PC (its projects folder, wiki, synced folder, the better-tui and designer choices and the projects set up on it): install.py's first run takes each choice from a flag or asks for it, but for the projects, which only a flag names, later runs ask nothing, and the installer, its check and the skills and guards that need the wiki or the synced folder read it."
 decided = "#512"
 
 [feature.installer-designer]
@@ -134,15 +134,15 @@ name = "Installer -Project"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "install.ps1 -Project <clone> installs the plugins a clone's tracked settings and lead settings file turn on, keeping a lead's plugins off at user scope, and shares the clone's memory through OneDrive."
-decided = "#106, #108, #115, #119, #132, #285, #294"
+does = "install.ps1 -Project <clone> installs the plugins a clone's tracked settings and lead settings file turn on, keeping a lead's plugins off at user scope, and shares the clone's memory through OneDrive; install.py --project <clone>, on Windows, macOS and Linux, does so too, keeps the project in the PC's config so that every later run and check covers it (--no-project takes it out, and one whose folder is gone is only named), turns off a lead's plugin an interrupted run left on, shares the memory through the config's synced folder and sets a commit identity the clone lacks."
+decided = "#106, #108, #115, #119, #132, #136, #285, #294, #305, #512, #530"
 
 [feature.installer-shared-memory]
 name = "Shared memory across PCs"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "install.ps1 pins a OneDrive Claude folder the PCs share, points each clone's auto-memory at it, keeps keybindings.json in step there and lists the conflict copies to merge by hand; install.py does so for its own clone in the config's synced folder, whichever service it is, on Windows, macOS and Linux, with a keybindings file for each system, pinning and conflict copies for OneDrive alone, and never copies from a folder Claude Code would not keep memory in."
+does = "install.ps1 pins a OneDrive Claude folder the PCs share, points each clone's auto-memory at it, keeps keybindings.json in step there and lists the conflict copies to merge by hand; install.py does so for its own clone and each project's in the config's synced folder, whichever service it is, on Windows, macOS and Linux, with a keybindings file for each system, pinning and conflict copies for OneDrive alone, and never copies from a folder Claude Code would not keep memory in."
 decided = "#143, #146, #147, #512, #529"
 
 [feature.installer-template]
@@ -165,8 +165,8 @@ name = "Windows shells setup"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "The installer makes PowerShell 7 Windows Terminal's default, sets Windows PowerShell's execution policy, adds a Git Bash profile and starts new shells in C:\\dev."
-decided = "commit fb0b5f0, #17, #47"
+does = "On Windows alone, both installers make PowerShell 7 Windows Terminal's default, set Windows PowerShell's execution policy unless group policy pins it, add a Git Bash profile and start new shells in the projects folder, C:\\dev for install.ps1 and the config's for install.py, which also makes PowerShell 7 the default terminal of a VS Code that is there already, and never installs one."
+decided = "commit fb0b5f0, #17, #47, #512"
 
 [feature.lead-machine-lock]
 name = "Machine-wide lock"

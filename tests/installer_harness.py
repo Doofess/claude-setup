@@ -23,7 +23,7 @@ the part is, so no two parts' tickets edit one list. A part that needs nothing h
 
 Several parts may answer calls to one command; two that answer the same call, set the same variable or choose one key of
 the config differently stop the test and are named. An answer several parts need is made once, in a module beside this
-one: installer_plugin_cli.py is the PC's `claude plugin`.
+one: installer_plugin_cli.py is the PC's `claude plugin`, installer_gh.py the account its GitHub CLI is signed in to.
 
 The PC is one whose person has chosen: its config, ~/.claude/claude-setup.json, holds the projects folder and what the
 parts' files choose, so an install asks nothing. For one that has not, and one with a person at the terminal:
@@ -118,6 +118,12 @@ class PC:
             LOCALAPPDATA=str(self.home / "AppData" / "Local"), TMPDIR=str(self.tmp), TEMP=str(self.tmp),
             TMP=str(self.tmp), LEAD_MACHINE_LOCK=str(self.lock), GIT_CONFIG_NOSYSTEM="1",
             PATH=os.pathsep.join([str(self.bin), *self._programs()]))
+        # Why: a commit, fetch, merge or push starts git's maintenance, which on macOS and Linux goes on once the command
+        # has returned, and since git 2.55 still holds .git/objects/maintenance.lock then: a copy of the repository
+        # listed the lock, then missed it. Why in this file: git reads it beside ~/.gitconfig, which is a test's own,
+        # and in every repository and process of the PC, the installer's git and the far end of a push too.
+        config = self.put("xdg/git/config", "[maintenance]\n\tauto = false\n", under=self.folder)
+        self.env["XDG_CONFIG_HOME"] = str(config.parent.parent)
         self.clone = self.folder / "clone"
         chosen = shares(root, parts)
         holds = sorted({*CORE, *(name for share in chosen.values() for name in getattr(share, "CLONE", ()))})
