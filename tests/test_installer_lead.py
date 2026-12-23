@@ -3,8 +3,6 @@ installer's command line and at `lead` itself, typed in each shell the PC has. T
 tests/installer_harness.py's."""
 import json
 import os
-import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -13,52 +11,16 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import support
-from installer_harness import PC, WINDOWS, InstallerTest, Ran
-
-# What `claude` notes beside its arguments: where it was started and what of its environment a test asks about.
-CLAUDE = """
-import os
-names = ('PWD', 'CLAUDE_CODE_PLUGIN_DIRS')
-with open(%r, 'a', encoding='utf-8') as f:
-    f.write(json.dumps({'cwd': os.getcwd(), 'env': {name: os.environ.get(name) for name in names},
-                        'lead': [name for name in os.environ if name.lower() in ('lead_py', 'lead_typed')]}) + '\\n')
-"""
-
-
-def shells():
-    """Each shell of this PC a person types `lead` in: its name and the command line that runs one line in it."""
-    if not WINDOWS:
-        found = {name: shutil.which(name) for name in ("sh", "bash", "zsh")}
-        return {name: [path, "-c"] for name, path in found.items() if path}
-    found = {"cmd": [os.environ["COMSPEC"], "/d", "/c"]}
-    for name in ("powershell", "pwsh"):
-        if shutil.which(name):
-            found[name] = [shutil.which(name), "-NoProfile", "-NonInteractive", "-Command"]
-    if support.git_bash():
-        found["git-bash"] = [support.git_bash(), "-c"]
-    return found
-
-
-SHELLS = shells()
-
-
-def typed(shell, words):
-    """The words as a person types them in the shell, each one kept whole."""
-    if shell == "cmd":
-        # In quotes, with each quote in the word as \" and a backslash before a quote doubled, as a C program reads it.
-        return " ".join('"%s"' % re.sub(r'(\\*)(?:(")|\Z)', lambda at: at[1] * 2 + ('\\"' if at[2] else ""), word)
-                        if re.search(r'[\s"&|()]', word) else word for word in words)
-    if shell in ("powershell", "pwsh"):
-        return " ".join("'%s'" % word.replace("'", "''") for word in words)
-    return shlex.join(words)
+import installer_shells
+from installer_harness import PC, WINDOWS, InstallerTest
+from installer_shells import SHELLS
 
 
 class LeadBase(InstallerTest):
     PARTS = ("lead",)
 
     def make_claude(self, pc):
-        pc.fake("claude", CLAUDE % str(pc.folder / "started.jsonl"))
+        installer_shells.make_claude(pc)
 
     def project(self, name="acme", folder="acme (project) & co", plugin=True):
         """A project with a lead agent, a git repo of its own, in a new folder; its top level."""
@@ -75,19 +37,7 @@ class LeadBase(InstallerTest):
         return top
 
     def lead(self, *words, at, shell=None, env=None, before=""):
-        """`lead` and the words, typed in the shell in the folder `at`, in a terminal where lead is on PATH; before is
-        typed first, on the same line."""
-        shell = shell or next(iter(SHELLS))
-        env = {**self.pc.env, "PATH": os.pathsep.join([str(self.pc.home / ".local/bin"), self.pc.env["PATH"]]),
-               **(env or {})}
-        line = before + ("lead " + typed(shell, words)).strip()
-        if shell in ("powershell", "pwsh"):
-            line += "; exit $LASTEXITCODE"  # -Command alone makes every failure a 1
-        # cmd reads the line itself: a list would have its quotes escaped as a C program wants them.
-        call = '"%s" /d /c %s' % (SHELLS[shell][0], line) if shell == "cmd" else [*SHELLS[shell], line]
-        done = subprocess.run(call, env=env, cwd=at, capture_output=True, text=True, encoding="utf-8", timeout=120,
-                              stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return Ran(done.returncode, done.stdout, done.stderr)
+        return installer_shells.run(self.pc, "lead", *words, at=at, shell=shell, env=env, before=before)
 
     def refused(self, *words, at, shell=None, env=None):
         """The one line a `lead` that starts nothing says."""
@@ -98,9 +48,7 @@ class LeadBase(InstallerTest):
         return ran.err.strip()
 
     def started(self):
-        """What the last `claude` got: its arguments, and where it was."""
-        notes = (self.pc.folder / "started.jsonl").read_text("utf-8").splitlines()
-        return self.pc.calls("claude")[-1], json.loads(notes[-1])
+        return installer_shells.started(self.pc)
 
 
 class LaunchTest(LeadBase):
@@ -113,7 +61,7 @@ class LaunchTest(LeadBase):
         folder = tempfile.TemporaryDirectory(prefix="installer-lead-")
         cls.addClassCleanup(folder.cleanup)
         cls.pc = PC(folder.name, cls.PARTS)
-        cls.pc.fake("claude", CLAUDE % str(cls.pc.folder / "started.jsonl"))
+        installer_shells.make_claude(cls.pc)
         ran = cls.pc.install()
         assert ran.code == 0, ran
 
