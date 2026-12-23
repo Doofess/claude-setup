@@ -14,7 +14,8 @@ from typing import NamedTuple
 from . import commands, report
 from .report import FAIL, KEPT, OK, Row
 
-HOUR = 3600  # the longest a package manager may take: past it, it waits for something nobody will give it
+TERMINAL_PATH = os.environ.get("PATH")  # the person's own, before find() adds to this run's
+HOUR = 3600 # the longest a package manager may take: past it, it waits for something nobody will give it
 
 
 class Winget:
@@ -78,7 +79,7 @@ class Apt:
 
     @property
     def lacking(self):
-        return (linux().get("ID"), platform.machine()) == self.lacks[:2]
+        return (linux()["ID"], platform.machine()) == self.lacks[:2]
 
     def repair(self, run, missing):
         if self.lacking:
@@ -86,8 +87,10 @@ class Apt:
                 self.package, self.lacks[2])
         routes = [tool.route for tool in missing if isinstance(tool.route, Apt) and not tool.route.lacking]
         steps = ["sudo apt-get update", "sudo apt-get install -y ca-certificates wget", "new=$(mktemp -d)",
-                 *(step % linux() for route in routes for step in route.repository),
-                 "sudo apt-get update", "sudo apt-get install -y " + " ".join(route.package for route in routes)]
+                 # Each tool to its end before the next, so that a fault with one leaves those before it on the PC.
+                 *(step for route in routes for step in (
+                     *(step % linux() for step in route.repository),
+                     "sudo apt-get update", "sudo apt-get install -y " + route.package))]
         # Why one command and not a line for each step: sudo, asking for the password, would drop the lines pasted after
         # it, and a step that fails must stop the rest. One for all the tools, so that the table prints it once.
         return "run this in a terminal of yours, as it asks for your password, then run %s again:\n\n%s\n" % (
@@ -148,16 +151,17 @@ def with_manager(run, manager, its_name):
 
 
 def linux():
-    """This Linux's os-release, which says which one it is; nothing where it has none."""
+    """This Linux's os-release, which says which one it is. Debian testing gives no VERSION_ID, and some have no file."""
+    release = {"ID": "unknown", "VERSION_ID": "unknown"}
     try:
-        return platform.freedesktop_os_release()
+        return {**release, **platform.freedesktop_os_release()}
     except OSError:
-        return {}
+        return release
 
 
 def unsupported():
     """Why this system gets no tools, or ""."""
-    if sys.platform in ("win32", "darwin") or linux().get("ID") in ("ubuntu", "debian"):
+    if sys.platform in ("win32", "darwin") or linux()["ID"] in ("ubuntu", "debian"):
         return ""
     return "only Ubuntu and Debian are supported, and this is another system"
 
@@ -181,13 +185,14 @@ class Tool(NamedTuple):
 def find(run, tool):
     """The tool's file and whether PATH has it; (None, False) where the PC lacks it. One in its route's folder alone is
     there too: a terminal keeps the PATH it was opened with, so none open now finds what was installed since."""
-    found = shutil.which(tool.command)
+    found = shutil.which(tool.command, path=TERMINAL_PATH)
     if found:
         return found, True
     for folder in tool.route.folders(run):
         found = shutil.which(tool.command, path=str(folder))
         if found:
-            if sys.platform == "win32":  # what this run does next finds it by name, as a new terminal will
+            # What this run does next finds it by name, as a new terminal will.
+            if sys.platform == "win32" and not shutil.which(tool.command):
                 os.environ["PATH"] += os.pathsep + str(folder)
             return found, False
     return None, False

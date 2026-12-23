@@ -100,7 +100,8 @@ class WingetTest(ToolsTest):
         self.assertRegex(ran.out, r"(?m)^    installing GitHub CLI with winget: Windows may ask for your permission$")
         self.assertRegex(ran.out, r"(?m)^    installing ruff with winget$")
         self.assertTrue((self.pc.projects / "notes/index.md").exists())  # cloned with the gh of this very run
-        # A terminal opened before the install: not on its PATH, and there all the same.
+        # The person's terminal was opened before the install: not on its PATH, and there all the same.
+        self.assertEqual(ran.out.count("a new terminal finds it"), len(ROWS), ran.out)
         for name in ROWS:
             row = self.pc.row(name)
             self.assertEqual(row["status"], "kept", row)
@@ -233,8 +234,8 @@ class AptTest(LinuxTest):
                           "https://packages.microsoft.com/config/ubuntu/26.04/packages-microsoft-prod.deb"])
         self.assertEqual(self.written.read_text(), "deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli-archive-"
                          "keyring.gpg] https://cli.github.com/packages stable main\n")
-        self.assertEqual(self.pc.calls("sudo")[-2:],
-                         [["apt-get", "update"], ["apt-get", "install", "-y", "gh", "powershell"]])
+        self.assertEqual([call[3:] for call in self.pc.calls("sudo") if call[:2] == ["apt-get", "install"]],
+                         [["ca-certificates", "wget"], ["gh"], ["powershell"]])
         self.assertEqual(self.pc.install().code, 0)
         self.assertEqual(self.statuses(), dict.fromkeys(ROWS, "ok"))
 
@@ -246,6 +247,14 @@ class AptTest(LinuxTest):
         self.assertEqual(self.paste(command).returncode, 4)
         self.assertEqual(self.pc.calls("sudo")[-1][:2], ["apt-get", "install"])  # what the first download needs
         self.assertEqual(self.statuses()["GitHub CLI"], "FAIL")
+
+    def test_a_fault_with_the_second_tool_leaves_the_first_on_the_pc(self):
+        self.on({"ID": "debian"})  # testing has no VERSION_ID, and Microsoft no repository for it
+        share.missing(self.pc, "gh", "pwsh")
+        command = self.command("GitHub CLI")
+        self.pc.fake("wget", "if 'microsoft' in args[-1]:\n    sys.exit(8)\nopen(args[args.index('-O') + 1], 'w').close()")
+        self.assertEqual(self.paste(command).returncode, 8)
+        self.assertEqual(self.statuses(), {"GitHub CLI": "ok", "PowerShell 7": "FAIL", "ruff": "ok"})
 
     def test_it_names_only_what_is_missing_for_the_debian_that_is_there(self):
         self.on(DEBIAN)
