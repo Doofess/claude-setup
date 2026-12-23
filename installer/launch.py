@@ -5,6 +5,9 @@ file of the standard library alone, as it runs without the clone.
 `lead` starts a project's lead agent, from anywhere in the project: at the top level of its main checkout, with its
 settings file, its project plugin where it has one and the installed lead plugin, as the session <agent>-lead-<name>, by
 which a project's lead sessions find each other. <name> is a first word @<name>, else four random hex digits.
+
+`designer` starts the designer in the folder it is typed in, any at all, with the words typed or, with none, its own first
+turn, /designer:loop.
 """
 import os
 import re
@@ -16,10 +19,13 @@ from pathlib import Path
 from typing import NamedTuple
 
 PLUGINS = Path.home() / ".claude/claude-setup-plugins"  # the installer's copy of each plugin the commands load
+DESIGNER_SETTINGS = Path.home() / ".claude/designer-settings.json"
 SUFFIX = "-settings.json"  # what follows the lead agent's name in the name of its settings file
 # Every file of plugins/lead, which its copy must hold, or its session has no merge gate.
 LEAD_PLUGIN = (".claude-plugin/plugin.json", "hooks/hooks.json", "scripts/machine_lock.py",
                "skills/pre-merge-review/SKILL.md", "skills/pre-merge-review/gate.py")
+# What a start names of plugins/designer: without them claude starts, as no designer.
+DESIGNER_PLUGIN = (".claude-plugin/plugin.json", "agents/designer.md", "skills/loop/SKILL.md")
 
 
 class Refused(Exception):
@@ -89,13 +95,13 @@ def find_lead(top):
 
 
 def plugin_copy(name, needs):
-    """The folder of the installer's copy of a plugin. Why looked at first: claude takes one that is not there, or not
-    whole, without a word (2.1.346), and would start with no merge gate (#304)."""
+    """The folder of the installer's copy of the plugin of the command `name`. Why looked at first: claude takes one that
+    is not there, or not whole, without a word (2.1.346), and a lead would start with no merge gate (#304)."""
     copy = PLUGINS / name
     lacks = [file for file in needs if not (copy / file).is_file() or not (copy / file).stat().st_size]
     if lacks:
-        raise Refused("%s %s, so lead starts none: run install.py from claude-setup's main checkout, which makes it "
-                      "again" % (copy, "lacks " + ", ".join(lacks) if copy.is_dir() else "is missing"))
+        raise Refused("%s %s, so %s starts none: run install.py from claude-setup's main checkout, which makes it "
+                      "again" % (copy, "lacks " + ", ".join(lacks) if copy.is_dir() else "is missing", name))
     return copy
 
 
@@ -126,17 +132,26 @@ def lead(words, raw):
     for plugin in (found.plugin, plugin_copy("lead", LEAD_PLUGIN)):
         if plugin:
             args += ["--plugin-dir", plugin]
-    return start([*map(str, args), "--name", "%s-lead-%s" % (found.agent, name), *words], top)
+    return start("lead", [*map(str, args), "--name", "%s-lead-%s" % (found.agent, name), *words], top)
 
 
-def start(args, folder):
-    """Run claude with args in folder, in this process's place where the system can; its exit code."""
+def designer(words, raw):
+    copy = plugin_copy("designer", DESIGNER_PLUGIN)
+    # Why /designer:loop is typed for the person: a plugin agent's own first prompt is ignored (2.1.346).
+    return start("designer", ["--agent", "designer:designer", "--settings", str(DESIGNER_SETTINGS), "--plugin-dir",
+                              str(copy), *(words or ["/designer:loop"])])
+
+
+def start(command, args, folder=None):
+    """Run claude with args for the command, in folder or else where it was typed, in this process's place where the
+    system can; its exit code."""
     claude = on_path("claude")
     if not claude:
-        raise Refused("claude is not found on PATH, so lead starts none: install Claude Code")
-    os.chdir(folder)
-    if "PWD" in os.environ:
-        os.environ["PWD"] = str(folder)  # a shell's cd would have set it, and a program may read it for its folder
+        raise Refused("claude is not found on PATH, so %s starts none: install Claude Code" % command)
+    if folder:
+        os.chdir(folder)
+        if "PWD" in os.environ:
+            os.environ["PWD"] = str(folder)  # a shell's cd would have set it, and a program may read it for its folder
     if os.name != "nt":
         # Why: Python ignores these signals, and what is ignored stays so in claude and in every command it runs.
         for name in ("SIGPIPE", "SIGXFSZ"):
@@ -156,7 +171,7 @@ def command_line(program, args):
                     for word in (program, *args))
 
 
-COMMANDS = {"lead": lead}
+COMMANDS = {"lead": lead, "designer": designer}
 
 
 def main(command, words):

@@ -74,7 +74,7 @@ def install(run, part, plugin):
     """Install a missing one at user level, which turns it on there; its marketplace is added first where the PC knows
     none of that name, as one it knows from elsewhere is the person's own doing. The part's record has it from just
     before: run.noted(part)["plugins"] is the ids of those the setup installed, not the person."""
-    _add_marketplace(run, plugin)
+    _have_marketplace(run, plugin)
     run.note(part, plugins=sorted({*run.noted(part).get("plugins", ()), plugin.id}))
     _change(run, "install", plugin.id)
 
@@ -82,7 +82,7 @@ def install(run, part, plugin):
 def install_in(run, project, plugin):
     """Install a missing one at project scope, for a project whose tracked settings turn it on: each PC needs that once
     for each clone. Its marketplace is added as install() does it."""
-    _add_marketplace(run, plugin)
+    _have_marketplace(run, plugin)
     tracked = project / ".claude/settings.json"
     held = tracked.read_bytes()
     run.back_up(tracked)
@@ -91,6 +91,17 @@ def install_in(run, project, plugin):
     finally:
         # Why: 2.1.332 wrote the file anew, and a file the project tracks would then show as the person's change.
         run.write(tracked, held)
+
+
+def add_marketplace(run, plugin):
+    """Add the plugin's marketplace from the plugin's source. Where that is a folder, one of its name from elsewhere then
+    comes from there, and what was installed from it stays (2.1.357): uninstall() that first."""
+    _change(run, "marketplace", "add", plugin.source, *(["--sparse", *plugin.sparse] if plugin.sparse else []))
+
+
+def uninstall(run, plugin):
+    """Take an installed one off at user level."""
+    _change(run, "uninstall", plugin.id)
 
 
 def switch(run, plugin, on):
@@ -118,13 +129,13 @@ def row(run, name, plugin, wanted, on=report.OK, off=report.FAIL, missing=report
     return report.Row(name, expected, str(found), {ON: on, OFF: off, MISSING: missing}[found.state], repair)
 
 
-def _add_marketplace(run, plugin):
+def _have_marketplace(run, plugin):
     if plugin.marketplace in marketplaces(run):
         return
     if not plugin.source:
         raise commands.CommandFailed("the %s marketplace is not known on this PC, and the settings that turn %s on give "
                                      "no source for it to add, in extraKnownMarketplaces" % (plugin.marketplace, plugin.id))
-    _change(run, "marketplace", "add", plugin.source, *(["--sparse", *plugin.sparse] if plugin.sparse else []))
+    add_marketplace(run, plugin)
 
 
 def _list(run, *of, at=None):

@@ -59,6 +59,7 @@ def add(asked, *pinned):
         source.update({"ref": ref} if ref else {}, **({"sparsePaths": list(pinned[1:])} if pinned else {}))
     else:
         sys.exit("Failed to add marketplace: the scratch PC's claude knows none at " + asked)
+    # A folder takes the place of one of its name, and the plugins installed from that stay; a repository is refused it.
     if source["source"] != "directory" and held(known).get(market, {"source": source})["source"] != source:
         sys.exit('Failed to add marketplace: Cannot add marketplace "%s": its source does not match its '
                  "extraKnownMarketplaces entry in user or managed settings" % market)
@@ -112,6 +113,14 @@ elif args[3:] != ["--scope", "user"]:
 elif what == "install":
     place(scope="user")
     switched(True)
+elif what == "uninstall":
+    if name not in plugins:
+        sys.exit('Failed to uninstall plugin "%s": Plugin "%s" not found in installed plugins' % (name, name))
+    left = [one for one in plugins.pop(name) if one["scope"] != "user"]  # a project's own install is not the user's
+    put(installed, {"version": 2, "plugins": {**plugins, **({name: left} if left else {})}})
+    values = held(settings)
+    values.get("enabledPlugins", {}).pop(name, None)
+    put(settings, values)
 elif what in ("enable", "disable"):
     if switched().get(name, False) == (what == "enable"):
         sys.exit('Failed to %s plugin "%s": already %sd at user scope' % (what, name, what))
