@@ -7597,9 +7597,10 @@ class NewPcBase(ScratchFunctionsBase):
         r = self.run_fn(self.MERGE_READ, "Read-SettingsForMerge $in.path", path=self.scratch("settings.json"))
         self.assertEqual(r, {})
 
-    def test_the_merge_sets_opus_window_and_keeps_the_users_per_model_keys(self):
+    def test_the_merge_sets_opus_effort_and_window_and_keeps_the_users_other_per_model_keys(self):
+        # The effort too since #524, over one the user saved with /effort; install.py leaves theirs.
         merged = self.merge({"modelSettings": {
-            "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 300000},
+            "claude-opus-5-5": {"effortLevel": "low", "maxEffortLevel": "xhigh", "autoCompactWindow": 300000},
             "claude-sonnet-5-5": {"effortLevel": "medium", "autoCompactWindow": 500000}}})
         self.assertEqual(merged["modelSettings"], {
             "opus": {"effortLevel": "high", "autoCompactWindow": 400000},
