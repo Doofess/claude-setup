@@ -41,7 +41,7 @@ status = "shipped"
 spec = "#512"
 area = "docs-writer"
 does = "docs/manual.md explains the setup in full: what it gives you, the team lead and the roster, the designer, setting up a PC and the reference."
-decided = "#68, #79, #117, #200, #317, #452, #490, #508"
+decided = "#68, #79, #117, #200, #317, #452, #490, #508, #542"
 
 [feature.docs-manual-history]
 name = "Manual: the History section"
@@ -57,7 +57,7 @@ status = "shipped"
 spec = "#512"
 area = "docs-writer"
 does = "README.md is the short front page (what the setup is, what is in it and how to install it), and terminal/README.md says what the terminal/ folder still holds."
-decided = "#17, #23, #68, #317, #324, #334, #343, #418, #490, #508"
+decided = "#17, #23, #68, #317, #324, #334, #343, #418, #490, #508, #542"
 
 [feature.docs-readme-roster]
 name = "README: the roster table"
