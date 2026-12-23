@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tarfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import installer_vendor
@@ -210,11 +211,19 @@ class AptTest(LinuxTest):
         self.assertRegex(said, "password.*install.py.*:$")
         return command
 
-    def paste(self, command):
+    def paste(self, command, shell="/bin/sh"):
         """The person runs it in their terminal, which has the system's own commands behind the fakes."""
         path = os.pathsep.join([self.pc.env["PATH"], "/usr/bin", "/bin"])
-        return subprocess.run(["/bin/sh", "-c", command], env={**self.pc.env, "PATH": path}, capture_output=True,
-                              text=True, timeout=60)
+        return subprocess.run([shell, "-c", command], env={**self.pc.env, "PATH": path}, capture_output=True,
+                              text=True, timeout=60, start_new_session=True)
+
+    def assertGone(self, downloads):
+        """The folder each of wget's calls put its file in is no longer there. Not judged by what is in the scratch PC's
+        temp folder, as macOS's mktemp may use another."""
+        self.assertTrue(downloads)
+        for call in downloads:
+            folder = Path(call[call.index("-O") + 1]).parent
+            self.assertFalse(folder.exists(), folder)
 
     def test_what_it_prints_gets_both_tools_once_the_person_ran_it(self):
         share.missing(self.pc, "gh", "pwsh")
@@ -261,6 +270,34 @@ class AptTest(LinuxTest):
         self.pc.fake("wget", "if 'microsoft' in args[-1]:\n    sys.exit(8)\nopen(args[args.index('-O') + 1], 'w').close()")
         self.assertEqual(self.paste(command).returncode, 8)
         self.assertEqual(self.statuses(), {"GitHub CLI": "ok", "PowerShell 7": "FAIL", "ruff": "ok"})
+
+    def test_its_downloads_are_gone_however_it_ends(self):
+        share.missing(self.pc, "gh", "pwsh")
+        command = self.command("GitHub CLI")
+        download = "\nopen(args[args.index('-O') + 1], 'w').close()"
+        for ends, code, wget in (("well", 0, download),
+                                 ("at the first download", 4, download + "\nsys.exit(4)"),
+                                 ("at the second", 8, download + "\nif 'microsoft' in args[-1]:\n    sys.exit(8)")):
+            for shell in ("/bin/sh", "/bin/bash"):
+                with self.subTest(ends=ends, shell=shell):
+                    self.pc.fake("wget", wget)
+                    calls = len(self.pc.calls("wget"))
+                    done = self.paste(command, shell)
+                    self.assertEqual(done.returncode, code, done)
+                    self.assertGone(self.pc.calls("wget")[calls:])
+
+    def test_its_downloads_are_gone_when_the_person_stops_it(self):
+        share.missing(self.pc, "gh", "pwsh")
+        command = self.command("GitHub CLI")
+        for stop in ("SIGINT", "SIGHUP"):  # Ctrl+C, and the terminal closed: each reaches all that runs in it
+            self.pc.fake("wget", "import os, signal, time\nopen(args[args.index('-O') + 1], 'w').close()\n"
+                         "os.killpg(0, signal.%s)\ntime.sleep(30)" % stop)
+            for shell in ("/bin/sh", "/bin/bash"):
+                with self.subTest(stop=stop, shell=shell):
+                    calls = len(self.pc.calls("wget"))
+                    self.assertNotEqual(self.paste(command, shell).returncode, 0)
+                    self.assertEqual(len(self.pc.calls("wget")), calls + 1)  # it went no further
+                    self.assertGone(self.pc.calls("wget")[calls:])
 
     def test_it_names_only_what_is_missing_for_the_debian_that_is_there(self):
         self.on(DEBIAN)
