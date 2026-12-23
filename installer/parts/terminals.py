@@ -292,7 +292,7 @@ class Terminals(Part):
                 report.line("made " + run.show(folder))
         for path in shell_profiles():
             with run.step(self, run.show(path)):
-                save(run, path, with_block(path, str(folder))[1])
+                save(run, path, with_block(path, run.choices["projectsFolder"])[1])
         with run.step(self, "Windows PowerShell policy"):
             set_policy()
         seven = shutil.which("pwsh")
