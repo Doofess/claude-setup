@@ -14,7 +14,7 @@ hooks:
     - matcher: Bash|PowerShell
       hooks:
         - type: command
-          command: python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout
+          command: '"$(command -v python || command -v python3)" -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py" scout'
           timeout: 30
           onFailure: block
 ---

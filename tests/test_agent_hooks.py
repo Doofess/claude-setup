@@ -13,9 +13,10 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import load, write
+from support import front_and_body, hook_shells, hooks_of, load, python_folder, pythons_ran, write
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AGENTS = os.path.join(ROOT, ".claude", "agents")
 HOOKS = os.path.join(ROOT, ".claude", "hooks")
 CHECK_EDIT = os.path.join(HOOKS, "check_edit.py")
 GIT_GUARD = os.path.join(HOOKS, "git_guard.py")
@@ -1767,6 +1768,81 @@ class GitGuardLocatorResultTest(GuardCase):
                             "git log -1 | where.exe %s" % self.GIT_EXE):
                 self.allowed(command)
                 self.allowed(command, tool="PowerShell")
+
+
+def wired_commands():
+    """Each distinct hook command in the agent files, as the engine reads it from their YAML."""
+    commands = set()
+    for file in os.listdir(AGENTS):
+        if file.endswith(".md"):
+            with open(os.path.join(AGENTS, file), encoding="utf-8") as f:
+                commands.update(command for _, _, command, _ in hooks_of(front_and_body(f.read())[0]))
+    return sorted(commands)
+
+
+class HookCommandTest(unittest.TestCase):
+    """#519 (spec #512): the commands the agent files wire, run in a shell as Claude Code runs them, on a PC with either
+    Python name, both or neither."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="hook command ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def run_command(self, shell_path, command, path, payload):
+        env = dict(os.environ, PATH=path, CLAUDE_PROJECT_DIR=ROOT, HOME=self.tmp, TEMP=HOOK_TEMP, TMP=HOOK_TEMP,
+                   TMPDIR=HOOK_TEMP)
+        return subprocess.run([shell_path, "-c", command], input=json.dumps(payload), capture_output=True, text=True,
+                              encoding="utf-8", env=env, timeout=60)
+
+    def payloads(self, command):
+        """(one the hook refuses or None, one it lets through) for the script the command runs."""
+        if "check_edit.py" in command:  # advice, not a guard: its own findings need ruff or PowerShell on PATH
+            return None, {"tool_input": {}, "cwd": ROOT}
+        if "notes_guard.py" in command:
+            notes = re.search(r'"([^"]+/shared/notes/[^"]+)"', command).group(1)
+            return tuple({"tool_name": "Write", "tool_input": {"file_path": path}, "cwd": ROOT}
+                         for path in (os.path.join(ROOT, "README.md"), notes + "/2026-12-23-a-note.md"))
+        return shell("git push --force origin x"), shell("ls")
+
+    def each_command(self, names, stub=()):
+        """(shell, command, PATH) for every wired command in every shell, each PATH holding only the fakes for names."""
+        commands = wired_commands()
+        self.assertTrue(commands)
+        return [(shell_path, command, python_folder(os.path.join(self.tmp, "%s path %d" % (shell_name, i)), names, stub))
+                for shell_name, shell_path in hook_shells().items() for i, command in enumerate(commands)]
+
+    def assert_runs_by(self, name, names, stub=()):
+        for shell_path, command, path in self.each_command(names, stub):
+            with self.subTest(shell=shell_path, command=command):
+                refused, passed = self.payloads(command)
+                p = self.run_command(shell_path, command, path, passed)
+                self.assertEqual((p.returncode, p.stderr), (0, ""))
+                if refused:
+                    p = self.run_command(shell_path, command, path, refused)
+                    self.assertEqual(p.returncode, 2, p.stderr)
+                    self.assertIn("Why:", p.stderr)
+                self.assertEqual(set(pythons_ran(path)), {name})
+
+    def test_with_python3_alone_every_hook_runs(self):
+        self.assert_runs_by("python3", ["python3"])
+
+    def test_with_python_alone_every_hook_runs(self):
+        self.assert_runs_by("python", ["python"])
+
+    def test_with_both_names_python_is_the_one_as_python3_may_be_the_stores_stub(self):
+        self.assert_runs_by("python", ["python", "python3"], stub=["python3"])
+
+    def test_with_neither_name_a_guard_refuses_whatever_it_is_given(self):
+        # Why any exit but 0: onFailure: block, which test_roster.py pins on every guard, makes it a refusal.
+        for shell_path, command, path in self.each_command([]):
+            with self.subTest(shell=shell_path, command=command):
+                p = self.run_command(shell_path, command, path, self.payloads(command)[1])
+                self.assertEqual((p.returncode, p.stdout), (127, ""), p.stderr)
+
+    def test_with_the_stores_stub_alone_a_guard_refuses_too(self):
+        for shell_path, command, path in self.each_command(["python3"], stub=["python3"]):
+            with self.subTest(shell=shell_path, command=command):
+                self.assertEqual(self.run_command(shell_path, command, path, self.payloads(command)[1]).returncode, 49)
 
 
 if __name__ == "__main__":
