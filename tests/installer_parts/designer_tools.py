@@ -6,11 +6,12 @@ import json
 # On PATH; Inkscape is in its folder alone, as on a real PC.
 COMMANDS = ("resvg", "magick", "pastel", "svgo", "vtracer")
 
-# Not seen run: npm's own default puts a global package's command in %APPDATA%\npm, where the owner's PC has svgo's.
+# Not seen run: npm's own default puts a global package's command in %APPDATA%\npm, where the owner's PC has svgo's. Where
+# npm_config_prefix names a folder it goes there, as on GitHub's Windows.
 NPM = """
 import os, pathlib, shutil
 if args == ["install", "-g", "svgo"]:
-    folder = pathlib.Path(os.environ["APPDATA"], "npm")
+    folder = pathlib.Path(os.environ.get("npm_config_prefix") or pathlib.Path(os.environ["APPDATA"], "npm"))
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copy(pathlib.Path(%r, "store", "svgo.cmd"), folder)
 elif args[:2] == ["install", "playwright"]:

@@ -45,10 +45,19 @@ TOOL_ROW = (" on PATH", " in its own folder")  # how what a tool's row expects e
 
 # What the images bring of the tools the setup installs: the commands that take them away, then the commands to be gone.
 WINGET = ("winget", "uninstall", "-e", "--silent", "--accept-source-agreements", "--disable-interactivity", "--id")
+# Node is nodejs.org's own installer's there, so its product code takes it away. Why not winget: which of its Node packages
+# it takes that one for depends on the image's version.
+NO_NODE = ("powershell", "-NoProfile", "-NonInteractive", "-Command",
+           (r"Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
+            "Where-Object DisplayName -eq 'Node.js' | ForEach-Object { 'msiexec ended with exit code ' + (Start-Process "
+            "msiexec.exe -Wait -PassThru -ArgumentList '/x', $_.PSChildName, '/qn', '/norestart').ExitCode }"))
+# The rows of what has to come in the one run that installs Node, by the owner's decision on #533.
+WITH_NODE = ("Node", "svgo", "Playwright")
 IMAGES_OWN = {
     # imagemagick is a name alone at Chocolatey, whose program is imagemagick.app's.
     "win32": ([(*WINGET, "GitHub.cli"), (*WINGET, "Microsoft.PowerShell"),
-               ("choco", "uninstall", "imagemagick", "imagemagick.app", "-y")], ("gh", "pwsh", "ruff", "magick")),
+               ("choco", "uninstall", "imagemagick", "imagemagick.app", "-y"), NO_NODE],
+              ("gh", "pwsh", "ruff", "magick", "node", "npm")),
     # PowerShell is no package on every image: some have it unpacked in /opt.
     "linux": ([*(("sudo", "apt-get", "purge", "-y", package) for package in (
                   "gh", "powershell", "packages-microsoft-prod")),
@@ -60,7 +69,7 @@ IMAGES_OWN = {
 # How each installed tool shows that it starts.
 STARTS = [(command, "--version") for command in ("gh", "pwsh", "ruff")]
 if WINDOWS:
-    STARTS += [*((command, "--version") for command in ("resvg", "magick", "pastel", "svgo", "vtracer")),
+    STARTS += [*((command, "--version") for command in ("resvg", "magick", "pastel", "node", "svgo", "vtracer")),
                ("py", "-3.13", "-c", "import rembg")]
 # The commit's files, and where in ~/.claude the setup puts them.
 COPIES = {"global/CLAUDE.md": "CLAUDE.md", "skills": "skills", "workflows": "workflows",
@@ -161,8 +170,16 @@ class Job:
         with self.group("Take away the image's own tools"):
             for command in gone:
                 print("%s: %s" % (command, shutil.which(command, path=self.path)))
+            before = self.new_terminal() if WINDOWS else ""
             for command in commands:
                 self.run(*command)
+            if WINDOWS:
+                # Why: on a PC that never had the tool, the terminal the person installs from has no folder of it on PATH.
+                # The new terminal's own PATH would not do: Claude's folder is on this one alone.
+                taken = set(folders(before)) - set(folders(self.new_terminal()))
+                self.path = os.pathsep.join(entry for entry in self.path.split(os.pathsep) if folder(entry) not in taken)
+                # Why: with this setting of the image's, npm puts its commands where no other PC has them.
+                os.environ.pop("npm_config_prefix", None)
             for command in gone:
                 left = shutil.which(command, path=self.path)
                 if left:
@@ -335,7 +352,11 @@ class Job:
             "--shell-profile-line", "--wiki-folder", PROJECTS / "wiki",
             # Any repository a machine with no account can read; a person's own wiki may be private.
             "--wiki-url", "https://github.com/" + os.environ["GITHUB_REPOSITORY"])
-        self.play_the_person(printed, self.check()["rows"])
+        rows = self.check()["rows"]
+        for row in rows:
+            if row["name"] in WITH_NODE and row["status"] == "FAIL":
+                self.fault("First install: %s is to come with Node in this run: %s" % (row["name"], row["actual"]))
+        self.play_the_person(printed, rows)
         self.second(printed)
 
     def finish(self):
@@ -348,6 +369,15 @@ class Job:
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as page:
                 page.write("\n".join([*lines, "", *("- " + line for line in self.told), ""]))
         return 1 if self.faults else 0
+
+
+def folder(entry):
+    """An entry of PATH, however it is spelt there."""
+    return os.path.normcase(os.path.normpath(entry))
+
+
+def folders(path):
+    return [folder(entry) for entry in path.split(os.pathsep) if entry]
 
 
 def login_shell():
