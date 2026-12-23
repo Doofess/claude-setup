@@ -675,25 +675,46 @@ class RunnerTest(unittest.TestCase):
         # count less six, as each worker starts children of its own. Each worker loads the tests once, so the fixture
         # module names the processes that load it, the run's own process among them. The fixture has 8 units, the most
         # workers a run of it starts.
-        loads = os.path.join(self.folder, "loads")
+        # Why no unit ends before the run has handed out all 8: the pool starts a worker for a unit only while none is
+        # idle, so a unit that ended sooner left the pool short of its count (4 of 6 on CI's macOS, #518). A run first
+        # waits for its results, with as_completed, when every unit is handed out.
+        loads, handed_out = os.path.join(self.folder, "loads"), os.path.join(self.folder, "handed out")
         os.mkdir(loads)
-        source = "import os, unittest\n\nopen(os.path.join(%r, str(os.getpid())), 'w').close()\n" % loads
-        source += "".join("\n\nclass Unit%dTest(unittest.TestCase):\n    def test_one(self):\n        pass\n" % i
+        source = textwrap.dedent("""
+            import os, time, unittest
+
+            open(os.path.join(%r, str(os.getpid())), "w").close()
+
+
+            def hold(test):
+                end = time.monotonic() + 60
+                while not os.path.exists(%r):
+                    test.assertLess(time.monotonic(), end, "the run never said that every unit was handed out")
+                    time.sleep(0.01)
+        """) % (loads, handed_out)
+        source += "".join("\n\nclass Unit%dTest(unittest.TestCase):\n    def test_one(self):\n        hold(self)\n" % i
                           for i in range(8))
         with open(os.path.join(self.folder, "test_loads.py"), "w", encoding="utf-8") as f:
             f.write(source)
         faked = textwrap.dedent("""
-            import os, sys
+            import concurrent.futures, os, sys
             os.cpu_count = lambda: None if sys.argv[2] == "None" else int(sys.argv[2])
+            as_completed = concurrent.futures.as_completed
+            def handed_out(futures):
+                open(%r, "w").close()
+                return as_completed(futures)
+            concurrent.futures.as_completed = handed_out
             sys.path.insert(0, sys.argv[1])
             import run
             sys.exit(run.main(sys.argv[3:]))
-        """)
+        """) % handed_out
         for cpus, args, workers in (("16", [], 6), ("9", [], 3), ("7", [], 2), ("2", [], 1), ("None", [], 1),
                                     ("32", ["-j", "2"], 2)):
             with self.subTest(cpus=cpus, args=args):
                 for name in os.listdir(loads):
                     os.remove(os.path.join(loads, name))
+                if os.path.exists(handed_out):
+                    os.remove(handed_out)
                 p = subprocess.run([sys.executable, "-c", faked, TESTS, cpus, "-s", self.folder, *args], cwd=ROOT,
                                    env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=120)
                 self.assertEqual(summary(p.stderr), ("8", "OK"), p.stderr)

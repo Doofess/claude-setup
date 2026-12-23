@@ -6771,6 +6771,46 @@ class StateRepoBase:
 per_engine(StateRepoBase, globals())
 
 
+WIKI_FOLDER_DRIVER = """param([string]$State, [string]$Dir)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+Save-WikiFolder $State $Dir
+"""
+
+
+class WikiFolderRecordBase:
+    """#528: the state file names the wiki's folder, for the skills and guards of a PC with no config of install.py's."""
+
+    def record(self, path, folder):
+        script = os.path.join(os.path.dirname(path), "wiki-folder.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(WIKI_FOLDER_DRIVER.replace("{HELPERS}", ps_functions(
+                "Read-Utf8", "Write-Utf8NoBom", "Get-StateValue", "Set-StateValue", "Save-WikiFolder")))
+        r = run_engine(self.engine, script, path, folder)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(path, "rb") as f:
+            return json.loads(f.read().decode("utf-8")), os.stat(path).st_mtime_ns
+
+    def test_the_folder_is_recorded_beside_the_other_keys_and_written_only_when_it_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "state.json")
+            self.assertEqual(self.record(path, "C:\\dev\\agent-wiki")[0], {"wikiFolder": "C:\\dev\\agent-wiki"})
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"repo": "C:\\\\r", "leadPlugins": ["a@b"], "wikiFolder": "D:\\\\old"}')
+            state, written = self.record(path, "C:\\dev\\agent-wiki")
+            self.assertEqual(state, {"repo": "C:\\r", "leadPlugins": ["a@b"], "wikiFolder": "C:\\dev\\agent-wiki"})
+            self.assertEqual(self.record(path, "C:\\dev\\agent-wiki"), (state, written))
+
+    def test_an_install_records_it_and_a_check_does_not(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        [call] = re.findall(r"(?m)^\s*Save-WikiFolder\b.*$", text)
+        self.assertEqual(call, "  Save-WikiFolder $stateFile $wikiDir")
+        self.assertTrue(text.index(INSTALL_BLOCK) < text.index(call) < text.index("# 6. No font step"))
+
+
+per_engine(WikiFolderRecordBase, globals())
+
+
 # The new-PC path (#92): each case lifts the named install.ps1 functions into a script of its own, hands it scratch
 # settings files or folders, and reads back one JSON result.
 NEWPC_DRIVER = """param([string]$InFile)
