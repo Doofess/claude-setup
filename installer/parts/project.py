@@ -12,7 +12,7 @@ class Projects(Part):
     unfinished, those of them it has not turned off yet."""
 
     name = "Projects"
-    order = 80  # after the parts that install a plugin on every PC, which a project may turn on too
+    order = 78  # after the parts that install a plugin on every PC, which a project may turn on too
     options = (projects.PROJECTS, synced.SYNCED_FOLDER)
 
     def on(self, run):

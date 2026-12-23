@@ -113,7 +113,8 @@ def row(run, name, plugin, wanted, on=report.OK, off=report.FAIL, missing=report
         return report.Row(name, expected, str(found), report.FAIL, "open /plugin in Claude Code, which says what is "
                           "wrong with it")
     repair = "" if found.state != MISSING or plugin.source else (
-        "add the %s marketplace with `claude plugin marketplace add`, then run the installer" % plugin.marketplace)
+        "where `claude plugin marketplace list` has no %s, add it with `claude plugin marketplace add`; then run the "
+        "installer" % plugin.marketplace)
     return report.Row(name, expected, str(found), {ON: on, OFF: off, MISSING: missing}[found.state], repair)
 
 
