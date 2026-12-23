@@ -624,6 +624,16 @@ class CheckTest(OwnPartsTest):
         self.assertRegex(ran.out, r"Global rules file +same as global/CLAUDE.md +missing +FAIL")
         self.assertIn("run " + COMMAND % (self.pc.clone / "install.py"), ran.out)
 
+    def test_a_repair_names_the_running_python_where_the_plain_name_is_another(self):
+        # An old Python first on PATH, say, which the person got past by the full path of a good one.
+        self.pc.fake("python" if WINDOWS else "python3", "sys.exit('too old')")
+        row = next(row for row in self.pc.checked()["rows"] if row["name"] == "Global rules file")
+        running, install = row["repair"].removeprefix("run ").rsplit(' "', 1)
+        self.assertEqual(install, '%s"' % (self.pc.clone / "install.py"))
+        self.assertTrue(os.path.samefile(running.strip('"'), sys.executable), running)
+        # Without quotes where it can be: PowerShell runs no command that starts with one.
+        self.assertEqual(running.startswith('"'), " " in running)
+
     def test_each_row_is_ok_after_an_install_and_fails_on_its_own_fault(self):
         self.assertEqual(set(self.statuses().values()), {"FAIL"})
         self.pc.install()

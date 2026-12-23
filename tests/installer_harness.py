@@ -204,6 +204,8 @@ class PC:
         from outside, an old Python, being root or a crash half way."""
         folder = self.folder / "patch"
         folder.mkdir(exist_ok=True)
+        # Why: Python takes its cache for this file's while second and size are the same, so the patch before would run.
+        shutil.rmtree(folder / "__pycache__", ignore_errors=True)
         (folder / "sitecustomize.py").write_text(code, encoding="utf-8")
         self.env["PYTHONPATH"] = str(folder)
 
