@@ -42,4 +42,4 @@ What a guard promises, decided by the user on 2026-11-29: it catches honest mist
 
 No guard refuses a process stop since #286; it is an instruction in every roster agent's file instead. An agent stops only processes it started itself, by their PID, and a live-check demo only through `stop-demo.ps1` with its literal token. It never stops `claude.exe`, `WindowsTerminal.exe`, OpenConsole or conhost, and never uses a port killer (`kill-port`, `fkill`): Windows Terminal hosts every window and the user's own session is a `claude.exe`.
 
-The edit check needs ruff on PATH; `install.ps1` puts it on every PC, and where it is missing that check is silent.
+The edit check needs ruff on PATH; the installer puts it on every PC (on Ubuntu and Debian in `~/.local/bin`, which is on PATH from the next login), and where it is missing that check is silent.

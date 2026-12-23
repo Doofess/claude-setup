@@ -99,7 +99,8 @@ def sync_row(template, held):
 
 
 def version_row(run):
-    """New enough, and from its own installer, which alone updates itself."""
+    """New enough, and from its own installer, which alone updates itself. A check may ask this of a Claude Code that
+    never ran: unlike its other commands, --version writes nothing in the home (2.1.357)."""
     name, expected = "Claude Code version", ">= %s, native installer" % ".".join(map(str, FLOOR))
     own = "install Claude Code with its native installer, as %s says, then open a new terminal" % SETUP
     if not shutil.which("claude"):

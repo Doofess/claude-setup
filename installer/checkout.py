@@ -3,9 +3,14 @@ import io
 import os
 import re
 import shutil
+import sys
 import tarfile
 
 from . import commands
+
+
+def quoted(word):
+    return word if re.fullmatch(r"[\w./:=@+-]+", word) else '"%s"' % word
 
 
 class Checkout:
@@ -15,9 +20,17 @@ class Checkout:
     def command(self, *args, root=None):
         """What the person types to run this clone's installer, or the one in another root, with args. Why quotes around
         all but plain words: a backslash too is lost without them, in Git Bash."""
-        python = "python" if os.name == "nt" else "python3"
-        return " ".join([python, '"%s"' % os.path.join(root or self.root, "install.py"),
-                         *(arg if re.fullmatch(r"[\w./:=@+-]+", arg) else '"%s"' % arg for arg in args)])
+        return " ".join([self.python(), '"%s"' % os.path.join(root or self.root, "install.py"), *map(quoted, args)])
+
+    def python(self):
+        """What the person types for the Python this run has: its plain name, or its path where that name is another
+        Python, which may be one too old to run this. With forward slashes, so that no quotes are needed for them:
+        PowerShell runs no command that starts with one."""
+        name = "python" if os.name == "nt" else "python3"
+        found = shutil.which(name)
+        if found and os.path.samefile(found, sys.executable):
+            return name
+        return quoted(sys.executable.replace("\\", "/") if os.name == "nt" else sys.executable)
 
     def git(self, *args):
         # --no-optional-locks: a check writes nothing, git's own index refresh included

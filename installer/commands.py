@@ -1,4 +1,5 @@
-"""The programs the installer calls, each found on PATH: the one way it reaches anything outside the home."""
+"""The programs the installer calls, each found on PATH: the one way it reaches anything outside the home, but for a
+vendor's release, which tools.py downloads itself."""
 import contextlib
 import os
 import shutil
@@ -9,7 +10,7 @@ class CommandFailed(Exception):
     pass
 
 
-def run(name, *args, env=None, cwd=None, timeout=None, live=False):
+def run(name, *args, env=None, cwd=None, timeout=None, live=False, console=False):
     """The finished `name args...`, its stdout and stderr as bytes. Why the lookup: Windows starts only an .exe by its
     bare name, and npm there, as every fake of the tests, is a .cmd.
 
@@ -18,6 +19,7 @@ def run(name, *args, env=None, cwd=None, timeout=None, live=False):
     timeout  the seconds after which it is ended with all it started, and CommandFailed says so
     live     its words go straight to the person, a download's progress say, and stdout and stderr are None: for a
              part's install() alone, as in rows() they would land in the middle of --json
+    console  on Windows it gets a hidden console of its own, whose code page it may set: the terminal's stays
     """
     env = {**os.environ, **(env or {})}
     found = shutil.which(name, path=env.get("PATH"))
@@ -26,7 +28,8 @@ def run(name, *args, env=None, cwd=None, timeout=None, live=False):
     asked, to = [found, *map(str, args)], None if live else subprocess.PIPE
     group = timeout is not None and os.name != "nt"
     program = subprocess.Popen(asked, stdin=subprocess.DEVNULL, stdout=to, stderr=to, env=env, cwd=cwd,
-                               start_new_session=group)
+                               start_new_session=group,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if console else 0)
     try:
         out, err = program.communicate(timeout=timeout)
     except subprocess.TimeoutExpired as late:
