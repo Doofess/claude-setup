@@ -23,7 +23,7 @@ the part is, so no two parts' tickets edit one list. A part that needs nothing h
 
 Several parts may answer calls to one command; two that answer the same call, set the same variable or choose one key of
 the config differently stop the test and are named. An answer several parts need is made once, in a module beside this
-one: installer_plugin_cli.py is the PC's `claude plugin`.
+one: installer_plugin_cli.py is the PC's `claude plugin`, installer_gh.py the account its GitHub CLI is signed in to.
 
 The PC is one whose person has chosen: its config, ~/.claude/claude-setup.json, holds the projects folder and what the
 parts' files choose, so an install asks nothing. For one that has not, and one with a person at the terminal:
