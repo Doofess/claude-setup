@@ -281,6 +281,8 @@ class SignInTest(WikiTest):
 
         class Private(http.server.SimpleHTTPRequestHandler):
             def do_GET(self):
+                if self.path.startswith("/down/"):
+                    return self.send_error(503)
                 said = self.headers.get("Authorization", "")
                 if said == "Basic " + base64.b64encode(b"someone:signed-in").decode():
                     return super().do_GET()
@@ -296,7 +298,8 @@ class SignInTest(WikiTest):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        self.pc.put(".gitconfig", share.GITCONFIG % ("http://127.0.0.1:%d" % server.server_port))
+        self.server = "http://127.0.0.1:%d" % server.server_port
+        self.pc.put(".gitconfig", share.GITCONFIG % self.server)
         # What a terminal of VS Code and Git Bash each bring, a window that asks for the password.
         self.pc.fake("askpass", "print('typed')")
         asks = str(self.pc.bin / ("askpass.cmd" if os.name == "nt" else "askpass"))
@@ -365,17 +368,29 @@ class SignInTest(WikiTest):
         self.assertNotIn("gh auth login", ran.out)
 
     def test_signed_in_and_git_kept_from_github_it_gives_gits_reason_and_does_not_blame_the_account_alone(self):
-        with socket.socket() as taken:
-            taken.bind(("127.0.0.1", 0))  # and never listens, so whoever connects is turned away
-            self.pc.put(".gitconfig", share.GITCONFIG % ("http://127.0.0.1:%d" % taken.getsockname()[1]))
-            ran = self.pc.install()
-            wiki, repo, wikis = self.repairs()
+        # Why a server that says it is down, not a port nobody listens on: macOS may leave such a connection waiting.
+        self.pc.put(".gitconfig", share.GITCONFIG % (self.server + "/down"))
+        ran = self.pc.install()
+        wiki, repo, wikis = self.repairs()
         self.assertEqual(ran.code, 1, ran)
         self.assertRegex(wiki, r"^git cannot read https://github\.com/someone/notes\.git as someone, .*unable to access "
                          r".*: once GitHub can be reached, or ")
         self.assertNotIn("\n", wiki)
         self.assertEqual((repo, wikis), ("", wiki))
         self.assertNotIn("gh auth login", ran.out)
+
+    def test_a_github_that_never_answers_git_holds_no_call_of_the_run_for_more_than_a_minute(self):
+        # The test waits two seconds for each of git's calls that has a limit; what the run says has the limit itself.
+        self.pc.patch("import os, subprocess\nreal = subprocess.Popen.communicate\n"
+                      "def communicate(self, input=None, timeout=None):\n"
+                      "    git = os.path.basename(self.args[0]).startswith('git')\n"
+                      "    return real(self, input, min(timeout, 2) if timeout and git else timeout)\n"
+                      "subprocess.Popen.communicate = communicate\n")
+        with socket.create_server(("127.0.0.1", 0), backlog=20) as silent:  # takes each connection, and says nothing
+            self.pc.put(".gitconfig", share.GITCONFIG % ("http://127.0.0.1:%d" % silent.getsockname()[1]))
+            ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertEqual(set(re.findall(r"not done after (\d+) seconds", ran.out)), {"60"}, ran.out)
 
     def test_with_no_answer_from_github_the_rows_wait_for_it_and_ask_for_no_sign_in(self):
         self.pc.answer("gh", ["auth", "git-credential"], "sys.exit(1)")
