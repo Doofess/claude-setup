@@ -1594,6 +1594,15 @@ class SetupCheckCommandsTest(unittest.TestCase):
         for word in (matrix.MISSING, matrix.NOT_COMPARED):
             self.assertIn("`%s`" % word, prove)
 
+    def test_its_sign_in_row_names_each_state_the_wiki_reads_before_the_sign_in(self):
+        # #543: on a new PC nobody has signed in on, the wiki was never cloned, and the row named the other state alone.
+        load(os.path.join(ROOT, "shell_matrix.py"), "shell_matrix")  # puts the checkout on sys.path, for installer/
+        from installer.parts import wiki
+        row = [line for line in self.text.splitlines() if line.lstrip().startswith("| GitHub CLI not signed in")]
+        self.assertEqual(len(row), 1)
+        for state in (wiki.MISSING, wiki.UNREACHABLE):
+            self.assertIn("`%s`" % state, row[0])
+
     def test_every_row_it_names_is_one_a_check_prints(self):
         source = ""
         for folder, _, files in os.walk(os.path.join(ROOT, "installer")):
