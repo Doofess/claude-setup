@@ -38,7 +38,7 @@ Each ticket stays inside one builder's area, as the roster table under `## Agent
 - A code ticket's own doc lines stay in that ticket, with its builder: in a public file (a README, the manual), only cuts and fact-only changes (`public-writing.md` in the `chief-of-staff` skill); new or reworded prose there goes to the lead as facts for its brief.
 - So does its new test module's seam line, under that builder's own `## Standing seams`.
 - A file no builder owns goes where `NO_BUILDER` in `tests/test_roster.py` sends it, by the reason beside it.
-- Research is no ticket: the lead does it or has it done (a scout for a Claude Code or Windows fact, an Explore agent for the codebase, WebSearch or the `web-fetch` agent for the web), and files what lasts in the wiki.
+- Research is no ticket: the lead does it or has it done (a scout for a Claude Code, Windows, macOS or Linux fact, an Explore agent for the codebase, WebSearch or the `web-fetch` agent for the web), and files what lasts in the wiki.
 
 ## Tests
 - `python tests/run.py`: the tests `python -m unittest discover -s tests` finds, shared out to worker processes, by default 3/8 of the CPU count, rounded down and at least one, each with `OMP_NUM_THREADS=2` unless that is set and not empty, which on the 32-CPU dev PC leaves about six CPUs free, judged at a run's 95th percentile (#449); `-j` sets the count. A whole run (no `-p` or `--list`) first takes the lead plugin's machine-wide lock, by the installed `machine_lock.py` (skipped where that copy is absent, and inside a command that holds the lock), then its own whole-run lock, so it never overlaps `Doofess/better-tui`'s `npm test`, a merge to main or an install (#487). Each run keeps its temp files in a run folder under `%TEMP%\claude\claude-setup-tests` (`RUN_PY_TEMP` names another parent) and removes it at its end (#476). One module: `python -m unittest tests.<module> -q`.
@@ -64,11 +64,11 @@ The roster: 9 agents in `.claude/agents/`, each made for a job that recurs in th
 
 | Agent | Model, effort | The lead uses it |
 |---|---|---|
-| `installer-dev` | Opus, high | for a ticket on `install.ps1`, the template (`settings.json`), `terminal/`, `shell_matrix.py` or the lint config (`ruff.toml`) |
+| `installer-dev` | Opus, high | for a ticket on `install.ps1`, the new cross-platform installer (`install.py`, its modules in `installer/`), its setup guide (`SETUP.md`), CI (`.github/`), the template (`settings.json`), `terminal/`, `shell_matrix.py` or the lint config (`ruff.toml`) |
 | `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), a plugin (`plugins/`: the lead plugin `plugins/lead/`, the designer plugin `plugins/designer/`), a hook script, a saved workflow (`workflows/`), the suite runner (`tests/run.py`, `tests/test_runner.py`), `global/CLAUDE.md` or this file (`CLAUDE.md`) |
 | `docs-writer` | Sonnet, medium | when the docs are the ticket (`README.md`, `docs/`: placing the writing Project's text, cuts, fact-only changes, a restructure, pictures, and writing `docs/agents/` and the ADRs); a code ticket's doc lines belong to its builder |
 | `engine-scout` | Sonnet, medium | before a design leans on something Claude Code does, after an engine update, or when an agent lever misbehaves |
-| `platform-scout` | Sonnet, medium | before the installer leans on Windows Terminal, PowerShell, Git Bash, VS Code or winget behaviour, or when the two PCs differ |
+| `platform-scout` | Sonnet, medium | before the installer leans on how Windows (Windows Terminal, PowerShell, Git Bash, VS Code, winget), macOS (Homebrew, its shells) or Linux (Ubuntu and Debian, apt) behaves, or when two PCs differ |
 | `live-checker` | Sonnet, medium | when a builder reports "needs a live check" (when and where: the lead's `## Flow`; its brief names the lead's session name, as its project folders are the lead's, in `C:\dev\livecheck-scratch\<lead name>`, one check needing them at a time, as `empty_scratch.py` empties all of it), and for docs pictures |
 | `machine-checker` | Sonnet, medium | after every install, for a pending live check (the lead's `## Flow`), after a merge that touches the installer, or when shells or PCs differ; it repairs only when the brief says "repair" |
 | `test-runner` | Haiku, low | for a suite's result when no builder or merger is already running it |
