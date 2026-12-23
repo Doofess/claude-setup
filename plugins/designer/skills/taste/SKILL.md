@@ -9,10 +9,10 @@ The user's taste across projects: what they picked and what they rejected, with 
 
 ## Where
 
-One file, `$env:OneDrive\Claude\designer\taste.md`. OneDrive syncs `<OneDrive>\Claude` between the user's PCs, and `install.ps1` creates the `designer` folder in it, so this file is the one both PCs' designers read. Keep every note in it.
-- No file yet: copy `template.md` from this skill's folder to that path. It holds the file's three parts: the rules, the avoid list and the dated log.
-- `$env:OneDrive` unset, or no `designer` folder: tell the user this PC's install has not set up taste notes (`install.ps1` does), and go on without them.
-- A conflict copy beside it (`taste-<PC name>.md`, which OneDrive keeps when both PCs changed the file): read it as well, show the user its entries that `taste.md` lacks, and on their yes merge those into `taste.md` by date and delete the copy.
+One file, `taste.md`, in the folder a sync service shares between the user's PCs, so every PC's designer reads the same one. `python "<this skill's folder>/scripts/notes.py"` prints its path on this PC. Keep every note in it.
+- No file at that path yet: copy `template.md` from this skill's folder there. It holds the file's three parts: the rules, the avoid list and the dated log.
+- `notes.py` exits 1: this PC has no taste notes. Tell the user the reason it prints, and go on without them.
+- A conflict copy beside it (OneDrive keeps `taste-<PC name>.md` when two PCs changed the file): read it as well, show the user its entries that `taste.md` lacks, and on their yes merge those into `taste.md` by date and delete the copy.
 
 ## Steps
 
