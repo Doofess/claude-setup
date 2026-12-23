@@ -23,6 +23,7 @@
      is missing or differs (the file it replaces into the backup), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
      behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is.
+     The wiki's folder is recorded in the state file (`wikiFolder`).
      This clone, when it has no user.name or user.email in any config, gets them in its own .git/config from the
      GitHub account gh is signed in to (the name, else the login, and <id>+<login>@users.noreply.github.com), and a
      wiki clone with none gets this clone's, in its own .git/config
@@ -3509,6 +3510,13 @@ function Get-WikiRow($wiki, [string[]]$localWork, [bool]$checkOnly) {
   [pscustomobject]@{ Actual = $actual; Ok = ($wiki.State -eq 'clean'); Kept = ($behindKept -or $localWork -contains $wiki.State) }
 }
 
+# Records the wiki's folder in the state file, as `wikiFolder`: a PC with no config of install.py's (claude-setup.json,
+# which has it under the same key) still tells the skills and guards that read the wiki where it is (#528). Writes only
+# when the record changes, so a second run leaves the file as it is.
+function Save-WikiFolder([string]$statePath, [string]$dir) {
+  if ((Get-StateValue $statePath 'wikiFolder') -cne $dir) { Set-StateValue $statePath 'wikiFolder' $dir }
+}
+
 # The commit identity git uses in the clone at $dir: its effective user.name and user.email (local, global or system
 # config), '' for one that is unset. Reads only.
 function Get-GitIdentity([string]$dir, [scriptblock]$git = { & git @args }) {
@@ -4984,6 +4992,7 @@ if (-not $Check) {
   # No flag is recorded any more: -KeepScheme (#324), -KeepFont and -SkipFont (#418) are retired and do nothing, so
   # the state file holds no `flags`, and a record of them from an earlier run goes on this one.
   Set-StateRepo (Join-Path $claudeDir 'claude-setup-state.json') $repo
+  Save-WikiFolder $stateFile $wikiDir
 
   # 6. No font step since #418 (spec #409, the owner's Q29): no Nerd Font is installed and Windows Terminal's font and
   # cell height are not set; what an earlier install set stays.
