@@ -15,7 +15,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import front_and_body, git_bash, hooks_of, section, top, write
+from support import front_and_body, git_bash, hooks_of, load, section, top, write
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTS = os.path.join(ROOT, ".claude", "agents")
@@ -1586,6 +1586,13 @@ class SetupCheckCommandsTest(unittest.TestCase):
             self.in_every_shell(command, [said])
         self.assertEqual({c for c in re.findall(r"`(python [^`]*install\.py[^`]*)`", self.text)},
                          {'python "<repo>/install.py" --check --json', 'python "<repo>/install.py"'})
+
+    def test_it_explains_each_word_the_matrix_has_for_a_shell_it_did_not_ask(self):
+        # The owner's decision on #535 (M1): off Windows another bash or zsh is no difference, so its column is no fault.
+        matrix = load(os.path.join(ROOT, "shell_matrix.py"), "shell_matrix")
+        prove = self.text[self.text.index("\n4. **"):self.text.index("\n5. **")]
+        for word in (matrix.MISSING, matrix.NOT_COMPARED):
+            self.assertIn("`%s`" % word, prove)
 
     def test_every_row_it_names_is_one_a_check_prints(self):
         source = ""
