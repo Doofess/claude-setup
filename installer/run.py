@@ -1,6 +1,7 @@
 """One run of the installer, as each part gets it: the options, the clone, the PC's folders, and the one way to write."""
 import contextlib
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -31,8 +32,8 @@ class Run:
         return "~/" + self.name(path) if path.is_relative_to(self.home) else str(path)
 
     def name(self, path):
-        """path as the state file and the backup name it: from the home, with forward slashes."""
-        return path.relative_to(self.home).as_posix()
+        """path as the state file names it, with forward slashes: from the home, or in full where it is outside."""
+        return (path.relative_to(self.home) if path.is_relative_to(self.home) else path).as_posix()
 
     def files(self, part):
         """What part.files() says, asked once a run; nothing, and a failure of the run, when it cannot say, and then
@@ -115,8 +116,8 @@ class Run:
         report.line("%s %s" % ("replaced" if state == DIFFERS else "wrote", self.show(path)))
 
     def back_up(self, path):
-        """Copy the file into this run's folder in ~/.claude/backups, at its place in the home, the first time only.
-        Call it before a program of someone else's rewrites the file; write() does it itself."""
+        """Copy the file into this run's folder in ~/.claude/backups, the first time only: at its place in the home, or
+        under outside-home/, its drive a folder there. Call it before a program of someone else's rewrites the file; write() does it itself."""
         if self._backup is None:
             stamp = self.claude / "backups" / time.strftime("claude-setup-%Y%m%d-%H%M%S")
             self._backup, again = stamp, 1
@@ -124,7 +125,12 @@ class Run:
                 again += 1
                 self._backup = stamp.with_name("%s-%d" % (stamp.name, again))
             report.line("backup of what this run replaces: " + self.show(self._backup))
-        copy = self._backup / self.name(path)
+        if path.is_relative_to(self.home):
+            copy = self._backup / path.relative_to(self.home)
+        else:
+            # Why taken apart: a folder joined with a full path is that path, so the file would pass for its own backup.
+            copy = self._backup.joinpath("outside-home", *re.findall(r"[^\\/:]+", path.drive),
+                                         path.relative_to(path.anchor))
         if not copy.exists():
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, copy)

@@ -1,17 +1,23 @@
 """The new installer, `install.py` (#522, spec #512), at its command line: what every run does, whatever it installs,
-and the global rules, skills and saved workflows. The scratch PC is tests/installer_harness.py's."""
+and the global rules, skills and saved workflows, the parts most classes here run with. The scratch PC is
+tests/installer_harness.py's. Another part's tests go in a module of their own."""
 import ast
 import json
 import os
 import shutil
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from installer_harness import WINDOWS, InstallerTest
+from installer_harness import EVERY_PART, ROOT, WINDOWS, InstallerTest
 
 # How a person runs the install.py at a path, as the installer writes it.
 COMMAND = 'python "%s"' if WINDOWS else 'python3 "%s"'
+
+
+class OwnPartsTest(InstallerTest):
+    PARTS = ("rules", "skills", "workflows")
 
 
 class ScratchPCTest(InstallerTest):
@@ -41,7 +47,141 @@ class ScratchPCTest(InstallerTest):
         self.assertEqual(self.pc.calls("claude"), [])
 
 
-class InstallTest(InstallerTest):
+class ShareTest(InstallerTest):
+    """What each part brings to the scratch PC, on a checkout with the global rules and two parts more, both calling
+    `claude`: only files of their own were added to it."""
+
+    PART = """
+from ..commands import output
+from ..part import Part
+from ..report import OK, Row
+
+
+class Scratch(Part):
+    name = "%(part)s"
+
+    def install(self, run):
+        output("claude", "%(part)s", "add")
+
+    def rows(self, run):
+        return [Row("%(part)s", "an answer", output("claude", "%(part)s", "list").decode().strip(), OK)]
+
+
+PART = Scratch()
+"""
+    SHARE = """
+import json
+
+CLONE = ("%(part)s/notes.md",)
+
+
+def prepare(pc):
+    pc.env["%(part)s_folder"] = str(pc.home / "%(part)s")
+    pc.answer("claude", ["%(part)s"], "import os\\nprint(args[1], os.path.basename(os.environ['%(part)s_folder']))")
+"""
+
+    def setUp(self):
+        super().setUp()
+        self.checkout = self.pc.folder / "checkout"
+        for name in ("installer", "plugins", "global"):
+            shutil.copytree(ROOT / name, self.checkout / name, ignore=shutil.ignore_patterns("parts", "__pycache__"))
+        # Why one shipped part alone: a new one is EveryPartTest's to run, and must not turn this class red.
+        for name in ("install.py", "installer/parts/__init__.py", "installer/parts/rules.py",
+                     "tests/installer_parts/rules.py"):
+            self.pc.put(name, (ROOT / name).read_text("utf-8"), under=self.checkout)
+        for part in ("alpha", "beta"):
+            self.pc.put("%s/notes.md" % part, part, under=self.checkout)
+            self.pc.put("installer/parts/%s.py" % part, self.PART % {"part": part}, under=self.checkout)
+            self.share(part, self.SHARE % {"part": part})
+
+    def share(self, part, text):
+        self.pc.put("tests/installer_parts/%s.py" % part, text, under=self.checkout)
+
+    def test_two_parts_that_call_one_command_each_bring_their_own_answer_and_row(self):
+        pc = self.make_pc(EVERY_PART, self.checkout)
+        ran = pc.install()
+        self.assertEqual(ran.code, 0, ran)
+        for part in ("alpha", "beta"):
+            self.assertIn([part, "add"], pc.calls("claude"))
+            self.assertEqual(pc.row(part)["actual"], "list " + part)
+            self.assertTrue((pc.clone / part / "notes.md").exists())
+        self.assertEqual(pc.row("Global rules file")["status"], "ok")
+
+    def test_a_test_of_one_part_runs_without_the_others(self):
+        self.pc.put("installer/parts/beta.py", "raise SystemExit('the other part ran')\n", under=self.checkout)
+        self.share("beta", "raise SystemExit('the other part was asked')\n")
+        pc = self.make_pc(["alpha"], self.checkout)
+        ran = pc.install()
+        self.assertEqual(ran.code, 0, ran)
+        self.assertEqual([row["name"] for row in pc.checked()["rows"]], ["alpha"])
+        self.assertFalse((pc.clone / "beta").exists() or (pc.clone / "global").exists())
+
+    def test_a_call_no_part_answers_fails_and_names_itself(self):
+        self.pc.put("installer/parts/alpha.py", self.PART % {"part": "gamma"}, under=self.checkout)
+        ran = self.make_pc(["alpha"], self.checkout).install()
+        self.assertIn("- gamma: claude gamma add: nothing on the scratch PC answers claude gamma add\n", ran.out, ran)
+
+    def test_a_tests_own_answer_or_fake_wins_over_the_parts(self):
+        pc = self.make_pc(["alpha"], self.checkout)
+        pc.answer("claude", ["alpha", "list"], "print('mine')")
+        self.assertEqual((pc.install().code, pc.row("alpha")["actual"]), (0, "mine"))
+        pc.fake("claude", "sys.exit('gone')")
+        self.assertIn("- alpha: claude alpha add: gone\n", pc.install().out)
+
+    def test_two_shares_that_disagree_are_named(self):
+        for said, line in (("answer claude alpha", "pc.answer('claude', ['alpha'], 'print(1)')"),
+                           ("set alpha_folder", "pc.env['alpha_folder'] = 'elsewhere'")):
+            with self.subTest(said):
+                self.share("beta", "def prepare(pc):\n    %s\n" % line)
+                with self.assertRaisesRegex(AssertionError, "beta.*" + said):
+                    self.make_pc(["alpha", "beta"], self.checkout)
+
+    def test_a_share_or_a_choice_that_names_no_part_is_named(self):
+        with self.assertRaisesRegex(AssertionError, "gamma"):
+            self.make_pc(["gamma"], self.checkout)
+        self.share("delta", "")
+        with self.assertRaisesRegex(AssertionError, "delta"):
+            self.make_pc(["alpha"], self.checkout)
+
+    @unittest.skipIf(WINDOWS, "a link needs a right a person may lack on Windows")
+    def test_a_fake_takes_the_place_of_a_link_and_leaves_what_it_led_to(self):
+        real = self.pc.put("real", "the PC's own\n", under=self.pc.folder)
+        (self.pc.bin / "tool").symlink_to(real)
+        self.pc.fake("tool")
+        self.assertEqual(real.read_text(), "the PC's own\n")
+
+
+class EveryPartTest(InstallerTest):
+    """All the parts together, whichever there are: what holds for the whole installer. It names none of them, so a new
+    part changes nothing here."""
+
+    PARTS = EVERY_PART
+
+    def test_one_install_puts_a_new_pc_right(self):
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 0, ran)
+        rows = self.pc.checked()["rows"]
+        self.assertTrue(rows)
+        self.assertEqual([row for row in rows if row["status"] not in ("ok", "kept")], [])
+
+    def test_a_run_with_nothing_to_do_changes_nothing(self):
+        self.pc.install()
+        before = self.pc.snapshot()
+        self.assertEqual(self.pc.install().code, 0)
+        self.assertUnchanged(before)
+
+    def test_a_check_writes_nothing_and_takes_no_lock(self):
+        for state in ("a new PC", "an installed one"):
+            with self.subTest(state):
+                before = self.pc.snapshot()
+                for args in (("--check",), ("--check", "--json")):
+                    self.assertIn("rows" if "--json" in args else "Same experience", self.pc.install(*args).out)
+                self.assertUnchanged(before)
+                self.assertEqual(self.pc.lock.exists(), state == "an installed one")  # the install's own
+            self.pc.install()
+
+
+class InstallTest(OwnPartsTest):
     def test_a_new_pc_gets_the_global_rules(self):
         ran = self.pc.install()
         self.assertEqual(ran.code, 0, ran)
@@ -70,23 +210,13 @@ class InstallTest(InstallerTest):
             self.assertEqual(at.read_bytes(), (self.pc.clone / name).read_bytes(), name)
 
 
-class CheckTest(InstallerTest):
+class CheckTest(OwnPartsTest):
     """--check: the Same experience table alone, and nothing written."""
 
     ROWS = {"Global rules file", "Global skills", "Pre-merge gate", "Saved workflows"}
 
     def statuses(self):
         return {row["name"]: row["status"] for row in self.pc.checked()["rows"] if row["name"] in self.ROWS}
-
-    def test_a_check_writes_nothing_and_takes_no_lock(self):
-        for state in ("a new PC", "an installed one"):
-            with self.subTest(state):
-                before = self.pc.snapshot()
-                for args in (("--check",), ("--check", "--json")):
-                    self.assertIn("Saved workflows", self.pc.install(*args).out)
-                self.assertUnchanged(before)
-                self.assertEqual(self.pc.lock.exists(), state == "an installed one")  # the install's own
-            self.pc.install()
 
     def test_json_is_the_table_and_the_failures_alone(self):
         ran = self.pc.install("--check", "--json")
@@ -151,7 +281,7 @@ class CheckTest(InstallerTest):
         self.assertEqual(list(self.pc.home.iterdir()), [])
 
 
-class StartTest(InstallerTest):
+class StartTest(OwnPartsTest):
     """What install.py wants before it starts."""
 
     def refused(self, *args, clone=None, env=None):
@@ -240,7 +370,7 @@ class StartTest(InstallerTest):
 
 
 
-class ReplaceTest(InstallerTest):
+class ReplaceTest(OwnPartsTest):
     """Files already on the PC: whose they are, and what a run does with them."""
 
     THEIRS = (".claude/CLAUDE.md", ".claude/skills/advisor-switch/SKILL.md", ".claude/workflows/setup-review.js")
@@ -322,12 +452,6 @@ class ReplaceTest(InstallerTest):
         self.assertIn("~/.claude/workflows/new.js", ran.err)
         self.assertUnchanged(before)
 
-    def test_a_run_with_nothing_to_do_changes_nothing(self):
-        self.pc.install()
-        before = self.pc.snapshot()
-        self.assertEqual(self.pc.install().code, 0)
-        self.assertUnchanged(before)
-
     def test_a_state_file_that_cannot_be_read_is_refused_by_name(self):
         for text in ("{not json", "[]"):
             with self.subTest(text):
@@ -340,7 +464,7 @@ class ReplaceTest(InstallerTest):
                 self.assertUnchanged(before)
 
 
-class PartTest(InstallerTest):
+class PartTest(OwnPartsTest):
     """What a module in installer/parts/ gets by being there: its step, its flag, its rows and its failures."""
 
     EXTRA = """
@@ -409,7 +533,118 @@ PART = Extra()
         self.assertIn("extra.txt", row["actual"])
 
 
-class LockTest(InstallerTest):
+class OutsideHomeTest(OwnPartsTest):
+    """A part's file outside the home, as in a projects folder on another drive (#522)."""
+
+    OUTSIDE = """
+from ..part import Part
+
+
+class Outside(Part):
+    name = "Outside"
+
+    def files(self, run):
+        return {run.home.parent / "projects/one/notes.md": run.checkout.files("global")["CLAUDE.md"]}
+
+
+PART = Outside()
+"""
+
+    def setUp(self):
+        super().setUp()
+        self.pc.put("installer/parts/outside.py", self.OUTSIDE, under=self.pc.clone)
+        self.at = self.pc.folder / "projects/one/notes.md"
+
+    def rules(self):
+        return (self.pc.clone / "global/CLAUDE.md").read_bytes()
+
+    def backups(self):
+        """Each backup's text, all of them under its outside-home folder."""
+        return [path.read_text() for path in (self.pc.home / ".claude/backups").glob("*/outside-home/**/notes.md")]
+
+    def test_it_is_written_and_stays_the_setups_at_the_next_update(self):
+        ran = self.pc.install()
+        self.assertEqual((ran.code, self.at.read_bytes()), (0, self.rules()), ran)
+        self.pc.put("global/CLAUDE.md", "new rules\n", under=self.pc.clone)
+        self.pc.commit()
+        ran = self.pc.install()
+        self.assertEqual((ran.code, self.at.read_bytes()), (0, self.rules()), ran)
+
+    def test_the_persons_own_stops_the_run_and_is_replaced_only_with_a_backup(self):
+        self.pc.put("projects/one/notes.md", "mine\n", under=self.pc.folder)
+        ran = self.pc.install()
+        self.assertEqual((ran.code, ran.out), (1, ""), ran)
+        self.assertIn("  %s\n" % self.at, ran.err)
+        self.assertEqual(self.at.read_text(), "mine\n")
+        ran = self.pc.install("--replace-existing")
+        self.assertEqual((ran.code, self.at.read_bytes()), (0, self.rules()), ran)
+        self.assertEqual(self.backups(), ["mine\n"])
+
+
+class CommandTest(OwnPartsTest):
+    """What a part may ask of a program it calls (installer/commands.py)."""
+
+    CALLS = """
+from .. import report
+from ..commands import output
+from ..part import Part
+
+
+class Calls(Part):
+    name = "Calls"
+
+    def install(self, run):
+        said = %s
+        report.line("then " + said.decode().strip())
+
+
+PART = Calls()
+"""
+
+    def ran(self, call, body):
+        """The install of a PC whose fake `tool` runs body and whose part makes call."""
+        self.pc.put("installer/parts/calls.py", self.CALLS % call, under=self.pc.clone)
+        self.pc.fake("tool", body)
+        return self.pc.install()
+
+    def test_a_program_gets_its_own_variables_beside_the_runs(self):
+        ran = self.ran("output('tool', env={'TOOL_PROMPT': '0'})",
+                       "import os\nprint(os.environ['TOOL_PROMPT'], os.environ['LEAD_MACHINE_LOCK'])")
+        self.assertIn("    then 0 %s\n" % self.pc.lock, ran.out, ran)
+
+    def test_a_program_runs_in_the_folder_it_is_given(self):
+        ran = self.ran("output('tool', cwd=run.claude)", "import os\nprint(os.getcwd())")
+        self.assertIn("    then %s\n" % (self.pc.home / ".claude"), ran.out, ran)
+
+    def test_a_program_past_its_time_is_ended_and_fails_its_step(self):
+        # The tool waits on a program of its own, as npm's command does: ending the tool alone would leave that running.
+        pid = self.pc.folder / "pid"
+        began = time.monotonic()
+        ran = self.ran("output('tool', 'a', timeout=3)",
+                       "import subprocess\nslow = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(90)'])"
+                       "\nopen(%r, 'w').write(str(slow.pid))\nslow.wait()" % str(pid))
+        self.assertLess(time.monotonic() - began, 60)
+        self.assertEqual(ran.code, 1, ran)
+        self.assertRegex(ran.out, r"(?m)^  - Calls: tool a: not done after 3 seconds$")
+        self.assertRegex(ran.out, r"Saved workflows +.*ok")
+        while not WINDOWS:  # there a program still running holds the scratch PC's folder, so its cleanup would fail
+            try:
+                os.kill(int(pid.read_text()), 0)
+            except ProcessLookupError:
+                break
+            self.assertLess(time.monotonic() - began, 60, "the tool's own program runs on")
+            time.sleep(0.1)
+
+    def test_a_live_programs_words_reach_the_person_as_they_come(self):
+        words = "print('50%', flush=True)\nprint('careful', file=sys.stderr)"
+        ran = self.ran("output('tool', live=True)", words)
+        self.assertRegex(ran.out, r"==> Calls\n50%\n    then \n", ran)
+        self.assertIn("careful", ran.err)
+        ran = self.ran("output('tool', 'a', live=True)", words + "\nsys.exit(3)")
+        self.assertRegex(ran.out, r"(?m)^  - Calls: tool a: exit code 3$")
+
+
+class LockTest(OwnPartsTest):
     """The machine-wide lock, held by plugins/lead/scripts/machine_lock.py as a merge or another install holds it."""
 
     def test_an_install_waits_for_the_lock(self):
@@ -442,7 +677,7 @@ class LockTest(InstallerTest):
         self.assertEqual(ran.code, 0, ran)
 
 
-class RepairTest(InstallerTest):
+class RepairTest(OwnPartsTest):
     """A run that could not do all of it, and the next one."""
 
     def test_a_failed_step_is_reported_the_rest_goes_on_and_the_next_run_repairs_it(self):
