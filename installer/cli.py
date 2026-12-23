@@ -6,12 +6,13 @@ import pkgutil
 import subprocess
 import sys
 
-from . import parts, report
+from . import config, parts, report
 from .checkout import Checkout
+from .jsonfile import Unreadable
 from .run import Run
-from .state import StateUnreadable
 
 UNDER_LOCK = "--under-lock"  # the first argument of the run the lock's command starts; the person never types it
+LOCK_HELD = "LEAD_MACHINE_LOCK_HELD"  # machine_lock.py sets it for the command it runs under the lock
 
 
 def find_parts():
@@ -32,23 +33,34 @@ def parse(argv, found):
                         "worktree or a branch other than main too")
     parser.add_argument("--replace-existing", action="store_true", help="replace files of yours that the setup has its "
                         "own of, each after a copy into ~/.claude/backups")
+    options = config.options(found)
+    for option in options:
+        option.add_flags(parser)
     for part in found:
         part.add_flags(parser)
     args = parser.parse_args(argv)
     if args.json and not args.check:
         parser.error("--json goes with --check")
+    chosen = [option.flag for option in options if getattr(args, option.key) is not None]
+    if args.check and chosen:
+        # Why: the check says how the PC stands to what it chose, and would neither keep nor test a new choice.
+        parser.error("--check goes by what this PC has chosen, so leave out %s" % ", ".join(chosen))
     return args
 
 
-def refusal(run, found, argv):
-    """Why this run must not go on, or "". Only reads."""
+def refusal(run, found, argv, ask):
+    """Why this run must not go on, or "". Only reads, and asks for the choices not made yet, whose flags argv gets."""
     why = run.checkout.refusal(run.args.any_checkout)
     if why:
         return why
     try:
-        theirs = run.persons(found)
-    except StateUnreadable as error:
-        return "%s: it says which files are the setup's, so put it right or move it away, then run this again" % error
+        run.read()  # before the questions: a run stopped by a file after them would lose what was typed
+        argv += config.settle(run, found, ask)
+    except Unreadable as error:
+        return "%s: this installer needs what it says, so put it right or move it away, then run this again" % error
+    if run.unanswered:
+        return config.unanswered(run, argv)
+    theirs = run.persons(run.on(found))
     if run.args.replace_existing or not theirs:
         return ""
     return "\n".join([
@@ -84,16 +96,24 @@ def main(root, argv):
     argv = argv[under_lock:]
     found = find_parts()
     args = parse(argv, found)
-    run = Run(Checkout(root), args)
-    if not args.check:
-        why = refusal(run, found, argv)
+    run, fault = Run(Checkout(root), args), ""
+    if args.check:
+        try:
+            config.settle(run, found, ask=False)
+            found = run.on(found)
+        except Unreadable as error:
+            found, fault = [], str(error)
+    else:
+        # Why never under the lock, whoever took it: a merge or another install would wait for the person's answer.
+        why = refusal(run, found, argv, ask=LOCK_HELD not in os.environ and sys.stdin.isatty() and sys.stdout.isatty())
         if not why and not under_lock:
             return again_under_lock(root, argv)
         if not why:
+            found = run.on(found)
             why = run.record(found)
         if why:
             print("install.py: " + why, file=sys.stderr)
             return 1
         install(run, found)
-    rows = [row for part in found for row in run.rows(part)]
+    rows = [config.row(run, fault), *(row for part in found for row in run.rows(part))]
     return report.finish(rows, run.failures, "run " + run.checkout.command(), args.json)

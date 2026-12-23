@@ -1,6 +1,7 @@
 """The clone install.py runs from, and the files of the commit checked out in it."""
 import io
 import os
+import re
 import shutil
 import tarfile
 
@@ -12,10 +13,11 @@ class Checkout:
         self.root = root
 
     def command(self, *args, root=None):
-        """What the person types to run this clone's installer, or the one in another root, with args."""
+        """What the person types to run this clone's installer, or the one in another root, with args. Why quotes around
+        all but plain words: a backslash too is lost without them, in Git Bash."""
         python = "python" if os.name == "nt" else "python3"
         return " ".join([python, '"%s"' % os.path.join(root or self.root, "install.py"),
-                         *('"%s"' % arg if " " in arg else arg for arg in args)])
+                         *(arg if re.fullmatch(r"[\w./:=@+-]+", arg) else '"%s"' % arg for arg in args)])
 
     def git(self, *args):
         # --no-optional-locks: a check writes nothing, git's own index refresh included

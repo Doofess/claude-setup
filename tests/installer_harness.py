@@ -18,13 +18,21 @@ What a part needs of a PC is in a file of its own, tests/installer_parts/<the pa
 the part is, so no two parts' tickets edit one list. A part that needs nothing has none. It may hold:
 
     CLONE = ("settings.json",)    the files and folders of the repo the part reads
-    def prepare(pc):              the PC on which the part's step goes well: pc.answer(), pc.env["NAME"] = ..., pc.put()
+    def prepare(pc):              the PC on which the part's step goes well: pc.answer(), pc.env["NAME"] = ...,
+                                  pc.put(), and pc.choose(someKey=...) for each of the part's options
 
-Several parts may answer calls to one command; two that answer the same call, or set the same variable, differently
-stop the test and are named.
+Several parts may answer calls to one command; two that answer the same call, set the same variable or choose one key of
+the config differently stop the test and are named.
+
+The PC is one whose person has chosen: its config, ~/.claude/claude-setup.json, holds the projects folder and what the
+parts' files choose, so an install asks nothing. For one that has not, and one with a person at the terminal:
+
+    self.pc.never_chose()                                     # no config: the PC is not set up yet
+    ran = self.pc.install(typed=[str(self.pc.projects), ""])  # a line typed for each question; "" is Enter alone
 
 Nothing real is in reach: PATH holds the fakes, git and Python alone, so any other command is missing until a test fakes
-it, and every folder a program finds through its environment is the scratch PC's own.
+it, and every folder a program finds through its environment is the scratch PC's own. One is not found that way, the
+projects folder, and what the installer offers for it on Windows, C:\\dev, is real: a test always names pc.projects.
 """
 import contextlib
 import functools
@@ -47,6 +55,12 @@ CORE = ("install.py", "installer", "plugins")
 # What Windows needs in the environment for a program to start at all; nothing else of the real one gets through.
 KEPT = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT")
 WINDOWS = os.name == "nt"
+# Run at the start of each Python of a run with typed answers: its pipes pass for a person's terminal.
+TERMINAL = """import sys
+for stream in (sys.stdin, sys.stdout):
+    stream.reconfigure(encoding="utf-8")
+    stream.isatty = lambda: True
+"""
 
 
 class Ran(NamedTuple):
@@ -93,7 +107,8 @@ class PC:
     def __init__(self, folder, parts=(), root=ROOT):
         self.folder = Path(folder).resolve()  # macOS's temp folder is behind a link, and Windows may give a short name
         self.home, self.bin, self.tmp = (self.folder / name for name in ("home", "bin", "tmp"))
-        for made in (self.home, self.bin, self.tmp):
+        self.projects = self.folder / "projects"
+        for made in (self.home, self.bin, self.tmp, self.projects):
             made.mkdir()
         self.lock = self.folder / "machine.lock"
         self.env = {name: os.environ[name] for name in KEPT if name in os.environ}
@@ -112,6 +127,8 @@ class PC:
         shutil.copytree(source, self.clone)
         self._answers = {}  # each fake's name to its answers: the first arguments of a call to the body it runs
         self._preparing = ""
+        self.config = self.home / ".claude/claude-setup.json"
+        self.choose(projectsFolder=str(self.projects))
         for part, share in chosen.items():
             if hasattr(share, "prepare"):
                 before, self._preparing = dict(self.env), part
@@ -165,6 +182,22 @@ class PC:
             command.write_text('#!/bin/sh\nexec "%s" -I -S "%s" "$@"\n' % (sys.executable, script))
             command.chmod(0o755)
 
+    def choices(self):
+        """What the PC's config holds; nothing where there is none."""
+        return json.loads(self.config.read_text("utf-8")) if self.config.exists() else {}
+
+    def choose(self, **choices):
+        """Have the PC's config hold these choices, by their keys there, beside the ones it has."""
+        held = self.choices()
+        for key, value in choices.items():
+            assert not self._preparing or held.get(key, value) == value, (
+                "%s and an earlier part or the harness choose %s, differently" % (self._preparing, key))
+        self.put(self.config.relative_to(self.home).as_posix(), json.dumps({**held, **choices}))
+
+    def never_chose(self):
+        """Take the config away: a PC this installer has not set up."""
+        self.config.unlink()
+
     def patch(self, code):
         """Run code at the start of each Python the installer is, before install.py: for what a test cannot arrange
         from outside, an old Python, being root or a crash half way."""
@@ -194,21 +227,37 @@ class PC:
         self.git("commit", "-q", "-m", "x", at=at)
 
     # ---- The installer ----
-    def python(self, *args, env=None):
+    def python(self, *args, env=None, typed=None):
+        stdin = {"stdin": subprocess.DEVNULL} if typed is None else {"input": "".join(line + "\n" for line in typed)}
         done = subprocess.run([sys.executable, *map(str, args)], env={**self.env, **(env or {})}, cwd=self.folder,
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", timeout=120)
+                              capture_output=True, text=True, encoding="utf-8", timeout=120, **stdin)
         return Ran(done.returncode, done.stdout, done.stderr)
 
-    def install(self, *args, clone=None, env=None):
-        return self.python((clone or self.clone) / "install.py", *args, env=env)
+    def install(self, *args, clone=None, env=None, typed=None):
+        """The installer, run to its end: with no terminal, or with a person at one who types these lines."""
+        if typed is not None:
+            env = {**(env or {}), **self._terminal(typed, args)}
+        return self.python((clone or self.clone) / "install.py", *args, env=env, typed=typed)
 
-    def start(self, *args):
-        """The installer started and not waited for; its stdout and stderr are pipes."""
-        return self._start(self.clone / "install.py", *args)
+    def start(self, *args, typed=None):
+        """The installer started and not waited for; its stdout and stderr are pipes. typed is as install() has it."""
+        started = self._start(self.clone / "install.py", *args, env=self._terminal(typed, args) if typed else {})
+        started.stdin.write("".join(line + "\n" for line in typed or ()))
+        started.stdin.flush()
+        return started
 
-    def _start(self, *args):
-        return subprocess.Popen([sys.executable, *map(str, args)], env=self.env, cwd=self.folder, text=True,
-                                encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    def _start(self, *args, env=()):
+        return subprocess.Popen([sys.executable, *map(str, args)], env={**self.env, **dict(env)}, cwd=self.folder,
+                                text=True, encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+
+    def _terminal(self, typed, args):
+        """The environment in which a run's pipes pass for a terminal at which these lines are typed."""
+        # Why: Enter at the projects folder's question takes what is offered, on Windows the person's real C:\dev.
+        asked = "projectsFolder" not in self.choices() and "--projects-folder" not in args
+        assert not (asked and "" in typed) or Path(typed[0]).is_absolute(), "type the projects folder in full, first"
+        assert "PYTHONPATH" not in self.env, "a run is patched or typed into, not both"
+        return {"PYTHONPATH": str(self.put("terminal/sitecustomize.py", TERMINAL, under=self.folder).parent)}
 
     @property
     def lock_command(self):
@@ -248,7 +297,7 @@ class PC:
         """Every folder and file of the PC the installer could write, with each file's bytes and time, for
         InstallerTest.assertUnchanged. The lock's file, which every install run writes, is a test's own to look at."""
         seen = {}
-        for top in (self.home, self.clone, self.tmp):
+        for top in (self.home, self.clone, self.tmp, self.projects):
             for path in [top, *top.rglob("*")]:
                 if path.is_file():
                     seen[path] = (path.stat().st_mtime_ns, path.read_bytes())

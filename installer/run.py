@@ -6,7 +6,8 @@ import shutil
 import time
 from pathlib import Path
 
-from . import report
+from . import jsonfile, report
+from .config import Config, needed
 from .state import State
 
 SAME, MISSING, DIFFERS = "same", "missing", "differs"
@@ -17,15 +18,33 @@ class Run:
         self.checkout, self.args = checkout, args
         self.home = Path.home()
         self.claude = self.home / ".claude"
+        self.config_path = self.claude / "claude-setup.json"
         self.failures = []
-        self._files, self._unread, self._state, self._backup = {}, {}, None, None
+        self.choices = {}  # each option's value by its key, None where there is none; a part reads the person's here
+        self.answers, self.unanswered = {}, {}  # config.settle()'s: what the config is to hold, the options it lacks
+        self._files, self._unread, self._config, self._state, self._backup = {}, {}, None, None, None
+
+    @property
+    def config(self):
+        """The config's file, for config.py: a part reads choices. Unreadable when it cannot be read."""
+        if self._config is None:
+            self._config = Config(self.config_path)
+        return self._config
 
     @property
     def state(self):
-        """What the setup wrote here before; StateUnreadable when its file cannot say."""
+        """What the setup wrote here before; Unreadable when its file cannot say."""
         if self._state is None:
             self._state = State(self.claude / "claude-setup-state.json")
         return self._state
+
+    def read(self):
+        """Read both files now; Unreadable when one cannot be."""
+        return self.config, self.state
+
+    def on(self, parts):
+        """The parts this PC has, by the person's choices and its system."""
+        return [part for part in parts if not {*needed(part)} & {*self.unanswered} and part.on(self)]
 
     def show(self, path):
         """path as the person reads it, from ~ where it is in the home."""
@@ -89,21 +108,39 @@ class Run:
                 and not state.owns(part, self.name(path))]
 
     def record(self, parts):
-        """Record the clone and the files the parts are about to write, all at once and before the first; why it could
-        not, or "". Why before: a run that is cut off half way would otherwise take its own files for the person's next
-        time."""
-        values = self.state.values
-        files = {**values.get("files", {})}
+        """Record the choices, then the clone and the files the parts are about to write, all at once and before the
+        first; why it could not, or "". Why before: a run that is cut off half way would otherwise ask again, and take
+        its own files for the person's next time."""
+        files = {**self.state.values.get("files", {})}
         for part in parts:
-            files[part.key] = sorted({*files.get(part.key, []), *map(self.name, self.files(part))})
-        wanted = {**values, "repo": str(self.checkout.root), "files": files}
-        if wanted != values:
-            self.state.values = wanted
+            # Why a file it no longer has stays while it is on the PC: the setup put it there. Once gone, the next one
+            # of that name is the person's. A part that is off is not here, so all it put on the PC stays the setup's.
+            before = {name for name in files.get(part.key, []) if os.path.lexists(self.home / name)}
+            files[part.key] = sorted({*before, *map(self.name, self.files(part))})
+        for file, new in ((self.config, self.answers), (self.state, {"repo": str(self.checkout.root), "files": files})):
             try:
-                self._put(self.state.path, self.state.text().encode("utf-8"))
+                self._save(file, new)
             except OSError as error:
-                return "nothing was installed, as %s cannot be written: %s" % (self.show(self.state.path), error)
+                return "nothing was installed, as %s cannot be written: %s" % (self.show(file.path), error)
         return ""
+
+    def noted(self, part):
+        """The part's own facts, as note() left them on this PC."""
+        return self.state.values.get("parts", {}).get(part.key, {})
+
+    def note(self, part, **facts):
+        """Keep facts of the part's own in the state file, beside those it has; None forgets one. For what files()
+        cannot say, a plugin the setup installed say, and before it is done: a run cut off right after it would leave
+        what the next run takes for the person's own."""
+        kept = {name: fact for name, fact in {**self.noted(part), **facts}.items() if fact is not None}
+        self._save(self.state, {"parts": {**self.state.values.get("parts", {}), part.key: kept}})
+
+    def _save(self, file, new):
+        """Put new into the config's or the state's values, and the file where that changes them."""
+        wanted = {**file.values, **new}
+        if wanted != file.values:
+            self._put(file.path, jsonfile.text(wanted).encode("utf-8"))
+            file.values = wanted
 
     def write(self, path, data):
         """Make path hold data, after a backup of what is there; says so. Nothing to do when it holds it already."""

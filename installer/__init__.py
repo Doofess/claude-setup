@@ -2,6 +2,7 @@
 
 What it installs is in parts/, one module each, which cli.py finds by itself; part.py says what a part can have. The
 rest is what every part shares: cli.py (the order of a run), run.py (what a part gets in hand), checkout.py (this clone
-and its commit's files), state.py (what the setup wrote on this PC), report.py (the output and the table) and
-commands.py (the programs it calls).
+and its commit's files), options.py (a choice of the person's: its question, flags and values), config.py (what the
+person chose for this PC), state.py (what the setup wrote on it), jsonfile.py (how those two are read), report.py (the
+output and the table) and commands.py (the programs it calls).
 """

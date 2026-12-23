@@ -4,7 +4,9 @@ tests/installer_harness.py's. Another part's tests go in a module of their own."
 import ast
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import time
 import unittest
@@ -76,6 +78,7 @@ CLONE = ("%(part)s/notes.md",)
 
 
 def prepare(pc):
+    pc.choose(%(part)s=True)
     pc.env["%(part)s_folder"] = str(pc.home / "%(part)s")
     pc.answer("claude", ["%(part)s"], "import os\\nprint(args[1], os.path.basename(os.environ['%(part)s_folder']))")
 """
@@ -113,7 +116,7 @@ def prepare(pc):
         pc = self.make_pc(["alpha"], self.checkout)
         ran = pc.install()
         self.assertEqual(ran.code, 0, ran)
-        self.assertEqual([row["name"] for row in pc.checked()["rows"]], ["alpha"])
+        self.assertEqual([row["name"] for row in pc.checked()["rows"]], ["Per-PC config", "alpha"])
         self.assertFalse((pc.clone / "beta").exists() or (pc.clone / "global").exists())
 
     def test_a_call_no_part_answers_fails_and_names_itself(self):
@@ -130,11 +133,19 @@ def prepare(pc):
 
     def test_two_shares_that_disagree_are_named(self):
         for said, line in (("answer claude alpha", "pc.answer('claude', ['alpha'], 'print(1)')"),
-                           ("set alpha_folder", "pc.env['alpha_folder'] = 'elsewhere'")):
+                           ("set alpha_folder", "pc.env['alpha_folder'] = 'elsewhere'"),
+                           ("choose alpha", "pc.choose(alpha=False)"),
+                           ("choose projectsFolder", "pc.choose(projectsFolder='C:/dev')")):
             with self.subTest(said):
                 self.share("beta", "def prepare(pc):\n    %s\n" % line)
                 with self.assertRaisesRegex(AssertionError, "beta.*" + said):
                     self.make_pc(["alpha", "beta"], self.checkout)
+
+    def test_the_config_holds_what_each_share_chooses(self):
+        pc = self.make_pc(["alpha", "beta"], self.checkout)
+        self.assertEqual(pc.choices(), {"projectsFolder": str(pc.projects), "alpha": True, "beta": True})
+        pc.choose(alpha=False)  # the test's own word wins
+        self.assertEqual(pc.choices()["alpha"], False)
 
     def test_a_share_or_a_choice_that_names_no_part_is_named(self):
         with self.assertRaisesRegex(AssertionError, "gamma"):
@@ -179,6 +190,383 @@ class EveryPartTest(InstallerTest):
                 self.assertUnchanged(before)
                 self.assertEqual(self.pc.lock.exists(), state == "an installed one")  # the install's own
             self.pc.install()
+
+
+class ConfigTest(InstallerTest):
+    """The per-PC config, ~/.claude/claude-setup.json, with the one choice every PC makes: the projects folder. It runs
+    with no part, so that nothing but the config and the state file could be written."""
+
+    OFFERED = "C:\\dev" if WINDOWS else "/home/dev"  # the scratch home is a folder named home
+
+    def test_a_first_run_with_no_terminal_names_the_missing_option_and_writes_nothing(self):
+        self.pc.never_chose()
+        before = self.pc.snapshot()
+        with self.pc.lock_held():  # it stops before it would wait
+            ran = self.pc.install()
+        self.assertEqual((ran.code, ran.out), (1, ""), ran)
+        self.assertRegex(ran.err, r"(?m)^  --projects-folder FOLDER  The folder .*%s\)$" % re.escape(self.OFFERED))
+        self.assertIn(COMMAND % (self.pc.clone / "install.py"), ran.err)
+        self.assertUnchanged(before)
+
+    def test_a_run_that_only_looks_like_a_terminal_names_the_missing_option_too(self):
+        # Windows says of NUL, where a program started with no input or output has them, that it is a terminal.
+        self.pc.never_chose()
+        before = self.pc.snapshot()
+        ran = subprocess.run([sys.executable, self.pc.clone / "install.py"], env=self.pc.env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(ran.returncode, 1, ran)
+        self.assertRegex(ran.stderr, r"(?m)^  --projects-folder FOLDER ")
+        self.assertUnchanged(before)
+
+    @unittest.skipIf(WINDOWS, "Python has no pseudo-terminal on Windows; the typed runs stand in for one there")
+    def test_a_person_at_a_real_terminal_is_asked(self):
+        import pty
+
+        self.pc.never_chose()
+        person, terminal = pty.openpty()
+        self.addCleanup(os.close, person)
+        run = subprocess.Popen([sys.executable, self.pc.clone / "install.py"], env=self.pc.env, stdin=terminal,
+                               stdout=terminal, stderr=terminal)
+        self.addCleanup(run.wait)
+        self.addCleanup(run.kill)  # runs before the wait: a failure here leaves nothing running
+        os.close(terminal)
+
+        def read():
+            """What it says next; nothing once it has ended, which Linux reports as an error."""
+            try:
+                return os.read(person, 1024)
+            except OSError:
+                return b""
+
+        said = b""
+        while b"dev]: " not in said:  # what it offers, ~/dev, is in the scratch home
+            more = read()
+            self.assertTrue(more, said)
+            said += more
+        os.write(person, b"\n")
+        while more := read():  # to its end: on macOS a program waits while nobody reads what it says
+            said += more
+        self.assertEqual(run.wait(timeout=60), 0, said)
+        self.assertEqual(self.pc.choices(), {"projectsFolder": str(self.pc.home / "dev")})
+
+    def test_a_flag_answers_once_for_every_later_run_until_another_changes_it(self):
+        self.pc.never_chose()
+        for args, folder in ((["--projects-folder", "~/one"], "one"), ([], "one"),
+                             (["--projects-folder", str(self.pc.home / "a" / ".." / "two")], "two"), ([], "two")):
+            ran = self.pc.install(*args)
+            self.assertEqual(ran.code, 0, ran)
+            self.assertEqual(self.pc.choices(), {"projectsFolder": str(self.pc.home / folder)})
+        state = json.loads((self.pc.home / ".claude/claude-setup-state.json").read_text("utf-8"))
+        self.assertEqual(set(state), {"repo", "files"})  # what the setup wrote, and nothing the person chose
+
+    def test_a_check_before_any_choice_says_the_pc_is_not_set_up_yet(self):
+        self.pc.never_chose()
+        before = self.pc.snapshot()
+        ran = self.pc.install("--check", "--json")
+        self.assertEqual(ran.code, 1)
+        [row] = json.loads(ran.out)["rows"]
+        self.assertEqual(row, {"name": "Per-PC config", "expected": "~/.claude/claude-setup.json", "status": "FAIL",
+                               "actual": "this PC is not set up yet",
+                               "repair": "run " + COMMAND % (self.pc.clone / "install.py")})
+        self.assertUnchanged(before)
+        self.pc.install("--projects-folder", str(self.pc.projects))
+        self.assertEqual(self.pc.row("Per-PC config")["status"], "ok")
+
+    def test_a_config_that_cannot_be_used_is_refused_by_name_and_fails_its_row(self):
+        # The third is what "C:\new", typed into JSON by hand, reads as.
+        for text in ("{not json", "[]", '{"projectsFolder": "C:\\new"}', '{"projectsFolder": null}'):
+            with self.subTest(text):
+                self.pc.put(".claude/claude-setup.json", text)
+                before = self.pc.snapshot()
+                ran = self.pc.install("--replace-existing")
+                self.assertEqual((ran.code, ran.out), (1, ""), ran)
+                self.assertIn(str(self.pc.config), ran.err)
+                self.assertNotIn("Traceback", ran.err)
+                row = self.pc.row("Per-PC config")
+                self.assertEqual(row["status"], "FAIL")
+                self.assertRegex(row["actual"], "^unreadable: ")
+                self.assertIn("claude-setup.json right", row["repair"])
+                self.assertUnchanged(before)
+
+    def test_a_projects_folder_that_is_no_full_path_is_not_taken(self):
+        before = self.pc.snapshot()
+        # The second is what Git Bash makes of an unquoted C:\dev.
+        for folder in ("dev", "C:dev", " "):
+            ran = self.pc.install("--projects-folder", folder)
+            self.assertEqual((ran.code, ran.out), (2, ""), ran)
+            self.assertRegex(ran.err, "--projects-folder: .*(is not a full path|it is empty)")
+        self.assertUnchanged(before)
+
+    def test_a_check_takes_no_choice(self):
+        ran = self.pc.install("--check", "--projects-folder", str(self.pc.projects))
+        self.assertEqual((ran.code, ran.out), (2, ""), ran)
+        self.assertIn("--projects-folder", ran.err)
+
+
+class OptionTest(InstallerTest):
+    """What a module in installer/parts/ gets by listing options: its questions, flags, off and config keys. Two parts,
+    each a file of its own, on a PC that has made neither's choice."""
+
+    ALPHA = """
+from ..options import YesNo
+from ..part import Part
+from ..report import OK, Row
+
+
+class Alpha(Part):
+    name = "Alpha"
+    options = (YesNo("haveAlpha", "Have alpha"),)
+
+    def on(self, run):
+        return run.choices["haveAlpha"]
+
+    def files(self, run):
+        return {run.claude / "alpha.txt": b"version 1"}
+
+    def rows(self, run):
+        return [Row("Alpha", "a file", (run.claude / "alpha.txt").read_text(), OK)]
+
+
+PART = Alpha()
+"""
+    BETA = """
+from pathlib import Path
+
+from ..options import Folder
+from ..part import Part
+from ..report import OK, Row
+
+
+class Beta(Part):
+    name = "Beta"
+    options = (Folder("betaFolder", "The folder beta keeps", optional=True,
+                      offer=lambda run: str(Path(run.choices["projectsFolder"]) / "beta")),)
+
+    def on(self, run):
+        return run.choices["betaFolder"] is not None
+
+    def files(self, run):
+        return {Path(run.choices["betaFolder"], "beta.txt"): b"beta"}
+
+    def rows(self, run):
+        return [Row("Beta", "a folder", run.choices["betaFolder"], OK)]
+
+
+PART = Beta()
+"""
+
+    def setUp(self):
+        super().setUp()
+        self.part("alpha", self.ALPHA)
+        self.part("beta", self.BETA)
+        self.projects = str(self.pc.projects)
+        self.offered = str(self.pc.projects / "beta")
+
+    def part(self, name, code):
+        self.pc.put("installer/parts/%s.py" % name, code, under=self.pc.clone)
+
+    def headings(self, ran):
+        return [line[4:] for line in ran.out.splitlines() if line.startswith("==> ")]
+
+    def test_with_no_terminal_every_missing_option_is_named_at_once_and_nothing_written(self):
+        before = self.pc.snapshot()
+        ran = self.pc.install()
+        self.assertEqual((ran.code, ran.out), (1, ""), ran)
+        self.assertEqual([line.split("  ")[1] for line in ran.err.splitlines() if line.startswith("  ")],
+                         ["--have-alpha or --no-have-alpha", "--beta-folder FOLDER or --no-beta-folder"])
+        self.assertIn("(offer: %s)" % self.offered, ran.err)
+        self.assertUnchanged(before)
+        row = self.pc.checked()["rows"]
+        self.assertEqual([row["name"] for row in row], ["Per-PC config"])  # neither part can say what is wrong yet
+        self.assertIn("not chosen yet: --have-alpha or --no-have-alpha, --beta-folder", row[0]["actual"])
+
+    def test_what_a_person_types_is_kept_and_asked_only_once(self):
+        self.pc.never_chose()
+        ran = self.pc.install(typed=[self.projects, "y", ""])
+        self.assertEqual(ran.code, 0, ran)
+        self.assertEqual(self.pc.choices(),
+                         {"projectsFolder": self.projects, "haveAlpha": True, "betaFolder": self.offered})
+        for asked in ("The folder your projects' clones are in [%s" % ("C:\\dev]" if WINDOWS else str(self.pc.home)),
+                      "Have alpha [y/N]: ", "The folder beta keeps [%s, or none]: " % self.offered):
+            self.assertEqual(ran.out.count(asked), 1, ran.out)
+        self.assertEqual((self.pc.projects / "beta/beta.txt").read_text(), "beta")
+        ran = self.pc.install(typed=[])
+        self.assertEqual(ran.code, 0, ran)
+        self.assertEqual(self.headings(ran), ["Alpha", "Beta", "Same experience"])
+
+    def test_the_questions_come_before_the_lock(self):
+        with self.pc.lock_held():
+            waiting = self.pc.start(typed=["y", "none"])
+            self.assertIn("waiting for the command that holds this PC's lock", waiting.stderr.readline())
+            self.assertEqual(self.pc.choices(), {"projectsFolder": self.projects})
+            self.pc.never_chose()  # under the lock too a missing choice stops the run, and nobody is asked
+        out, err = waiting.communicate(timeout=120)
+        self.assertEqual(out.count("Have alpha"), 1, out)
+        self.assertEqual(waiting.returncode, 1, (out, err))
+        self.assertIn("--projects-folder", err)
+        self.assertNotIn("haveAlpha", self.pc.choices())
+        self.pc.choose(projectsFolder=self.projects)
+        ran = self.pc.install(typed=["y", "none"], env={"LEAD_MACHINE_LOCK_HELD": str(self.pc.lock)})
+        self.assertEqual((ran.code, ran.out), (1, ""), ran)  # a run someone started under the lock asks nothing either
+
+    def test_enter_never_agrees_and_an_answer_that_is_none_is_asked_again(self):
+        ran = self.pc.install(typed=["maybe", "", "beta", "none"])
+        self.assertEqual(ran.code, 0, ran)
+        self.assertEqual(self.pc.choices(), {"projectsFolder": self.projects, "haveAlpha": False, "betaFolder": None})
+        self.assertIn("answer y or n", ran.out)
+        self.assertIn('"beta" is not a full path', ran.out)
+        self.assertNotRegex(ran.out, "==> (Alpha|Beta)")
+
+    def test_a_person_who_leaves_at_a_question_changes_nothing(self):
+        before = self.pc.snapshot()
+        ran = self.pc.install(typed=["y"])
+        self.assertEqual(ran.code, 1, ran)
+        self.assertIn("  --beta-folder FOLDER or --no-beta-folder  ", ran.err)
+        self.assertIn(COMMAND % (self.pc.clone / "install.py") + " --have-alpha\n", ran.err)
+        self.assertUnchanged(before)
+
+    def test_a_stop_after_the_questions_names_a_command_with_their_answers(self):
+        self.pc.put("beta/beta.txt", "mine", under=self.pc.projects)
+        ran = self.pc.install(typed=["n", ""])
+        self.assertEqual(ran.code, 1, ran)
+        # In quotes, as Git Bash takes a bare backslash away.
+        shown = '"%s"' % self.offered if WINDOWS else self.offered
+        self.assertIn(COMMAND % (self.pc.clone / "install.py") + " --no-have-alpha --beta-folder %s --replace-existing"
+                      % shown, ran.err)
+
+    def test_an_option_turned_off_stops_its_part_and_removes_nothing(self):
+        self.pc.choose(haveAlpha=True, betaFolder=self.offered)
+        self.assertEqual(self.headings(self.pc.install()), ["Alpha", "Beta", "Same experience"])
+        ran = self.pc.install("--no-have-alpha", "--no-beta-folder")
+        self.assertEqual(ran.code, 0, ran)
+        self.assertEqual(self.headings(ran), ["Same experience"])
+        self.assertEqual([row["name"] for row in self.pc.checked()["rows"]], ["Per-PC config"])
+        alpha = self.pc.home / ".claude/alpha.txt"
+        self.assertEqual((alpha.read_text(), (self.pc.projects / "beta/beta.txt").read_text()), ("version 1", "beta"))
+        # Turned on again, the part still knows its own file from the person's.
+        self.part("alpha", self.ALPHA.replace("version 1", "version 2"))
+        ran = self.pc.install("--have-alpha")
+        self.assertEqual((ran.code, alpha.read_text()), (0, "version 2"), ran)
+
+    def test_an_option_two_parts_share_is_asked_once(self):
+        made = 'YesNo("haveAlpha", "Have alpha")'
+        self.pc.put("installer/alpha.py", "from .options import YesNo\n\nHAVE_ALPHA = %s\n" % made, under=self.pc.clone)
+        code = self.ALPHA.replace(made, "HAVE_ALPHA").replace("..options import YesNo", "..alpha import HAVE_ALPHA")
+        self.part("alpha", code)
+        self.part("gamma", code.replace('"Alpha"', '"Gamma"').replace("alpha.txt", "gamma.txt"))
+        ran = self.pc.install(typed=["y", "none"])
+        self.assertEqual(ran.code, 0, ran)
+        self.assertEqual(ran.out.count("Have alpha"), 1, ran.out)
+        self.assertLessEqual({"Per-PC config", "Alpha", "Gamma"}, {row["name"] for row in self.pc.checked()["rows"]})
+
+    def test_a_question_this_pc_has_no_use_for_is_not_asked_and_its_flag_still_counts(self):
+        self.part("alpha", self.ALPHA.replace('"Have alpha"', '"Have alpha", asked=lambda run: False'))
+        ran = self.pc.install("--no-beta-folder")
+        self.assertEqual((ran.code, self.headings(ran)), (0, ["Same experience"]), ran)
+        self.assertNotIn("haveAlpha", self.pc.choices())
+        self.assertEqual(self.headings(self.pc.install("--have-alpha")), ["Alpha", "Same experience"])
+
+    LIST = """
+from pathlib import Path
+
+from ..options import Option
+from ..part import Part
+
+
+class Clones(Option):
+    def add_flags(self, parser):
+        parser.add_argument("--clone", dest=self.key, action="append", type=lambda text: (True, text))
+        parser.add_argument("--no-clone", dest=self.key, action="append", type=lambda text: (False, text))
+
+    def merge(self, held, given):
+        kept = [one for one in held or [] if one not in [text for _, text in given]]
+        return kept + [text for on, text in given if on]
+
+    def stored(self, value):
+        return [self.read(one) for one in value]
+
+
+class Delta(Part):
+    name = "Delta"
+    options = (Clones("clones"),)
+
+    def on(self, run):
+        return bool(run.choices["clones"])
+
+
+PART = Delta()
+"""
+
+    def test_an_option_without_a_question_can_keep_a_list(self):
+        self.pc.choose(haveAlpha=False, betaFolder=None)
+        self.part("delta", self.LIST)
+        for args, held in (((), None), (("--clone", "one", "--clone", "two"), ["one", "two"]),
+                           (("--clone", "three"), ["one", "two", "three"]), (("--no-clone", "one"), ["two", "three"])):
+            ran = self.pc.install(*args)
+            self.assertEqual((ran.code, self.pc.choices().get("clones")), (0, held), ran)
+            self.assertEqual("==> Delta" in ran.out, bool(held))
+
+    EARLIER = """
+from ..part import Part
+
+
+class Move(Part):
+    name = "Move"
+
+    def earlier(self, run):
+        return {"haveAlpha": True, "betaFolder": "no full path", "clones": ["one"]}
+
+
+PART = Move()
+"""
+
+    def test_what_the_pc_chose_before_answers_without_a_terminal_and_is_offered_at_one(self):
+        self.part("move", self.EARLIER)
+        self.part("delta", self.LIST)
+        self.assertEqual(self.pc.row("Per-PC config")["status"], "FAIL")  # nothing is chosen before a run took it over
+        ran = self.pc.install()  # what the option would not take is no answer
+        self.assertNotIn("alpha", ran.err)
+        self.assertIn("--beta-folder", ran.err)
+        ran = self.pc.install(typed=["", "none"])
+        self.assertEqual(ran.code, 0, ran)
+        self.assertIn("Have alpha [Y/n]: ", ran.out)
+        chosen = {"projectsFolder": self.projects, "haveAlpha": True, "betaFolder": None, "clones": ["one"]}
+        self.assertEqual(self.pc.choices(), chosen)
+        self.pc.never_chose()
+        ran = self.pc.install("--projects-folder", self.projects, "--no-beta-folder")
+        self.assertEqual((ran.code, self.pc.choices()), (0, chosen), ran)
+        self.pc.install("--no-have-alpha")  # a choice made here stands over the earlier one
+        self.pc.install()
+        self.assertIs(self.pc.choices()["haveAlpha"], False)
+
+    NOTES = """
+from ..part import Part
+
+
+class Notes(Part):
+    name = "Notes"
+
+    def add_flags(self, parser):
+        parser.add_argument("--note")
+
+    def install(self, run):
+        if run.args.note:
+            run.note(self, plugin=run.args.note, gone=None)
+            raise OSError("cut off after %s" % run.noted(self))
+
+
+PART = Notes()
+"""
+
+    def test_a_part_records_what_it_is_about_to_do_beside_the_other_parts_records(self):
+        self.pc.choose(haveAlpha=True, betaFolder=None)
+        self.pc.put(".claude/claude-setup-state.json", json.dumps({"parts": {"other": {"a": 1}, "notes": {"gone": 1}}}))
+        self.part("notes", self.NOTES)
+        ran = self.pc.install("--note", "x")
+        self.assertIn("  - Notes: cut off after {'plugin': 'x'}\n", ran.out, ran)
+        self.assertEqual(self.pc.install().code, 0)
+        state = json.loads((self.pc.home / ".claude/claude-setup-state.json").read_text("utf-8"))
+        self.assertEqual(state["parts"], {"other": {"a": 1}, "notes": {"plugin": "x"}})
 
 
 class InstallTest(OwnPartsTest):
@@ -265,7 +653,7 @@ class CheckTest(OwnPartsTest):
         for name in ("Global rules", "Global skills", "Saved workflows"):
             self.assertEqual((rows[name]["status"], rows[name]["actual"]),
                              ("FAIL", "unreadable: git not found on PATH"))
-        self.assertNotIn("ok", [row["status"] for row in rows.values()])
+        self.assertEqual([name for name, row in rows.items() if row["status"] == "ok"], ["Per-PC config"])
 
     def test_a_folder_with_letters_outside_ascii_reads_right(self):
         # Piped, Python writes Windows' own code page, which has no such letter and cannot be read as UTF-8 either.
@@ -275,10 +663,11 @@ class CheckTest(OwnPartsTest):
             self.assertIn("h\u00f6me \u05e8", self.pc.install(*args, clone=clone).out)
 
     def test_json_wants_check(self):
+        before = self.pc.snapshot()
         ran = self.pc.install("--json")
         self.assertEqual(ran.code, 2)
         self.assertIn("--check", ran.err)
-        self.assertEqual(list(self.pc.home.iterdir()), [])
+        self.assertUnchanged(before)
 
 
 class StartTest(OwnPartsTest):
@@ -451,6 +840,27 @@ class ReplaceTest(OwnPartsTest):
         self.assertEqual(ran.code, 1)
         self.assertIn("~/.claude/workflows/new.js", ran.err)
         self.assertUnchanged(before)
+
+    def test_a_file_the_setup_stopped_shipping_is_its_own_only_while_it_is_there(self):
+        kept, gone = (self.pc.home / ".claude/workflows" / name for name in ("kept.js", "gone.js"))
+
+        def ship(text):
+            for path in (kept, gone):
+                if text:
+                    self.pc.put("workflows/" + path.name, text, under=self.pc.clone)
+                else:
+                    (self.pc.clone / "workflows" / path.name).unlink()
+            self.pc.commit()
+            return self.pc.install()
+
+        self.assertEqual(ship("// one\n").code, 0)
+        gone.unlink()
+        self.assertEqual(ship("").code, 0)
+        gone.write_text("mine\n")
+        ran = ship("// two\n")
+        self.assertEqual(ran.code, 1, ran)
+        self.assertIn("~/.claude/workflows/gone.js", ran.err)
+        self.assertNotIn("kept.js", ran.err)
 
     def test_a_state_file_that_cannot_be_read_is_refused_by_name(self):
         for text in ("{not json", "[]"):
@@ -652,7 +1062,7 @@ class LockTest(OwnPartsTest):
             waiting = self.pc.start()
             said = waiting.stderr.readline()
             self.assertIn("waiting for the command that holds this PC's lock", said)
-            self.assertEqual(list(self.pc.home.iterdir()), [])
+            self.assertEqual(list((self.pc.home / ".claude").iterdir()), [self.pc.config])
         out, err = waiting.communicate(timeout=120)
         self.assertEqual(waiting.returncode, 0, (out, err))
         self.assertIn("DONE: all checks passed", out)
@@ -705,13 +1115,20 @@ class RepairTest(OwnPartsTest):
         self.assertRegex(ran.out, r"Saved workflows +.*ok")
 
     def test_a_run_that_cannot_record_what_it_will_write_writes_nothing(self):
-        self.pc.put(".claude", "a file where the folder should be\n")
-        before = self.pc.snapshot()
-        ran = self.pc.install()
-        self.assertEqual((ran.code, ran.out), (1, ""), ran)
-        self.assertNotIn("Traceback", ran.err)
-        self.assertIn("claude-setup-state.json", ran.err)
-        self.assertUnchanged(before)
+        # A folder where the state file's new copy would go; then no ~/.claude folder at all, for the config before it.
+        in_the_way = self.pc.home / ".claude/claude-setup-state.json.claude-setup-new"
+        in_the_way.mkdir()
+        for file in ("claude-setup-state.json", "claude-setup.json"):
+            with self.subTest(file):
+                before = self.pc.snapshot()
+                ran = self.pc.install("--projects-folder", str(self.pc.projects))
+                self.assertEqual((ran.code, ran.out), (1, ""), ran)
+                self.assertNotIn("Traceback", ran.err)
+                self.assertIn("nothing was installed, as ~/.claude/%s cannot be written" % file, ran.err)
+                self.assertUnchanged(before)
+            if in_the_way.exists():
+                shutil.rmtree(self.pc.home / ".claude")
+                self.pc.put(".claude", "a file where the folder should be\n")
 
     @unittest.skipIf(WINDOWS, "a file has no mode on Windows")
     def test_a_replaced_file_keeps_who_may_read_it(self):
@@ -722,7 +1139,6 @@ class RepairTest(OwnPartsTest):
     @unittest.skipIf(WINDOWS, "a link needs a right a person may lack on Windows")
     def test_a_link_to_the_persons_own_file_is_replaced_and_the_file_stays(self):
         dotfiles = self.pc.put("dotfiles/CLAUDE.md", "mine\n")
-        (self.pc.home / ".claude").mkdir()
         (self.pc.home / ".claude/CLAUDE.md").symlink_to(dotfiles)
         self.assertEqual(self.pc.install().code, 1)
         self.assertEqual(self.pc.install("--replace-existing").code, 0)
@@ -735,6 +1151,7 @@ class RepairTest(OwnPartsTest):
             with self.subTest("on a PC the old installer set up" if old else "on a new PC"):
                 if old:
                     shutil.rmtree(self.pc.home / ".claude")
+                    self.pc.choose(projectsFolder=str(self.pc.projects))
                     self.pc.put(".claude/claude-setup-state.json", json.dumps({"repo": "C:\\dev\\claude-setup"}))
                     self.pc.put(".claude/workflows/setup-review.js", "an older version\n")
                 self.pc.patch("import os\nreal, left = os.replace, [3]\ndef replace(*args):\n"
