@@ -266,7 +266,7 @@ name = "Shell matrix"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "shell_matrix.py runs the check of the installer in charge of the PC (install.py's where it has a config, else install.ps1's), claude --version and python in each shell the PC has, a column each: Windows PowerShell, PowerShell 7, Git Bash and cmd on Windows, bash, zsh and PowerShell 7 elsewhere, each started as a new terminal would, with that terminal's PATH."
+does = "shell_matrix.py runs the check of the installer in charge of the PC (install.py's where it has a config, else install.ps1's), claude --version and python in each shell the PC has, a column each: Windows PowerShell, PowerShell 7, Git Bash and cmd on Windows, the person's own shell and PowerShell 7 elsewhere, where a bash or zsh that is not theirs is listed as not compared; each started as a new terminal would, with that terminal's PATH."
 decided = "#47, #48, #317, #324, #334, #338, #535"
 
 [feature.skill-advisor-switch]

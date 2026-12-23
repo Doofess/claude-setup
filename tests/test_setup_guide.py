@@ -49,9 +49,8 @@ def broken_links(doc, text):
             continue
         path, _, anchor = unquote(link).partition("#")
         target = (ROOT / doc).parent / path if path else ROOT / doc
-        if not target.exists():
-            broken.append(link)
-        elif anchor and anchor not in anchors(text if not path else target.read_text("utf-8")):
+        if not target.exists() or (
+                anchor and anchor not in anchors(text if not path else target.read_text("utf-8"))):
             broken.append(link)
     return broken
 

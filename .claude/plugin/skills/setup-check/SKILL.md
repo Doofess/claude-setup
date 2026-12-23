@@ -5,8 +5,8 @@ description: Use when setting up this Claude Code configuration on a PC, after a
 
 # Prove and repair the setup
 
-Proves every shell on this PC shows the same setup, by the check of the installer in charge here, and repairs drift with
-that installer. Never edit the repo's files here: the installer repairs the machine.
+Proves the shells the setup covers on this PC show the same setup, by the check of the installer in charge here, and
+repairs drift with that installer. Never edit the repo's files here: the installer repairs the machine.
 
 - Each command runs as written in PowerShell, bash and zsh: use the PowerShell tool on Windows and the Bash tool elsewhere,
   where `python` is typed `python3`. `<repo>` is the clone's full path.
@@ -29,9 +29,11 @@ that installer. Never edit the repo's files here: the installer repairs the mach
 3. **Fresh?** Run `git -C "<repo>" fetch -q`, then `git -C "<repo>" status -sb`. If main is behind, say so and run
    `git -C "<repo>" pull --ff-only` only after the user says yes.
 4. **Prove.** Run `python -I "<repo>/shell_matrix.py"` with the tool's timeout set to 600000 ms, as a slow PC outlasts the
-   2-minute default. Each shell a new terminal can open here runs the check of the installer in charge. The verdict is the
-   line that starts `shell matrix:`, either `all N shells match` (exit 0) or `K difference(s)` (exit 1) with each
-   difference under it: quote those lines. A column that reads `missing` is a shell this PC lacks, which is no difference.
+   2-minute default. Each shell it compares runs the check of the installer in charge: Windows PowerShell, PowerShell 7,
+   Git Bash and cmd on Windows, the person's own shell and PowerShell 7 elsewhere. The verdict is the line that starts
+   `shell matrix:`, either `all N shells match` (exit 0) or `K difference(s)` (exit 1) with each difference under it:
+   quote those lines. Two kinds of column are no difference: `missing`, a shell this PC lacks, and, off
+   Windows, `not compared`, a bash or zsh that is not the person's own, whose startup files the setup leaves alone.
 
    The table holds statuses alone. For any FAIL, run `python "<repo>/install.py" --check --json` once: it gives each row's
    `expected` and `actual`, and a failing one's `repair`. A difference no row explains (a shell's error, another `claude` or
