@@ -63,7 +63,7 @@ def pythons_ran(folder):
     path = os.path.join(folder, "ran")
     if not os.path.isfile(path):
         return []
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return f.read().split()
 
 
@@ -77,11 +77,11 @@ def load(path, name):
 
 
 def write(folder, rel, text):
-    """Write text, with its newlines as they are, to the file at rel (its parts split by /) under folder, making the
-    folders it needs; returns its path."""
+    """Write text, as UTF-8 and with its newlines as they are, to the file at rel (its parts split by /) under folder,
+    making the folders it needs; returns its path."""
     path = os.path.join(folder, *rel.split("/"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", newline="\n") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     return path
 
