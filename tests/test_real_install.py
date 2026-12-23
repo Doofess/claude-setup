@@ -18,10 +18,10 @@ from installer_parts import terminals, tools
 
 SCRIPT = ".github/real_install.py"
 RUNNER = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}
-# What gh says there, over three lines.
-SIGNED_OUT = "sys.exit(%r)" % (
+# What gh says there, over three lines, with its exit code for nobody signed in.
+SIGNED_OUT = "sys.stderr.write(%r)\nsys.exit(4)" % (
     "gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable. Example:\n"
-    "  env:\n    GH_TOKEN: ${{ github.token }}")
+    "  env:\n    GH_TOKEN: ${{ github.token }}\n")
 
 # A runner's system, as Python tells it; the first two modules look at the system as they are imported, and must find the
 # real one.

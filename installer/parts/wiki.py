@@ -74,7 +74,7 @@ class Wiki(Part):
         if state == BEHIND and run.args.check:
             status, detail = KEPT, detail + "; the next install fast-forwards it"
         elif state in (MISSING, UNREACHABLE):
-            repair = identity.sign_in(run, url)
+            repair = unread(run, url, detail if state == UNREACHABLE else "") or identity.repair(run, url)
         elif state in (NO_CLONE, ANOTHER):
             repair = "move away what is in %s, or run %s" % (
                 run.show(folder), run.checkout.command("--wiki-folder", "ANOTHER-FOLDER"))
@@ -82,9 +82,28 @@ class Wiki(Part):
         own = identity.row(run, "Wiki commit identity", folder, url)
         if own.status == FAIL and state in (MISSING, NO_CLONE, ANOTHER):
             own = own._replace(repair=repair)  # install() sets none before the wiki's own clone is there
-        # Why all of them with the url: one sign-in cures the three, so they name the same one, printed once.
+        # Why all of them with the url: where they wait for one sign-in they name the same one, printed once.
         return [Row("agent-wiki", "a clean clone of %s in %s" % (url, run.show(folder)), actual, status, repair),
                 identity.row(run, "Repo commit identity", Path(run.checkout.root), url), own]
+
+
+def unread(run, url, why):
+    """The repair where somebody is signed in and git cannot read the wiki all the same, else "". why is what git said, or
+    "" where it was not asked yet. Why the repair has it and each cure: git's words alone tell which one it is."""
+    try:
+        login = identity.signed_in()["login"]
+    except commands.CommandFailed:
+        return ""
+    if not why:
+        try:
+            github("ls-remote", url, "HEAD")
+            return ""
+        except commands.CommandFailed as failed:
+            why = str(failed)
+    return ("git cannot read %s as %s, the GitHub CLI's account (%s): once GitHub can be reached, or the person has given "
+            "that account access or changed to one that has it, run %s; or, if the address is wrong, run %s" % (
+                url, login, " ".join(why.split()), run.checkout.command(),
+                run.checkout.command("--wiki-url", "RIGHT-ADDRESS")))
 
 
 def look(url, folder):
