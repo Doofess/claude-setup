@@ -173,8 +173,8 @@ name = "Machine-wide lock"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "plugins/lead/scripts/machine_lock.py runs a command under one OS file lock for the whole PC, so a whole suite run, a merge to main, an install and a capture's Terminal edit never overlap."
-decided = "#361, #487"
+does = "plugins/lead/scripts/machine_lock.py runs a command under one OS file lock, in the temp folder on Windows and one per user in the home folder on macOS and Linux, so a whole suite run, a merge to main, an install and a capture's Terminal edit never overlap."
+decided = "#361, #487, #512"
 
 [feature.lint-pins]
 name = "Lint pins"

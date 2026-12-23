@@ -2,6 +2,7 @@
 command under one lock for the PC, as tests/run.py's whole-run lock is held (#372, spec #361's "Machine-wide lock")."""
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -65,7 +66,7 @@ sys.exit(lock.main(sys.argv[3:], clock=lambda: next(ticks)))
 """
 
 
-class MachineLockTest(unittest.TestCase):
+class MachineLockBase(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp(prefix="_machine_lock_test_")
         self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
@@ -76,12 +77,6 @@ class MachineLockTest(unittest.TestCase):
     def run_locked(self, *command, timeout=60):
         return subprocess.run(locked(*command), env=self.env, capture_output=True, text=True, encoding="utf-8",
                               timeout=timeout)
-
-    def test_a_command_runs_under_the_lock_and_its_exit_code_and_output_pass_through(self):
-        p = self.run_locked(*python("import sys; print('ran'); print('said', file=sys.stderr); sys.exit(7)"))
-        self.assertEqual(p.returncode, 7, p.stderr)
-        self.assertEqual(p.stdout, "ran\n")
-        self.assertEqual(p.stderr, "said\n")
 
     def hold(self):
         """A command started under the lock, holding it until `go` is written; its lock process and `go`."""
@@ -105,6 +100,14 @@ class MachineLockTest(unittest.TestCase):
                 break
             time.sleep(0.1)
         self.fail("the holding command never started")
+
+
+class MachineLockTest(MachineLockBase):
+    def test_a_command_runs_under_the_lock_and_its_exit_code_and_output_pass_through(self):
+        p = self.run_locked(*python("import sys; print('ran'); print('said', file=sys.stderr); sys.exit(7)"))
+        self.assertEqual(p.returncode, 7, p.stderr)
+        self.assertEqual(p.stdout, "ran\n")
+        self.assertEqual(p.stderr, "said\n")
 
     def test_a_second_command_waits_until_the_first_ends_and_says_who_holds_the_lock(self):
         holder, go = self.hold()
@@ -257,6 +260,67 @@ class MachineLockTest(unittest.TestCase):
         self.env["PATH"] = folder + os.pathsep + self.env["PATH"]
         p = self.run_locked("lockprobe", "it")
         self.assertEqual((p.returncode, p.stdout.strip()), (4, "probed it"), p.stderr)
+
+
+class DefaultPlaceTest(MachineLockBase):
+    """Where the lock sits when LEAD_MACHINE_LOCK names no other (#520, spec #512). Every home and temp folder here is
+    the test's own, so no test takes this PC's lock."""
+
+    def person(self, home, temp):
+        """The environment of a session whose home and temp folders are these two, made in the test's folder."""
+        env = {k: v for k, v in self.env.items() if k != "LEAD_MACHINE_LOCK"}
+        home, temp = os.path.join(self.folder, home), os.path.join(self.folder, temp)
+        for folder in (home, temp):
+            os.makedirs(folder, exist_ok=True)
+        env.update(HOME=home, USERPROFILE=home, TMPDIR=temp, TEMP=temp, TMP=temp)
+        return env
+
+    @unittest.skipIf(sys.platform == "win32", "on Windows the lock's place is the temp folder, one per user there")
+    def test_two_sessions_of_one_user_with_different_temp_folders_wait_for_each_other(self):
+        self.env = self.person("home", "temp one")
+        holder, go = self.hold()
+        self.env = self.person("home", "temp two")
+        p = subprocess.Popen(locked(*python("import os, sys; sys.exit(0 if os.path.exists(%r) else 9)" % go)),
+                             env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            said = p.stderr.readline()
+            open(go, "w").close()
+            _, err = p.communicate(timeout=60)
+        finally:
+            if p.poll() is None:
+                p.kill()
+        self.assertEqual(p.returncode, 0, "the second command ran while the first held the lock:\n" + said + err)
+        self.assertIn("pid %d" % holder.pid, said)
+
+    @unittest.skipIf(sys.platform == "win32", "on Windows the lock's place is the temp folder, one per user there")
+    def test_two_users_who_share_a_temp_folder_never_wait_for_each_other(self):
+        self.env = self.person("one's home", "shared temp")
+        self.hold()
+        self.env = self.person("another's home", "shared temp")
+        try:
+            p = self.run_locked(*python("print('ran')"), timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail("one user's command waited for another's")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "ran\n", ""))
+
+    @unittest.skipUnless(sys.platform == "win32", "the lock's place on Windows")
+    def test_on_windows_the_lock_stays_in_the_temp_folder(self):
+        # A session still running an older copy of the script and a new one meet only while the place never moves.
+        self.env = self.person("home", "temp")
+        p = self.run_locked(*python("pass"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(os.listdir(self.env["TEMP"]), ["claude-lead-machine.lock"])
+        self.assertEqual(os.listdir(self.env["USERPROFILE"]), [])
+
+    @unittest.skipIf(sys.platform == "win32", "file modes are POSIX's own")
+    def test_no_other_user_can_open_the_lock_file(self):
+        # A flock needs only a file opened for reading, so one that others can read lets them hold this user up.
+        self.env = self.person("home", "temp")
+        p = subprocess.run(locked(*python("pass")), env=self.env, capture_output=True, text=True, timeout=60, umask=0)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        files = os.listdir(self.env["HOME"])
+        self.assertEqual(len(files), 1, files)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.env["HOME"], files[0])).st_mode), 0o600)
 
 
 if __name__ == "__main__":
