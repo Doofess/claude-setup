@@ -6,15 +6,26 @@ class Part:
     name = ""  # the heading of its step
     order = 0  # its place in a run, the lowest first
     old_installer = False  # True where install.ps1 wrote the same files, so on its PCs they are the setup's, not the person's
+    options = ()  # the person's choices it needs, each an Option of options.py: asked once, then in run.choices by key
 
     @property
     def key(self):
         """Its name in the state file: its module's."""
         return type(self).__module__.rpartition(".")[2]
 
+    def on(self, run):
+        """False where run.choices, or the system, leave the part out: no step, no files and no rows, and what it put on
+        the PC before stays there. It is not asked while one of its options has no answer. Only reads."""
+        return True
+
+    def earlier(self, run):
+        """What this PC chose before it had the config, by config key, whichever part's option that is. For a choice the
+        config lacks it is the answer where nobody can be asked, and what Enter takes at the question. Only reads."""
+        return {}
+
     def add_flags(self, parser):
-        """Add its options to the argparse parser; run.args then has them. Leave the default None or False, so that a
-        run without the option is told from one with it."""
+        """Add to the argparse parser what a single run is told, which nothing remembers; run.args then has it. A choice
+        that stays is one of options, not a flag of this kind."""
 
     def files(self, run):
         """The whole files it owns, path on the PC to bytes. Only reads, as a check asks too. The run does the rest: it
