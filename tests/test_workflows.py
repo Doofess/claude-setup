@@ -23,7 +23,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import git_bash
+from support import git_bash, write
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, "workflows")
@@ -297,7 +297,11 @@ class SetupReviewRunTest(unittest.TestCase):
         out = self.ok(args={"project": "D:\\work\\some project"})
         for c in out["calls"]:
             self.assertIn(READ_ONLY_ANCHOR, c["prompt"], c["label"])
-            self.assertIn("OS temp folder", c["prompt"], c["label"])
+            # #521: named for each system wherever it comes up, as a later round looks for the reports where this one's
+            # writer put them.
+            named = "the OS temp folder (`$env:TEMP` in PowerShell on Windows, `${TMPDIR:-/tmp}` on macOS and Linux)"
+            self.assertIn(named, c["prompt"], c["label"])
+            self.assertEqual(c["prompt"].count("OS temp folder"), c["prompt"].count(named), c["label"])
             self.assertIn("D:\\work\\some project", c["prompt"], c["label"])
         for c in self.by_role(out, "review") + self.by_role(out, "verify"):
             self.assertIn(EVIDENCE_RULE, c["prompt"], c["label"])
@@ -320,12 +324,17 @@ class SetupReviewRunTest(unittest.TestCase):
         [c] = [c for c in self.by_role(out, "review") if c["label"] == "review: Correctness"]
         self.assertRegex(c["prompt"], r"--agent <name> --settings \.claude/<name>-settings\.json .*--plugin-dir")
 
-    def run_snapshot(self, target, tmp):
-        """Runs the real snapshot script the "before" agent is given, as Bash with TMPDIR set to tmp."""
+    def run_snapshot(self, target, tmp, tools=None):
+        """Runs the real snapshot script the "before" agent is given, as Bash with TMPDIR set to tmp. tools is a folder
+        of stand-in commands that come before the system's own."""
         out = self.ok(args={"project": target})
         [before] = [c for c in out["calls"] if c["label"] == "integrity: before"]
         script = re.search(r"^```\n(.*?)\n```$", before["prompt"], re.MULTILINE | re.DOTALL).group(1)
         env = dict(os.environ, TMPDIR=tmp, GIT_CEILING_DIRECTORIES=os.path.dirname(target))
+        if tools:
+            # Why in the script and not in env's PATH: Git Bash puts its own folders before the PATH it is given.
+            script = 'PATH="$(cd "$TOOLS" && pwd):$PATH"\n' + script
+            env["TOOLS"] = tools.replace("\\", "/")
         p = subprocess.run([GIT_BASH, "-c", script], capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
         self.assertEqual(p.returncode, 0, p.stderr)
         return p.stdout
@@ -351,6 +360,62 @@ class SetupReviewRunTest(unittest.TestCase):
             for name in ("worktree=", "untracked=", "ignored=", "--- untracked: 1 lines"):
                 self.assertIn(name, stdout)
             self.assertEqual(os.listdir(tmp), [])
+
+    def tools(self, folder, **scripts):
+        """A folder of stand-in commands, each an sh script."""
+        for name, body in scripts.items():
+            os.chmod(write(folder, name, "#!/bin/sh\n" + body), 0o755)
+        return folder
+
+    def ignored_build(self, repo, tmp, tools):
+        """What a snapshot of repo says of its ignored build/: the ignored fingerprint, the file count, the newest
+        modification time."""
+        stdout = self.run_snapshot(repo, tmp, tools)
+        [line] = re.findall(r"^d (.*) build/$", stdout, re.MULTILINE)
+        count, newest = line.split(" ")
+        return re.search(r"^ignored=(\w+)$", stdout, re.MULTILINE).group(1), count, newest
+
+    @unittest.skipUnless(GIT_BASH and shutil.which("git"), "needs git and Git Bash")
+    def test_the_real_snapshot_notices_a_change_inside_an_ignored_folder_with_each_systems_tools(self):
+        # #521: find's -printf is GNU's alone, so on macOS every ignored folder read as unchanged.
+        with tempfile.TemporaryDirectory() as scratch:
+            systems = {"this system's": None}
+            if sys.platform != "darwin":
+                # As macOS's: find has no -printf, and stat takes a format by -f, never by -c.
+                systems["macOS's"] = self.tools(
+                    os.path.join(scratch, "macos"),
+                    find='for a; do [ "$a" != -printf ] || { echo "find: -printf: unknown primary" >&2; exit 1; }; done\n'
+                         'exec /usr/bin/find "$@"\n',
+                    stat='[ "$1 $2" = "-f %Fm" ] || { echo "stat: illegal option" >&2; exit 1; }\n'
+                         'shift 2\nexec /usr/bin/stat -c %.Y "$@"\n')
+            for i, (name, tools) in enumerate(systems.items()):
+                with self.subTest(tools=name):
+                    tmp, repo = (os.path.join(scratch, "%s %d" % (n, i)) for n in ("tmp", "repo"))
+                    os.makedirs(tmp)
+                    subprocess.run(["git", "init", "-q", repo], check=True, capture_output=True)
+                    write(repo, ".gitignore", "build/\n")
+                    old, new = (write(repo, "build/deep er/%s.txt" % n, "x\n") for n in ("old", "new"))
+                    os.utime(old, (1700000000, 1700000000))
+                    os.utime(new, (1700000100, 1700000100))
+
+                    before, count, newest = self.ignored_build(repo, tmp, tools)
+                    self.assertEqual((count, newest.split(".")[0]), ("2", "1700000100"))
+                    self.assertEqual(self.ignored_build(repo, tmp, tools)[0], before)
+                    write(repo, "build/deep er/old.txt", "y\n")  # the same size and file count
+                    os.utime(old, (1700000200, 1700000200))
+                    after, count, newest = self.ignored_build(repo, tmp, tools)
+                    self.assertEqual((count, newest.split(".")[0]), ("2", "1700000200"))
+                    self.assertNotEqual(after, before)
+
+    @unittest.skipUnless(GIT_BASH and shutil.which("git"), "needs git and Git Bash")
+    def test_a_snapshot_that_can_read_no_modification_time_is_an_error_never_no_change(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            tmp, repo = (os.path.join(scratch, n) for n in ("tmp", "repo"))
+            os.makedirs(tmp)
+            subprocess.run(["git", "init", "-q", repo], check=True, capture_output=True)
+            stdout = self.run_snapshot(repo, tmp, self.tools(os.path.join(scratch, "tools"), stat="exit 1\n"))
+            self.assertRegex(stdout, r"(?m)^error=.*modification time")
+            self.assertNotIn("ignored=", stdout)
 
     @unittest.skipUnless(GIT_BASH and shutil.which("git"), "needs git and Git Bash")
     def test_the_after_snapshot_tells_a_pull_from_upstream_apart_from_a_commit_made_in_the_target(self):
@@ -547,7 +612,7 @@ class SetupReviewRunTest(unittest.TestCase):
         [before] = [c for c in out["calls"] if c["label"] == "integrity: before"]
         prompt = before["prompt"]
         for command in ("ls-files -o --exclude-standard -z", "hash-object --stdin-paths", "status --porcelain=v1 --ignored",
-                        "diff HEAD --binary", "-printf '%T@\\n'"):
+                        "diff HEAD --binary"):
             self.assertIn(command, prompt)
         self.assertIn('git -C "D:/work/some project" rev-parse --show-toplevel', prompt)
         section = self.by_role(out, "report")[0]["prompt"].split("## %s" % INTEGRITY, 1)[1].split("## 1.", 1)[0]

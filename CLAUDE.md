@@ -55,9 +55,9 @@ Each ticket stays inside one builder's area, as the roster table under `## Agent
 Every session keeps the main checkout on `main` and clean: several lead sessions start there at once, each driving its own spec (ADR 0005), so a change goes through a worktree and a pull request.
 
 ## Engine facts
-- Binary: `$USERPROFILE/.local/share/claude/versions/<version>`, search it with `rg -a -b` (`-b` prints each match's byte offset).
-- Types: `$LOCALAPPDATA/Temp/claude/bundled-skills/<version>/*/plugin-authoring/types/claude-code.d.ts`.
-- The `setup:live-check` skill does both, plus the demo-window capture.
+- Binary: `~/.local/share/claude/versions/<version>` on every system, search it with `rg -a -b` (`-b` prints each match's byte offset).
+- Types: `bundled-skills/<version>/*/plugin-authoring/types/claude-code.d.ts` in Claude Code's temp folder: `$LOCALAPPDATA/Temp/claude/` on Windows, `/tmp/claude-<uid>/` on macOS, `${TMPDIR:-/tmp}/claude-<uid>/` on Linux; `CLAUDE_CODE_TMPDIR` replaces the part before `claude`. The macOS and Linux paths of both are read from the docs, not run (2026-12-23).
+- The `setup:live-check` skill's `engine.ps1` finds and searches both on all three systems; its demo-window capture is Windows only.
 
 ## Agents
 The roster: 9 agents in `.claude/agents/`, each made for a job that recurs in this repo's history; `tests/test_roster.py` pins them. How the lead runs them, and the guards each carries, are in the lead's own file, `.claude/agents/claude-setup.md`.

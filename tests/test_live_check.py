@@ -1,6 +1,6 @@
 """The live check's scripts (.claude/plugin/skills/live-check): capture.ps1 end to end with a stand-in window and demo,
-stop-demo.ps1 on stand-in demos, and contrast.py, turn_end.py, hold.py, type_prompt.py and empty_scratch.py on their
-arguments and input."""
+stop-demo.ps1 on stand-in demos, engine.ps1 on a scratch home, and contrast.py, turn_end.py, hold.py, type_prompt.py
+and empty_scratch.py on their arguments and input."""
 import contextlib
 import glob
 import io
@@ -2381,6 +2381,97 @@ class TypePromptScriptTest(unittest.TestCase):
         self.assertEqual(typed.returncode, 0, typed.stdout + typed.stderr)
         self.assertEqual(records(), [[1, 0, 0, ord("h"), 0], [0, 0, 0, ord("h"), 0], [1, 0, 0, ord("i"), 0],
                                      [0, 0, 0, ord("i"), 0], [1, 0x0D, 0, 0x0D, 0], [0, 0x0D, 0, 0x0D, 0]])
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh")
+class EngineScriptTest(unittest.TestCase):
+    """#521: engine.ps1 finds the installed Claude Code's binary and types on Windows, macOS and Linux, on a scratch home
+    and temp folder, with a stand-in claude on PATH that only prints its version. Another version is newer on disk."""
+    INSTALLED, NEWER = "9.9.8", "9.9.9"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="engine search ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home, self.temp = os.path.join(self.tmp, "home"), os.path.join(self.tmp, "temp")
+        os.makedirs(self.temp)
+        # A launcher of the user's own, a script: what it starts is the engine, not the script's text.
+        name, text = (("claude.cmd", "@rem probeWord-launcher\r\n@echo %s (Claude Code)\r\n") if os.name == "nt" else
+                      ("claude", "#!/bin/sh\n# probeWord-launcher\necho '%s (Claude Code)'\n"))
+        self.launcher = write(self.tmp, "bin/" + name, text % self.INSTALLED)
+        os.chmod(self.launcher, 0o755)
+
+    def binary(self, version):
+        return write(self.home, ".local/share/claude/versions/" + version, "\0 probeWord-%s \0" % version)
+
+    def types(self, root, version, age):
+        """version's claude-code.d.ts, age seconds old, under the engine's own folder in the temp folder root."""
+        own = "claude" if os.name == "nt" else "claude-%d" % os.getuid()
+        path = write(root, "%s/bundled-skills/%s/0a1b/plugin-authoring/types/claude-code.d.ts" % (own, version),
+                     "// Written by Claude Code %s.\n" % version)
+        os.utime(path, (time.time() - age,) * 2)
+        return path
+
+    def engine(self, *args, **env):
+        base = {k: v for k, v in os.environ.items() if k.upper() not in ("CLAUDE_CODE_TMPDIR", "PATH")}
+        base.update(HOME=self.home, USERPROFILE=self.home, TMPDIR=self.temp, TMP=self.temp, TEMP=self.temp,
+                    PATH=os.path.dirname(self.launcher) + os.pathsep + os.environ["PATH"], **env)
+        p = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", os.path.join(LIVE_CHECK, "engine.ps1"), *args],
+                           env=base, capture_output=True, text=True, encoding="utf-8", timeout=120,
+                           creationflags=OWN_CONSOLE)
+        return p.returncode, p.stdout + p.stderr
+
+    def named(self, out, label):
+        """The path the output's line for label names."""
+        return re.search(r"(?m)^%s: +(.+?)\r?$" % label, out).group(1)
+
+    def test_it_searches_the_installed_versions_binary_not_the_newest_or_the_launcher(self):
+        installed, _ = self.binary(self.INSTALLED), self.binary(self.NEWER)
+        code, out = self.engine("-Pattern", "probeWord")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.samefile(self.named(out, "binary"), installed), out)
+        self.assertIn("probeWord-" + self.INSTALLED, out)
+        self.assertNotIn("probeWord-" + self.NEWER, out)
+        self.assertNotIn("probeWord-launcher", out)
+
+    def test_an_install_with_no_versions_folder_is_searched_at_its_command(self):
+        code, out = self.engine("-Pattern", "probeWord")  # Homebrew, apt and the like
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.samefile(self.named(out, "binary"), self.launcher), out)
+        self.assertIn("probeWord-launcher", out)
+
+    def test_it_prints_the_installed_versions_types_not_the_newest(self):
+        # The same root on every system: Claude Code's own variable for its temp folder.
+        root = os.path.join(self.tmp, "own temp")
+        installed, _ = self.types(root, self.INSTALLED, age=9000), self.types(root, self.NEWER, age=0)
+        code, out = self.engine("-Types", CLAUDE_CODE_TMPDIR=root)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.samefile(self.named(out, "types"), installed), out)
+        self.assertIn("// Written by Claude Code %s." % self.INSTALLED, out)
+        self.assertNotIn("// Written by Claude Code %s." % self.NEWER, out)
+
+    def test_another_versions_types_are_named_never_printed_as_the_installed_ones(self):
+        root = os.path.join(self.tmp, "own temp")
+        self.types(root, self.NEWER, age=0)
+        code, out = self.engine("-Types", CLAUDE_CODE_TMPDIR=root)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^types: +none for %s .*%s" % (re.escape(self.INSTALLED), re.escape(self.NEWER)))
+        self.assertNotIn("// Written by Claude Code", out)
+        # Only -Types needs them: a search of the binary goes on without.
+        self.assertEqual(self.engine("-Pattern", "probeWord", CLAUDE_CODE_TMPDIR=root)[0], 0)
+
+    def test_the_types_are_looked_for_in_each_systems_own_temp_folder(self):
+        # The env-vars docs, CLAUDE_CODE_TMPDIR: /tmp on macOS, whatever TMPDIR says, and os.tmpdir() elsewhere, with
+        # claude-<uid> added on Unix and claude on Windows.
+        if sys.platform == "darwin":
+            code, out = self.engine()
+            self.assertEqual(code, 0, out)
+            self.assertIn("/tmp/claude-%d/bundled-skills" % os.getuid(), self.named(out, "types"))
+            self.assertNotIn(self.temp, self.named(out, "types"))
+            return
+        installed = self.types(self.temp, self.INSTALLED, age=0)
+        code, out = self.engine()
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.samefile(self.named(out, "types"), installed), out)
 
 
 EMPTY_SCRATCH = os.path.join(LIVE_CHECK, "empty_scratch.py")
