@@ -4,6 +4,7 @@ part, and what it calls are the harness's fakes; the real thing is the job's to 
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -43,10 +44,29 @@ def away(command):
 def back(command):
     move(command, store, bin)
 """
+# Node and its npm have a folder of their own, which is on no terminal's PATH but those opened since they are there.
 WINGET = """
+import os
 command = {"GitHub.cli": "gh", "Microsoft.PowerShell": "pwsh", "astral-sh.ruff": "ruff",
-           "ImageMagick.ImageMagick": "magick"}[args[args.index("--id") + 1]]
-{"install": back, "uninstall": away}[args[0]](command)
+           "ImageMagick.ImageMagick": "magick", "OpenJS.NodeJS": "node"}[args[args.index("--id") + 1]]
+if command == "node":
+    nodejs = pathlib.Path(os.environ["ProgramFiles"], "nodejs")
+    nodejs.mkdir(exist_ok=True)
+    for name in ("node", "npm"):
+        move(name, store, nodejs)
+else:
+    {"install": back, "uninstall": away}[args[0]](command)
+"""
+# Windows PowerShell, which runs the uninstaller of the image's own Node or says what PATH a terminal opened now has.
+POWERSHELL = """
+import os
+nodejs = pathlib.Path(os.environ["ProgramFiles"], "nodejs")
+if "msiexec" in args[-1] and "'Node.js'" in args[-1]:
+    for name in ("node", "npm"):
+        move(name, nodejs, store)
+else:
+    npm = pathlib.Path(os.environ["APPDATA"], "npm")
+    print(os.pathsep.join([%r, *(str(folder) for folder in (nodejs, npm) if (nodejs / "node.cmd").exists())]))
 """
 BREW = "{'install': back, 'uninstall': away}[args[0]]({'powershell': 'pwsh'}.get(args[1], args[1]))"
 SUDO = """
@@ -130,10 +150,27 @@ class RunnerTest(RealInstallTest):
         self.pc.git("add", "--renormalize", ".")  # the commit's own end in LF, whatever this checkout has
         self.manager("winget", WINGET)
         self.manager("choco", "away('magick')")
-        self.new_terminal(self.pc.env["PATH"])
+        self.node()
         settings = self.pc.home / terminals.TERMINAL
         settings.unlink()
         self.pc.fake("wt", OPENED % (str(settings), terminals.TERMINAL_SETTINGS))
+
+    def node(self):
+        """The image's Node, which has npm put what it installs in a folder of the image's; svgo and Playwright, which need
+        the one or the other, are on no image."""
+        self.pc.answer("node", ["--version"], "print('v22.24.0')")
+        tools.missing(self.pc, "svgo")
+        shutil.rmtree(self.pc.home / "AppData/Local/designer-tools")
+        shutil.rmtree(self.pc.home / "AppData/Local/ms-playwright")
+        nodejs, prefix = self.pc.home / "Program Files/nodejs", self.pc.folder / "npm-prefix"
+        for made in (nodejs, prefix):
+            made.mkdir()
+        for name in ("node.cmd", "npm.cmd"):
+            (self.pc.bin / name).rename(nodejs / name)
+        always = os.pathsep.join([self.pc.env["PATH"], str(prefix)])
+        self.pc.answer("powershell", ["-NoProfile", "-NonInteractive", "-Command"],
+                       MOVES % (str(self.pc.bin), str(tools.store(self.pc))) + POWERSHELL % always)
+        self.pc.env.update(PATH=os.pathsep.join([always, str(nodejs)]), npm_config_prefix=str(prefix))
 
     def unix(self):
         self.pc.patch(SYSTEM % self.system)
@@ -161,11 +198,9 @@ class RunnerTest(RealInstallTest):
         self.pc.fake(name, MOVES % (str(self.pc.bin), str(tools.store(self.pc))) + body)
 
     def new_terminal(self, path, first="", profile=""):
-        """Have a terminal opened from now on get this PATH, and first before it once that profile names ~/.local/bin."""
-        if WINDOWS:
-            self.pc.answer("powershell", ["-NoProfile", "-NonInteractive", "-Command"], "print(%r)" % path)
-        else:
-            self.pc.fake("bash", SHELL % (path, first, str(profile)))
+        """On Linux and macOS, have a terminal opened from now on get this PATH, and first before it once that profile names
+        ~/.local/bin."""
+        self.pc.fake("bash", SHELL % (path, first, str(profile)))
 
     def job(self):
         """What the job says, and each fault it ends with."""
@@ -188,9 +223,17 @@ class SignedOutTest(RunnerTest):
                      r"Tried by the setup, and failed: none",
                      # On Ubuntu the person got it, by the command that was printed; on Windows the image has it.
                      "Tools there that the setup did not install: " + {
-                         "win32": r"(?!.*magick).*pastel.*rembg, Playwright", "darwin": "none"}.get(self.system, "gh, pwsh"),
+                         "win32": r"(?!.*(?:magick|node|svgo|Playwright)).*pastel.*rembg", "darwin": "none"}.get(
+                             self.system, "gh, pwsh"),
                      r"May fail: .*Repo commit identity: the name and email come from the account "):
             self.assertRegex(page, told)
+        if WINDOWS:
+            # Node, and what npm brings, each where a PC that never had Node gets it, not where the image's was or put it.
+            self.assertRegex(page, "Tools installed by the setup, with nobody signed in: Playwright, .*node, .*svgo")
+            for row in (r"Node: .*\\Program Files\\nodejs\\node", r"svgo: .*\\AppData\\Roaming\\npm\\svgo"):
+                self.assertRegex(said, r"(?i)\n  kept  %s\.cmd: a new terminal finds it\n" % row)
+                self.assertRegex(said, r"(?i)\n  ok    %s\.cmd\n" % row)
+            self.assertIn("\n$ node --version\n", said)
         # What the person had to do in between: run the printed command and add a line to their profile on Ubuntu, open
         # Windows Terminal on Windows.
         self.assertEqual("Wrong after the first install and right after the second: same experience: " in page,
@@ -206,6 +249,24 @@ class SignedOutTest(RunnerTest):
         for fault, named in zip(faults, ("same experience: Repo commit identity", "same experience: Wiki commit identity",
                                          "Wiki: the commit identity of this clone")):
             self.assertRegex(fault, "^%s no longer fails here.* MAY_FAIL of real_install.py$" % named)
+
+
+@unittest.skipUnless(WINDOWS, "the designer, whose tools need Node, is supported on Windows alone so far")
+class NodeTest(RunnerTest):
+    def test_what_needs_node_has_to_come_in_the_run_that_installs_it(self):
+        # Only npm's first call fails, svgo's, so the second install puts it right, which is enough for any other tool.
+        npm = self.pc.home / "Program Files/nodejs/npm.cmd"
+        works = npm.rename(tools.store(self.pc) / "npm-works.cmd")
+        npm.write_text('@if exist "%~dp0ran" ("' + str(works) + '" %*) else (echo. > "%~dp0ran" & exit 1)\n')
+        said, faults = self.job()
+        self.assertEqual(faults, ["First install: svgo is to come with Node in this run: not found"], said)
+
+    def test_an_image_whose_node_stays_shows_nothing_and_is_a_fault(self):
+        self.pc.answer("powershell", ["-NoProfile", "-NonInteractive", "-Command"], "print(%r)" % os.pathsep.join(
+            [self.pc.env["PATH"], str(self.pc.home / "AppData/Roaming/npm")]))
+        said, faults = self.job()
+        self.assertEqual([re.search(r"(\w+)\.cmd is still there", fault, re.IGNORECASE)[1] for fault in faults],
+                         ["node", "npm"], said)
 
 
 @unittest.skipIf(WINDOWS, "Windows' Python cannot pass for another system's")
