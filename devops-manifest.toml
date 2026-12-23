@@ -17,8 +17,8 @@ name = "claude-setup's lead agent"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "The main session `lead` starts in this repo, .claude/agents/claude-setup.md with .claude/claude-setup-settings.json, the one agent with the Agent tool and the one file holding the merge flow, the notes on running the roster and the agent guards, starting builder worktrees at its HEAD and turning off three skills on top of the template's."
-decided = "#74, #75, #273, #285, #317, #326, #487, #505"
+does = "The main session `lead` starts in this repo, .claude/agents/claude-setup.md with .claude/claude-setup-settings.json, the one agent with the Agent tool and the one file holding the merge flow (the wait for CI and the install after a merge included), the notes on running the roster and the agent guards, starting builder worktrees at its HEAD and turning off three skills on top of the template's."
+decided = "#74, #75, #273, #285, #317, #326, #487, #505, #512, #539"
 
 [feature.ci]
 name = "CI"
@@ -195,8 +195,8 @@ name = "The lead's merge flow"
 status = "shipped"
 spec = "#512"
 area = "skill-writer"
-does = "Each change goes from a builder's worktree through the spec's integration branch and the merger to one pull request, reviewed by the pre-merge review and squash-merged to main under the machine-wide lock, the main checkout staying clean on main."
-decided = "#75, #124, #129, #276, #361, #390, #432, #487, #499, #505"
+does = "Each change goes from a builder's worktree through the spec's integration branch and the merger to one pull request, reviewed by the pre-merge review, squash-merged to main under the machine-wide lock once every one of its checks has passed, and installed from main by the installer in charge of the PC, a failing or stuck check stopping the lead, who tells the owner, the one person who lifts it, and the main checkout staying clean on main."
+decided = "#75, #124, #129, #276, #361, #390, #432, #487, #499, #505, #512, #539"
 
 [feature.merge-gate]
 name = "Merge gate"

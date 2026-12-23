@@ -1396,6 +1396,21 @@ class LeadInClaudeMdTest(unittest.TestCase):
         for token in ("lead plugin", "gate"):
             self.assertIn(token, gate[0])
 
+    def test_the_flow_installs_after_the_merge_from_main_with_the_installer_in_charge(self):
+        # #539 (spec #512): which installer that is, its command and its one exception to installing from main have one
+        # home, CLAUDE.md's Install; the notice and the wiki lines around an install, lead-sessions.md (#377).
+        flow = lead_section("Flow")
+        rule = [line for line in flow.splitlines() if line.startswith("- After the merge")]
+        self.assertEqual(len(rule), 1, flow)
+        self.assertLess(flow.index("gh pr merge <PR url>"), flow.index(rule[0]))
+        for token in ("pull `main`", "installer in charge", "`## Install`", "`lead-sessions.md`", "`machine-checker`"):
+            self.assertIn(token, rule[0])
+        install = self.section("Install")
+        only = [line for line in install.splitlines() if line.startswith("- Only from main")]
+        self.assertEqual(len(only), 1, install)
+        for token in ("`pwsh -NoProfile -File install.ps1`", "`python install.py`", "`python3`", "`--any-checkout`"):
+            self.assertIn(token, only[0])
+
     def test_the_agents_section_keeps_the_lead_outside_the_roster(self):
         agents = self.section("Agents")
         rows = re.findall(r"^\| `([\w-]+)` \|", agents, re.MULTILINE)
