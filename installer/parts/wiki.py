@@ -31,10 +31,10 @@ class Repository(Option):
 
 
 def repository(url):
-    """The owner/name of a repository on GitHub, by any of its addresses, in one case; "" for anything else."""
+    """The owner/name of a repository on GitHub, by any of its addresses; "" for anything else."""
     found = re.fullmatch(r"(?:(?:https|ssh)://)?(?:[^@/]+@)?github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?", url,
                          re.IGNORECASE)
-    return found[1].lower() if found else ""
+    return found[1] if found else ""
 
 
 def beside_the_projects(run):
@@ -76,8 +76,8 @@ class Wiki(Part):
         elif state in (NO_CLONE, ANOTHER):
             repair = "move away what is in %s, or run %s" % (
                 run.show(folder), run.checkout.command("--wiki-folder", "ANOTHER-FOLDER"))
-        return [Row("agent-wiki", "a clean clone of %s in %s" % (url, run.show(folder)), "%s: %s" % (state, detail),
-                    status, repair),
+        actual = "%s: %s" % (state, " ".join(detail.split()))  # git says some things in several lines, and a row is one
+        return [Row("agent-wiki", "a clean clone of %s in %s" % (url, run.show(folder)), actual, status, repair),
                 identity.row("Repo commit identity", Path(run.checkout.root)),
                 identity.row("Wiki commit identity", folder)]
 
@@ -88,8 +88,16 @@ def look(url, folder):
         return MISSING, "nothing in %s" % folder
     if not (folder / ".git").exists():  # git itself would answer for a clone the folder is inside of
         return NO_CLONE, "%s is no git clone" % folder
+    try:
+        return compare(url, folder)
+    except commands.CommandFailed as failed:  # not one git can work in: damaged, or another person's
+        return NO_CLONE, str(failed)
+
+
+def compare(url, folder):
+    """How the clone in folder stands against the wiki on GitHub, as look() says it."""
     origin = repository(git(folder, "config", "--default", "", "--get", "remote.origin.url"))
-    if origin != repository(url):
+    if origin.lower() != repository(url).lower():
         return ANOTHER, "a clone of " + (origin or "nothing on GitHub")  # not the address, which may hold a password
     changes = git(folder, "status", "--porcelain")
     if changes:

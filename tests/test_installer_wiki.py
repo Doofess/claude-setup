@@ -108,10 +108,22 @@ class CloneTest(WikiTest):
     def test_a_wiki_that_cannot_be_reached_fails_and_names_the_sign_in(self):
         self.pc.install()
         share.github(self.pc).rename(self.pc.folder / "gone")
-        self.assertIn("gh auth login", self.assertLeftAlone("FAIL", "unreachable")["repair"])
+        row = self.assertLeftAlone("FAIL", "unreachable")
+        self.assertIn("gh auth login", row["repair"])
+        self.assertNotIn("\n", row["actual"])  # git says it in several lines, and a row is one
         for command in self.pc.bin.glob("gh*"):
             command.unlink()
         self.assertIn("gh not found on PATH", self.assertLeftAlone("FAIL", "unreachable")["actual"])
+
+    def test_a_clone_git_cannot_read_fails_its_own_rows_and_hides_no_other(self):
+        self.pc.install()
+        self.pc.put(".git/config", "[core\n", under=self.wiki)
+        row = self.assertLeftAlone("FAIL", "not a clone")
+        self.assertRegex(row["actual"], "config.*line 1")  # git's own words, on one line
+        row = self.pc.row("Wiki commit identity")
+        self.assertEqual(row["status"], "FAIL")
+        self.assertRegex(row["actual"], "^unreadable: .*line 1")
+        self.assertEqual(self.pc.row("Repo commit identity")["status"], "ok")
 
     def test_a_clone_cut_off_half_way_is_done_over_by_the_next_run(self):
         # A git that is ended while it writes the clone's files, for as long as there is a file named cut.
@@ -138,10 +150,10 @@ class QuestionTest(WikiTest):
         self.assertEqual((ran.code, ran.out), (1, ""), ran)
         self.assertRegex(ran.err, r"(?m)^  --wiki-url URL +Your notes wiki.*[^)]$")
         self.assertRegex(ran.err, r"(?m)^  --wiki-folder FOLDER +The folder.*[^)]$")
-        ran = self.pc.install(*projects, "--wiki-url", share.URL)
+        ran = self.pc.install(*projects, "--wiki-url", "https://github.com/Someone/My-Notes.git")
         self.assertEqual(ran.code, 1, ran)
         self.assertNotIn("--wiki-url URL", ran.err)
-        self.assertIn("(offer: %s)\n" % self.wiki, ran.err)
+        self.assertIn("(offer: %s)\n" % (self.pc.projects / "My-Notes"), ran.err)
         self.assertUnchanged(before)
 
     def test_what_a_person_types_is_where_the_wiki_goes_and_they_are_asked_once(self):
@@ -261,5 +273,6 @@ class SignInTest(WikiTest):
         self.assertEqual(ran.code, 1, ran)
         self.assertIn(["auth", "git-credential", "get"], self.pc.calls("gh"))
         self.assertEqual(self.pc.calls("askpass"), [])
+        self.assertIn("terminal prompts disabled", ran.out)  # git's own word that it would have asked at one
         self.assertFalse(self.wiki.exists())
         self.assertIn("gh auth login", self.pc.row("agent-wiki")["repair"])
