@@ -27,14 +27,18 @@ def new_terminal_path():
 
 
 def registry_path(key):
-    """The Path value under a registry key, as it is written there; empty where the user has none."""
-    said, error = reg_query(key, "/v", "Path")
-    found = re.search(r"^ +Path +REG_\w+ {4}(.*?)\r*$", said, re.MULTILINE | re.IGNORECASE)
-    if found:
-        return found[1]
-    if key == PATH_KEYS[0]:  # every Windows has this one: without it reg itself failed, and all would look missing
+    """The Path value under a registry key; empty where the user has none."""
+    return registry_value(key, "Path", every_windows_has_it=key == PATH_KEYS[0]) or ""
+
+
+def registry_value(key, name, every_windows_has_it=False):
+    """The value of that name under a registry key, as it is written there, or None: of one every_windows_has_it, that
+    would say that reg itself failed, so it raises."""
+    said, error = reg_query(key, "/v", name)
+    found = re.search(r"^ +%s +REG_\w+ {4}(.*?)\r*$" % re.escape(name), said, re.MULTILINE | re.IGNORECASE)
+    if not found and every_windows_has_it:
         raise commands.CommandFailed("reg query %s: %s" % (key, error))
-    return ""
+    return found and found[1]
 
 
 def reg_query(*args):
