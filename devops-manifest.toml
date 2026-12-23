@@ -87,7 +87,7 @@ name = "The installer"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "install.ps1, run from the main checkout on main, backs up and puts the global layer on the PC (the global rules, skills, saved workflows, plugin copies, Matt Pocock's plugin and ruff), clones or updates the agent wiki, records its folder and sets the clones' commit identities, while install.py, its successor for Windows, macOS and Linux, puts the global rules, skills, saved workflows, the settings template, the `lead` command with its plugin copy and Matt Pocock's plugin there, with better-tui, installed once and never updated, where the person chose it, and on Windows the designer without its tools, where chosen too, installs the missing ones of the GitHub CLI, PowerShell 7 and ruff (by winget or Homebrew, on Ubuntu and Debian ruff from its pinned release and the others by a printed command, as it never runs sudo), clones or updates the configured wiki, sets a commit identity missing in either clone and shares its clone's memory and the keybindings so far, stopping before it replaces a file of the person's."
+does = "install.ps1, run from the main checkout on main, backs up and puts the global layer on the PC (the global rules, skills, saved workflows, plugin copies, Matt Pocock's plugin and ruff), clones or updates the agent wiki, records its folder and sets the clones' commit identities, while install.py, its successor for Windows, macOS and Linux, puts the global rules, skills, saved workflows, the settings template, the `lead` command with its plugin copy and Matt Pocock's plugin there, with better-tui, installed once and never updated, where the person chose it, and on Windows the designer without its tools, where chosen too, installs the missing ones of the GitHub CLI, PowerShell 7 and ruff (by winget or Homebrew, on Ubuntu and Debian ruff from its pinned release and the others by a printed command, as it never runs sudo), sets up the terminals on Windows, clones or updates the configured wiki, sets a commit identity missing in either clone and shares its clone's memory and the keybindings so far, stopping before it replaces a file of the person's."
 decided = "commit c827446, #12, #17, #47, #62, #72, #75, #77, #80, #81, #82, #87, #89, #98, #105, #220, #285, #294, #317, #324, #370, #418, #425, #452, #470, #489, #512"
 
 [feature.installer-check]
@@ -165,8 +165,8 @@ name = "Windows shells setup"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "The installer makes PowerShell 7 Windows Terminal's default, sets Windows PowerShell's execution policy, adds a Git Bash profile and starts new shells in C:\\dev."
-decided = "commit fb0b5f0, #17, #47"
+does = "On Windows alone, both installers make PowerShell 7 Windows Terminal's default, set Windows PowerShell's execution policy unless group policy pins it, add a Git Bash profile and start new shells in the projects folder, C:\\dev for install.ps1 and the config's for install.py, which also makes PowerShell 7 the default terminal of a VS Code that is there already, and never installs one."
+decided = "commit fb0b5f0, #17, #47, #512"
 
 [feature.lead-machine-lock]
 name = "Machine-wide lock"
