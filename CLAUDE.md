@@ -36,7 +36,7 @@ Single-context: `GLOSSARY.md` at the root, and `docs/adr/`. See `docs/agents/dom
 
 Each ticket stays inside one builder's area, as the roster table under `## Agents` draws the areas, so one spawn builds it. Its title starts with that area ("Installer:", "Skills:", "Docs:"). Slice vertically within an area; a slice that crosses areas becomes one ticket per area, each green at its own seams on the integration branch, joined by "Blocked by" edges.
 - The slice's end-to-end check is an acceptance criterion of its last ticket, the one the others block, checked at that builder's seams.
-- A code ticket's own doc lines stay in that ticket, with its builder: in a public file (a README, the manual), only cuts and fact-only changes (`public-writing.md` in the `chief-of-staff` skill); new or reworded prose there goes to the lead as facts for its brief.
+- Public text falls under the global rules' `## Public writing`, so no slice takes it up; a code ticket's own doc lines stay in that ticket, with its builder.
 - So does its new test module's seam line, under that builder's own `## Standing seams`.
 - A file no builder owns goes where `NO_BUILDER` in `tests/test_roster.py` sends it, by the reason beside it.
 - Research is no ticket: the lead does it or has it done (a scout for a Claude Code, Windows, macOS or Linux fact, an Explore agent for the codebase, WebSearch or the `web-fetch` agent for the web), and files what lasts in the wiki.
@@ -70,10 +70,10 @@ The roster: 9 agents in `.claude/agents/`, each made for a job that recurs in th
 |---|---|---|
 | `installer-dev` | Opus, high | for a ticket on `install.ps1`, the new cross-platform installer (`install.py`, its modules in `installer/`), its setup guide (`SETUP.md`), CI (`.github/`), the template (`settings.json`), `terminal/`, `shell_matrix.py` or the lint config (`ruff.toml`) |
 | `skill-writer` | Opus, high | for a ticket on a skill or its script (`skills/`, `.claude/`), a plugin (`plugins/`: the lead plugin `plugins/lead/`, the designer plugin `plugins/designer/`), a hook script, a saved workflow (`workflows/`), the suite runner (`tests/run.py`, `tests/test_runner.py`), `global/CLAUDE.md` or this file (`CLAUDE.md`) |
-| `docs-writer` | Sonnet, medium | when the docs are the ticket (`README.md`, `docs/`: placing the writing Project's text, cuts, fact-only changes, a restructure, pictures, and writing `docs/agents/` and the ADRs); a code ticket's doc lines belong to its builder |
+| `docs-writer` | Sonnet, medium | when the agent docs are the ticket (`docs/agents/` and the ADRs in `docs/adr/`); a code ticket's doc lines belong to its builder |
 | `engine-scout` | Sonnet, medium | before a design leans on something Claude Code does, after an engine update, or when an agent lever misbehaves |
 | `platform-scout` | Sonnet, medium | before the installer leans on how Windows (Windows Terminal, PowerShell, Git Bash, VS Code, winget), macOS (Homebrew, its shells) or Linux (Ubuntu and Debian, apt) behaves, or when two PCs differ |
-| `live-checker` | Sonnet, medium | when a builder reports "needs a live check" (when and where: the lead's `## Flow`; its brief names the lead's session name, as its project folders are the lead's, in `C:\dev\livecheck-scratch\<lead name>`, one check needing them at a time, as `empty_scratch.py` empties all of it), and for docs pictures |
+| `live-checker` | Sonnet, medium | when a builder reports "needs a live check" (when and where: the lead's `## Flow`; its brief names the lead's session name, as its project folders are the lead's, in `C:\dev\livecheck-scratch\<lead name>`, one check needing them at a time, as `empty_scratch.py` empties all of it), and for a docs picture the user asked for, the brief quoting that message with its date |
 | `machine-checker` | Sonnet, medium | after every install, for a pending live check (the lead's `## Flow`), after a merge that touches the installer, or when shells or PCs differ; it repairs only when the brief says "repair" |
 | `test-runner` | Haiku, low | for a suite's result when no builder or merger is already running it |
 | `merger` | Sonnet, medium | each time a builder reports done and the live checks its worktree shows have passed (the lead's `## Flow`): it merges the branch into the integration branch, runs the suite and the plugin validates, and pushes only when told |
