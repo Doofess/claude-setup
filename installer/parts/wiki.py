@@ -174,7 +174,7 @@ def has(folder, tip):
 
 def github(*args, timeout=60):
     """What git says that talks to GitHub: signed in as the GitHub CLI is and in no other way, and never asking."""
-    gh = shutil.which("gh")
+    gh = commands.find("gh")
     if not gh:
         raise commands.CommandFailed("gh not found on PATH")
     # Why gh by its full path: git runs the helper in a shell of its own, which on Windows finds no .cmd by a bare name.

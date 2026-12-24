@@ -27,7 +27,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -74,7 +73,7 @@ def find_git_bash(path):
     env = os.environ.get("CLAUDE_CODE_GIT_BASH_PATH")
     if env and os.path.exists(env):
         return env
-    git = shutil.which("git", path=path)
+    git = programs.find("git", path)
     if git:
         d = Path(git).parent
         for root in (d, d.parent, d.parent.parent):
@@ -85,7 +84,7 @@ def find_git_bash(path):
 
 
 def _pwsh(path):
-    found = shutil.which("pwsh", path=path)
+    found = programs.find("pwsh", path)
     if found:
         return found
     cand = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "PowerShell" / "7" / "pwsh.exe"
@@ -101,8 +100,8 @@ def windows_shells():
     env["PATH"] = os.pathsep.join(installer_shells.new_terminal_path())
     # This process's own PATH too: a shell found nowhere is passed over, so it is looked for wherever it may be.
     path = os.pathsep.join([env["PATH"], os.environ.get("PATH", "")])
-    ps, pwsh, bash = shutil.which("powershell.exe", path=path), _pwsh(path), find_git_bash(path)
-    cmd = os.environ.get("COMSPEC") or shutil.which("cmd.exe", path=path)
+    ps, pwsh, bash = programs.find("powershell.exe", path), _pwsh(path), find_git_bash(path)
+    cmd = os.environ.get("COMSPEC") or programs.find("cmd.exe", path)
     return {
         "powershell": (ps and [ps, "-NoLogo", "-Command"], env),
         "pwsh": (pwsh and [pwsh, "-NoLogo", "-Command"], env),
@@ -147,7 +146,7 @@ def posix_shells():
     system = system_env()
     login = login_env(system)
     own = system["SHELL"]
-    pwsh = shutil.which("pwsh", path=os.pathsep.join([login["PATH"], os.environ.get("PATH", "")]))  # as in windows_shells()
+    pwsh = programs.find("pwsh", os.pathsep.join([login["PATH"], os.environ.get("PATH", "")]))  # as in windows_shells()
     return {
         Path(own).name: ([own, "-l", "-i", "-c"], system) if MACOS else ([own, "-i", "-c"], login),
         "pwsh": (pwsh and [pwsh, "-NoLogo", "-Command"], login),

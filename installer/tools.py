@@ -5,7 +5,6 @@ import hashlib
 import io
 import os
 import platform
-import shutil
 import sys
 import tarfile
 import zipfile
@@ -74,7 +73,7 @@ class Npm:
         return "npm install -g %s ended with exit code %d" % (self.package, done.returncode)
 
     def repair(self, run, missing):
-        if not shutil.which("node"):
+        if not commands.find("node"):
             return NODE.route.repair(run, missing)
         # The Node there is the person's, whatever it lacks, and one more beside it could hide it.
         return with_manager(run, "npm", "npm, which Node's own installer (https://nodejs.org) has, and open a new terminal")
@@ -95,7 +94,8 @@ class Homebrew:
         return "brew install %s ended with exit code %d" % (self.formula, done.returncode)
 
     def repair(self, run, missing):
-        return with_manager(run, "brew", "Homebrew (https://brew.sh)")
+        # Both ways, as from here a Homebrew this terminal is too old to find looks like none.
+        return with_manager(run, "brew", "Homebrew (https://brew.sh), or open a new terminal if it is installed")
 
 
 class Apt:
@@ -191,7 +191,7 @@ def download(url):
 def with_manager(run, manager, its_name):
     """A missing tool's repair, given its package manager: the next run, which is every row's own, once the PC has the
     manager."""
-    return "" if shutil.which(manager) else "install %s, then run %s" % (its_name, run.checkout.command())
+    return "" if commands.find(manager) else "install %s, then run %s" % (its_name, run.checkout.command())
 
 
 def linux():
@@ -235,7 +235,7 @@ class Tool(NamedTuple):
 
     def at(self, path):
         """Its file on that PATH, or None."""
-        found = shutil.which(self.command, path=path)
+        found = commands.find(self.command, path)
         return found if found and (not self.version or starts(found, self.version)) else None
 
 
@@ -267,7 +267,7 @@ def find(run, tool):
         found = tool.at(str(folder))
         if found:
             # What this run does next finds it by name, as a new terminal will.
-            if sys.platform == "win32" and not shutil.which(tool.command):
+            if sys.platform == "win32" and not commands.find(tool.command):
                 os.environ["PATH"] += os.pathsep + str(folder)
             return found, False
     return None, False

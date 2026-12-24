@@ -11,9 +11,8 @@ shape of what the template holds, so no list of keys stands beside the merge:
 import json
 import os
 import re
-import shutil
 
-from .. import commands, jsonfile, on_path, report
+from .. import commands, jsonfile, launch, on_path, report
 from ..part import Part
 from ..report import FAIL, KEPT, OK, Row
 
@@ -117,7 +116,7 @@ def version_row(run):
     if not kept.exists():
         return Row(name, expected, "%s, not from the native installer: no %s" % (have, run.show(kept)), FAIL, own)
     actual, status, repair = have + ", native", OK, ""
-    if not shutil.which("claude"):
+    if not launch.on_path("claude"):
         # This run does without, but the person types claude in a terminal, and right after its installer none finds it.
         said, status, repair = on_path.unfound(run)
         actual += "; " + said

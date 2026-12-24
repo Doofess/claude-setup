@@ -244,17 +244,18 @@ class PC:
         self.git("commit", "-q", "-m", "x", at=at)
 
     # ---- The installer ----
-    def python(self, *args, env=None, typed=None):
+    def python(self, *args, env=None, typed=None, at=None):
         stdin = {"stdin": subprocess.DEVNULL} if typed is None else {"input": "".join(line + "\n" for line in typed)}
-        done = subprocess.run([sys.executable, *map(str, args)], env={**self.env, **(env or {})}, cwd=self.folder,
+        done = subprocess.run([sys.executable, *map(str, args)], env={**self.env, **(env or {})}, cwd=at or self.folder,
                               capture_output=True, text=True, encoding="utf-8", timeout=120, **stdin)
         return Ran(done.returncode, done.stdout, done.stderr)
 
-    def install(self, *args, clone=None, env=None, typed=None):
-        """The installer, run to its end: with no terminal, or with a person at one who types these lines."""
+    def install(self, *args, clone=None, env=None, typed=None, at=None):
+        """The installer, run to its end: with no terminal, or with a person at one who types these lines. at is the
+        folder it is started in."""
         if typed is not None:
             env = {**(env or {}), **self._terminal(typed, args)}
-        return self.python((clone or self.clone) / "install.py", *args, env=env, typed=typed)
+        return self.python((clone or self.clone) / "install.py", *args, env=env, typed=typed, at=at)
 
     def start(self, *args, typed=None):
         """The installer started and not waited for; its stdout and stderr are pipes. typed is as install() has it."""

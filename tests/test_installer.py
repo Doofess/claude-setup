@@ -206,6 +206,32 @@ class EveryPartTest(InstallerTest):
                 self.assertEqual(self.pc.lock.exists(), state == "an installed one")  # the install's own
             self.pc.install()
 
+    def test_no_program_is_taken_from_the_folder_it_is_started_in(self):
+        # Windows looks there before PATH, unless this variable is set, as Claude Code sets it in its own shells.
+        self.assertNotIn("NODEFAULTCURRENTDIRECTORYINEXEPATH", map(str.upper, self.pc.env))
+        project, started = self.pc.folder / "project", self.pc.folder / "started"
+        on_pc = {file.stem for file in self.pc.bin.iterdir()}
+        for name in on_pc | {"git", "python", "python3", "winget", "brew", "code", "code-insiders"}:
+            if WINDOWS:
+                self.pc.put(name + ".cmd", '@echo %s>>"%s"\r\n@exit /b 3\r\n' % (name, started), under=project)
+            else:
+                self.pc.put(name, '#!/bin/sh\necho %s >>"%s"\nexit 3\n' % (name, started), under=project).chmod(0o755)
+
+        def assertSameRows():
+            said = [json.loads(self.pc.install("--check", "--json", at=at).out) for at in (self.pc.folder, project)]
+            self.assertEqual(said[1], said[0])
+
+        ran = self.pc.install(at=project)
+        self.assertFalse(started.exists(), started.exists() and started.read_text())
+        self.assertEqual(ran.code, 0, ran)
+        assertSameRows()
+        for name in on_pc - {"git", "python3"}:  # a PC that lacks them, where only the project's are left to find
+            (self.pc.bin / (name + (".cmd" if WINDOWS else ""))).unlink()
+        if WINDOWS:  # elsewhere the hooks' own shell, which the rows ask too, takes an entry like these at its word
+            self.pc.env["PATH"] += os.pathsep * 2 + "."
+        assertSameRows()
+        self.assertFalse(started.exists(), started.exists() and started.read_text())
+
 
 class ConfigTest(InstallerTest):
     """The per-PC config, ~/.claude/claude-setup.json, with the one choice every PC makes: the projects folder. It runs
@@ -767,7 +793,9 @@ class StartTest(OwnPartsTest):
                 self.assertIn("no git clone", self.refused(*args, clone=clone))
 
     def test_no_git_is_refused(self):
-        self.assertIn("git not found on PATH", self.refused(env={"PATH": str(self.pc.tmp)}))
+        # It may be there, and only this terminal older than it.
+        self.assertIn("git not found on PATH: install git, or open a new terminal if it is installed, then run this again",
+                      self.refused(env={"PATH": str(self.pc.tmp)}))
 
     def test_any_checkout_installs_the_checked_out_commits_files(self):
         tree = self.worktree()
@@ -1074,6 +1102,16 @@ PART = Calls()
     def test_a_program_runs_in_the_folder_it_is_given(self):
         ran = self.ran("output('tool', cwd=run.claude)", "import os\nprint(os.getcwd())")
         self.assertIn("    then %s\n" % (self.pc.home / ".claude"), ran.out, ran)
+
+    @unittest.skipUnless(WINDOWS, "only cmd looks in the current folder before PATH")
+    def test_a_batch_file_takes_no_program_from_the_folder_the_run_is_started_in(self):
+        self.pc.put("installer/parts/calls.py", self.CALLS % "output('tool')", under=self.pc.clone)
+        self.pc.put("tool.cmd", "@helper\r\n", under=self.pc.bin)  # as npm's own commands call node
+        project = self.pc.folder / "project"
+        for folder, says in ((self.pc.bin, "PATH"), (project, "the project")):
+            self.pc.put("helper.cmd", "@echo the helper of %s\r\n" % says, under=folder)
+        ran = self.pc.install(at=project)
+        self.assertIn("    then the helper of PATH\n", ran.out, ran)
 
     def test_a_program_past_its_time_is_ended_and_fails_its_step(self):
         # The tool waits on a program of its own, as npm's command does: ending the tool alone would leave that running.

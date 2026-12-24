@@ -2,9 +2,9 @@
 outside the home, but for a vendor's release, which tools.py downloads itself."""
 import contextlib
 import os
-import shutil
 import subprocess
-from pathlib import Path
+
+from . import launch
 
 
 class CommandFailed(Exception):
@@ -12,15 +12,10 @@ class CommandFailed(Exception):
 
 
 def find(name, path=None):
-    """The file run() starts for the program, or None: the first on PATH, or on the path given. claude is then looked for
-    in ~/.local/bin, where its native installer puts it on Windows, macOS and Linux alike: on a new PC no terminal looks
-    there yet, and what needs claude would wait for a second run (#524). Why the folder is not put on this run's PATH
-    instead: off Windows that PATH says what the person's terminal finds, so the step and the rows of on_path.py would
-    take it for done."""
-    found = shutil.which(name, path=path)
-    if not found and name == "claude":
-        found = shutil.which(name, path=str(Path.home() / ".local/bin"))
-    return found
+    """The file run() starts for the program, or None: the first on PATH, or on the path given, and claude in its own
+    folder too. Why that folder is not put on this run's PATH instead: off Windows that PATH says what the person's
+    terminal finds, so the step and the rows of on_path.py would take it for done."""
+    return launch.find_claude(path) if name == "claude" else launch.on_path(name, path)
 
 
 def run(name, *args, env=None, cwd=None, timeout=None, live=False, console=False):
@@ -34,7 +29,10 @@ def run(name, *args, env=None, cwd=None, timeout=None, live=False, console=False
              part's install() alone, as in rows() they would land in the middle of --json
     console  on Windows it gets a hidden console of its own, whose code page it may set: the terminal's stays
     """
-    env = {**os.environ, **(env or {})}
+    # Why the variable: a .cmd, npm's say, calls others by their bare names, and without it cmd takes one of the current
+    # folder, a project's own, before PATH's. In capitals, as os.environ has every name there, so none is in env twice.
+    alone = {"NoDefaultCurrentDirectoryInExePath".upper(): "1"} if os.name == "nt" else {}
+    env = {**os.environ, **alone, **(env or {})}
     found = find(name, env.get("PATH"))
     if not found:
         raise CommandFailed("%s not found on PATH" % name)
