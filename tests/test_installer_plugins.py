@@ -216,10 +216,45 @@ class BetterTuiTest(PluginTest):
             "actual": "installed and on at user scope, asks for Claude Code 2.1.353 or later, this is 2.1.352",
             "repair": "run claude update, then restart Claude Code"})
 
-    def test_one_the_person_turned_off_asks_for_it_too(self):
+    def test_one_the_person_turned_off_stays_theirs_and_says_what_it_asks_for(self):
         row = self.asks_for(">=2.1.353", "2.1.352", on=False)  # the list says nothing of it then (2.1.358)
         self.assertEqual((row["actual"], row["status"]), (
-            "installed and off at user scope, asks for Claude Code 2.1.353 or later, this is 2.1.352", "FAIL"))
+            "installed and off at user scope, asks for Claude Code 2.1.353 or later, this is 2.1.352", "kept"))
+
+    def refused(self, have, why, source="./plugin"):
+        """The PC knows its marketplace, whose copy on disk is as Claude Code clones it, and an install of it fails."""
+        market = self.pc.put("market/.claude-plugin/marketplace.json", json.dumps(
+            {"name": "rotemgrinhut", "plugins": [{"name": "better-tui", "source": source}]})).parent.parent
+        self.pc.put("market/plugin/.claude-plugin/plugin.json", json.dumps({"engines": {"claude-code": ">=2.1.353"}}))
+        self.pc.answer("claude", ["plugin", "marketplace", "list"], "print(%r)" % json.dumps(
+            [{"name": "rotemgrinhut", "source": "github", "repo": "Doofess/better-tui", "installLocation": str(market)}]))
+        self.pc.answer("claude", ["plugin", "install", BETTER_TUI], "sys.exit(%r)" % why)
+        self.pc.answer("claude", ["--version"], "print('%s (Claude Code)')" % have)
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        return ran, self.pc.row(self.ROW)
+
+    def test_a_new_install_on_a_claude_code_too_old_for_it_says_to_update_that(self):
+        # Word for word what 2.1.356 to 2.1.358 say, but for the versions.
+        why = ('Failed to install plugin "better-tui@rotemgrinhut": "better-tui" was not installed: it needs Claude Code '
+               ">=2.1.353, this is 2.1.352. Run `claude update`.")
+        ran, row = self.refused("2.1.352", why)
+        update = "run claude update, then restart Claude Code"
+        old = "asks for Claude Code 2.1.353 or later, this is 2.1.352"
+        self.assertIn("  - better-tui: %s: %s (claude plugin install %s --scope user: %s)\n" % (
+            old, update, BETTER_TUI, why), ran.out)
+        self.assertIn("\nTo repair better-tui: %s\n" % update, ran.out)
+        self.assertEqual((row["actual"], row["status"], row["repair"]), (
+            "not installed at user scope, " + old, "FAIL", update))
+
+    def test_a_new_install_that_fails_otherwise_says_only_why_and_to_run_the_installer(self):
+        # The second: a marketplace that has it from a repository of its own has no copy to read what it asks for from.
+        for have, source in (("2.1.353", "./plugin"), ("2.1.352", {"source": "github", "repo": "Doofess/better-tui"})):
+            with self.subTest(have=have, source=source):
+                ran, row = self.refused(have, "offline", source)
+                self.assertIn("  - better-tui: claude plugin install %s --scope user: offline\n" % BETTER_TUI, ran.out)
+                self.assertEqual((row["actual"], row["status"]), ("not installed at user scope", "FAIL"))
+                self.assertIn("install.py", row["repair"])
 
     def test_a_claude_code_as_new_as_it_asks_for_passes(self):
         for wanted, have in ((">=2.1.353", "2.1.353"), (">=2.1.353", "2.1.1000"), (">=2.1.353", "2.2.0"),
