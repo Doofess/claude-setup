@@ -1,7 +1,7 @@
 """SETUP.md, the guide an agent sets a PC up by (#540, spec #512), held against the installer itself: what it names is what
-install.py says and does on the scratch PC, tests/installer_harness.py's, with every part. And the pages a person reads,
-README.md, docs/manual.md and terminal/README.md (#542): their links lead somewhere, and the commands they copy are of
-options, flags, files and skills that are there."""
+install.py says and does on the scratch PC, tests/installer_harness.py's, with every part; its links lead somewhere, and
+the commands it gives to copy are of options, flags, files and skills that are there (#542). No test here reads a page of
+the owner's, README.md, docs/manual.md or terminal/README.md (#551)."""
 import os
 import re
 import subprocess
@@ -16,7 +16,6 @@ from installer_harness import EVERY_PART, ROOT, InstallerTest
 OTHERS = ("brew", "claude", "curl", "gh", "git", "irm", "node", "python --version", "python3 --version", "sudo", "winget")
 # A whole one: `--no-` alone, which the guide says of those that start so, is none.
 OPTION = r"(?<![\w-])--[a-z]+(?:-[a-z]+)*(?![\w-])"
-DOCS = ("README.md", "docs/manual.md", "terminal/README.md", "SETUP.md")
 FENCE = r"(?ms)^ *```[^\n]*\n(.*?)^ *``` *$"
 PLUGINS = {"setup": ".claude/plugin", "designer": "plugins/designer", "lead": "plugins/lead"}
 
@@ -129,7 +128,7 @@ class SetupGuideTest(InstallerTest):
         self.assertIn("plugin", {args[0] for args in self.pc.calls("claude")})
 
 
-class PublicDocsTest(unittest.TestCase):
+class LinksAndCommandsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         said = subprocess.run([sys.executable, str(ROOT / "install.py"), "--help"], capture_output=True, text=True,
@@ -141,25 +140,21 @@ class PublicDocsTest(unittest.TestCase):
                                    check=True).stdout.split()
 
     def test_each_link_leads_to_a_file_and_a_heading_that_are_there(self):
-        for doc in DOCS:
-            with self.subTest(doc=doc):
-                self.assertEqual(broken_links(doc, read(doc)), [])
+        self.assertEqual(broken_links("SETUP.md", guide()), [])
 
     def test_each_copied_command_names_what_is_there(self):
         self.assertLessEqual({"--check", "--project"}, self.options)
         self.assertLessEqual({"Check", "Project"}, self.flags)
-        for doc in DOCS:
-            with self.subTest(doc=doc):
-                self.assertEqual(broken_commands(read(doc), self.options, self.flags, self.files), [])
+        self.assertEqual(broken_commands(guide(), self.options, self.flags, self.files), [])
 
     def test_a_link_or_a_command_that_leads_nowhere_is_named(self):
-        # Why on text of its own: a check that finds nothing in the real pages could be one that looks at nothing.
-        page = ("# Here\n[a](gone.md) [b](#gone) [c](docs/manual.md#gone) [d](#here) [e](README.md)\n"
+        # Why on text of its own: a check that finds nothing in the real guide could be one that looks at nothing.
+        page = ("# Here\n[a](gone.md) [b](#gone) [c](docs/agents/domain.md#gone) [d](#here) [e](GLOSSARY.md)\n"
                 "`install.py --gone` `-Gone` `pwsh -File .\\install.ps1 -Nothing` `python tests/gone.py`\n"
                 "`python -m unittest tests.test_setup_guide.Gone` `/setup:gone`\n"
                 "```\n# a comment\npython install.py --lost\n```\n[f](#a-comment)\n")
-        self.assertEqual(broken_links("README.md", page),
-                         ["gone.md", "#gone", "docs/manual.md#gone", "#a-comment"])
+        self.assertEqual(broken_links("SETUP.md", page),
+                         ["gone.md", "#gone", "docs/agents/domain.md#gone", "#a-comment"])
         self.assertEqual(sorted(broken_commands(page, self.options, self.flags, self.files)),
                          sorted(["--lost", "--gone", "-Gone", "-Nothing", "tests/gone.py",
                                  "tests.test_setup_guide Gone", "/setup:gone"]))
