@@ -364,10 +364,26 @@ class RosterTest(unittest.TestCase):
         self.assertIn("A public page", step)
         rule = step[step.index("A public page"):]
         for token in ("README", "manual", "outside the repo", "the user's alone", "last placed", "whole",
-                      "`git checkout --ours -- <path>`", "`git checkout --theirs -- <path>`", "`git merge --abort`",
-                      'only "conflict in <path>"'):
+                      "`git merge --abort`", 'only "conflict in <path>"'):
             self.assertIn(token, rule)
         self.assertIn("public page", section(body, "Report"))
+        # Decision 46: a clean merge of two versions is a page the user never wrote, so the merger looks for one before
+        # it merges and holds the commit back. Why not --ours and --theirs: they take a side of a conflicted path only,
+        # and after a clean merge leave the mixed page as it is.
+        for token in ("`git diff --name-only HEAD...<builder branch>`", "`git diff --name-only <builder branch>...HEAD`",
+                      "`--no-commit`", "conflict or not", "`git checkout HEAD -- <path>`",
+                      "`git checkout MERGE_HEAD -- <path>`", "`git commit --no-edit`"):
+            self.assertIn(token, rule)
+        self.assertNotRegex(rule, r"--(?:ours|theirs)\b")
+
+    def test_the_lead_asks_the_user_which_version_of_a_public_page_stands_and_says_nothing_else_of_it(self):
+        # #549, decision 47 of #548: the merger's abort reaches the user as one question, and the answer goes back.
+        rule = lines_with_text(lead_section("Flow"), '"conflict in <path>"')
+        self.assertEqual(len(rule), 1)
+        for token in ("merger", "tell the user only", "which side's version stands", "quoted with its date"):
+            self.assertIn(token, rule[0])
+        body = self.agents["merger"][1]
+        self.assertIn("quoted in your brief", body[body.index("A public page"):body.index("3. **Green.**")])
 
     def test_the_live_checker_takes_a_docs_picture_only_on_the_users_own_ask(self):
         # #549, decisions 2, 13 and 21 of #548: a picture a public page embeds is part of the page. It loads no rules
