@@ -177,7 +177,11 @@ class Run:
             shutil.copy2(path, copy)
 
     def _put(self, path, data):
-        """Write path whole or not at all: a new file beside it takes its place in one step."""
+        """Write path whole or not at all: a new file beside it takes its place in one step. A link stays one, and the
+        file it leads to is written, made where it is missing."""
+        if path.is_symlink():
+            # Why: the new file would take the link's place, and the person's own, in a dotfiles repository say, stay old.
+            path = path.resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         beside = path.with_name(path.name + ".claude-setup-new")
         try:

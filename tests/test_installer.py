@@ -1185,13 +1185,40 @@ class RepairTest(OwnPartsTest):
         self.pc.install("--replace-existing")
         self.assertEqual((self.pc.home / ".claude/CLAUDE.md").stat().st_mode & 0o777, 0o600)
 
-    @unittest.skipIf(WINDOWS, "a link needs a right a person may lack on Windows")
-    def test_a_link_to_the_persons_own_file_is_replaced_and_the_file_stays(self):
+    def test_a_link_stays_one_and_the_file_it_leads_to_is_written(self):
         dotfiles = self.pc.put("dotfiles/CLAUDE.md", "mine\n")
-        (self.pc.home / ".claude/CLAUDE.md").symlink_to(dotfiles)
+        link = self.link(".claude/CLAUDE.md", dotfiles)
         self.assertEqual(self.pc.install().code, 1)
-        self.assertEqual(self.pc.install("--replace-existing").code, 0)
         self.assertEqual(dotfiles.read_text(), "mine\n")
+        ran = self.pc.install("--replace-existing")
+        self.assertEqual(ran.code, 0, ran)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(dotfiles.read_bytes(), (self.pc.clone / "global/CLAUDE.md").read_bytes())
+        [backup] = (self.pc.home / ".claude/backups").glob("*/.claude/CLAUDE.md")
+        self.assertEqual(backup.read_text(), "mine\n")
+        self.assertEqual(list(dotfiles.parent.iterdir()), [dotfiles])
+
+    def test_a_link_to_a_file_that_is_missing_gets_that_file(self):
+        missing = self.pc.home / "dotfiles/claude/CLAUDE.md"
+        link = self.link(".claude/CLAUDE.md", missing)
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 0, ran)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(missing.read_bytes(), (self.pc.clone / "global/CLAUDE.md").read_bytes())
+        before = self.pc.snapshot()
+        self.assertEqual(self.pc.install().code, 0)
+        self.assertUnchanged(before)
+
+    def test_the_setups_own_two_files_may_be_links_too(self):
+        state = self.pc.put("dotfiles/state.json", "{}")
+        config = self.pc.config.rename(state.with_name("config.json"))
+        links = [self.link(".claude/claude-setup-state.json", state), self.link(".claude/claude-setup.json", config)]
+        other = self.pc.projects / "other"
+        ran = self.pc.install("--projects-folder", str(other))
+        self.assertEqual(ran.code, 0, ran)
+        self.assertEqual([link.is_symlink() for link in links], [True, True])
+        self.assertEqual(json.loads(config.read_text("utf-8"))["projectsFolder"], str(other))
+        self.assertEqual(json.loads(state.read_text("utf-8"))["repo"], str(self.pc.clone))
 
     def test_an_interrupted_run_is_finished_by_the_next(self):
         # The run ends as a power cut would end it, once it has put a few files in place. By the next run the setup has

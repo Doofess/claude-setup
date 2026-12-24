@@ -37,12 +37,7 @@ def read(path):
 
 
 def write(run, path, document):
-    save(run, path, document.text.encode("utf-8", "surrogateescape"))
-
-
-def save(run, path, data):
-    # Why resolve: a file that is a link, into a dotfiles repository say, stays one.
-    run.write(path.resolve() if path.is_symlink() else path, data)
+    run.write(path, document.text.encode("utf-8", "surrogateescape"))
 
 
 def under(variable, *path):
@@ -292,7 +287,7 @@ class Terminals(Part):
                 report.line("made " + run.show(folder))
         for path in shell_profiles():
             with run.step(self, run.show(path)):
-                save(run, path, with_block(path, run.choices["projectsFolder"])[1])
+                run.write(path, with_block(path, run.choices["projectsFolder"])[1])
         with run.step(self, "Windows PowerShell policy"):
             set_policy()
         seven = shutil.which("pwsh")
