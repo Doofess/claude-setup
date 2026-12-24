@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import installer_gh
 import installer_vendor
 from installer_harness import EVERY_PART, ROOT, WINDOWS, InstallerTest, Ran
-from installer_parts import terminals, tools
+from installer_parts import settings, terminals, tools
 
 SCRIPT = ".github/real_install.py"
 RUNNER = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}
@@ -65,8 +65,9 @@ if "msiexec" in args[-1] and "'Node.js'" in args[-1]:
     for name in ("node", "npm"):
         move(name, nodejs, store)
 else:
-    npm = pathlib.Path(os.environ["APPDATA"], "npm")
-    print(os.pathsep.join([%r, *(str(folder) for folder in (nodejs, npm) if (nodejs / "node.cmd").exists())]))
+    npm, users = pathlib.Path(os.environ["APPDATA"], "npm"), pathlib.Path(%r)
+    print(os.pathsep.join([%r, *(str(folder) for folder in (nodejs, npm) if (nodejs / "node.cmd").exists()),
+                           *([users.read_text("utf-8")] if users.exists() else [])]))
 """
 BREW = "{'install': back, 'uninstall': away}[args[0]]({'powershell': 'pwsh'}.get(args[1], args[1]))"
 SUDO = """
@@ -138,6 +139,7 @@ class RunnerTest(RealInstallTest):
         self.pc.answer("gh", ["api", "user"], SIGNED_OUT)
         tools.missing(self.pc, "ruff")  # no image has it
         self.windows() if WINDOWS else self.unix()
+        self.pc.off_path("claude")
         self.pc.commit()
         self.page = self.pc.folder / "summary.md"
         self.pc.env.update(RUNNER, GITHUB_REPOSITORY="someone/notes", GITHUB_SHA=self.pc.git("rev-parse", "HEAD"),
@@ -151,9 +153,9 @@ class RunnerTest(RealInstallTest):
         self.manager("winget", WINGET)
         self.manager("choco", "away('magick')")
         self.node()
-        settings = self.pc.home / terminals.TERMINAL
-        settings.unlink()
-        self.pc.fake("wt", OPENED % (str(settings), terminals.TERMINAL_SETTINGS))
+        written = self.pc.home / terminals.TERMINAL
+        written.unlink()
+        self.pc.fake("wt", OPENED % (str(written), terminals.TERMINAL_SETTINGS))
 
     def node(self):
         """The image's Node, which has npm put what it installs in a folder of the image's; svgo and Playwright, which need
@@ -169,7 +171,8 @@ class RunnerTest(RealInstallTest):
             (self.pc.bin / name).rename(nodejs / name)
         always = os.pathsep.join([self.pc.env["PATH"], str(prefix)])
         self.pc.answer("powershell", ["-NoProfile", "-NonInteractive", "-Command"],
-                       MOVES % (str(self.pc.bin), str(tools.store(self.pc))) + POWERSHELL % always)
+                       MOVES % (str(self.pc.bin), str(tools.store(self.pc))) + POWERSHELL % (
+                           str(self.pc.folder / "user-path"), always))  # the file is of tests/installer_parts/lead.py
         self.pc.env.update(PATH=os.pathsep.join([always, str(nodejs)]), npm_config_prefix=str(prefix))
 
     def unix(self):
@@ -235,6 +238,11 @@ class SignedOutTest(RunnerTest):
                 self.assertRegex(said, r"(?i)\n  kept  %s\.cmd: a new terminal finds it\n" % row)
                 self.assertRegex(said, r"(?i)\n  ok    %s\.cmd\n" % row)
             self.assertIn("\n$ node --version\n", said)
+        # The first install found claude where its own installer put it, though no terminal did, and later ones do.
+        self.assertRegex(said, r"\n  %s  Claude Code version: 2\.1\.357, native; %s\n(?s:.*)"
+                         r"\n  ok    Claude Code version: 2\.1\.357, native\n" % (
+                             ("FAIL", "~/.local/bin is not on PATH") if self.system == "linux" else
+                             ("kept", "found in a new terminal")))
         # What the person had to do in between: run the printed command and add a line to their profile on Ubuntu, open
         # Windows Terminal on Windows.
         self.assertEqual("Wrong after the first install and right after the second: same experience: " in page,
@@ -252,6 +260,27 @@ class SignedOutTest(RunnerTest):
             self.assertRegex(fault, "^%s no longer fails here.* MAY_FAIL of real_install.py$" % named)
 
 
+class ClaudeOffPathTest(RunnerTest):
+    """V2, the owner's decision on #524: one install does all that needs claude, which no terminal of a new PC finds yet."""
+
+    def test_a_claude_that_the_terminal_finds_shows_nothing_and_is_a_fault(self):
+        self.pc.answer("claude", ["--version"], "print('%s (Claude Code)')" % settings.CLAUDE)  # which puts it on PATH
+        said, faults = self.job()
+        self.assertEqual(len(faults), 1, said)
+        self.assertRegex(faults[0], r"\bclaude\S* is on the terminal's PATH before the first install")
+
+    def test_an_installer_that_needs_a_second_run_for_want_of_claude_is_a_fault(self):
+        # It looks on PATH alone, as before V2; the second install, in a new terminal, puts all of it right.
+        module = self.pc.clone / "installer/commands.py"
+        self.pc.put("installer/commands.py", module.read_text("utf-8") + "\n\ndef find(name, path=None):\n"
+                    "    return shutil.which(name, path=path)\n", under=self.pc.clone)
+        said, faults = self.job()
+        self.assertEqual([fault.split(" is to come")[0] for fault in faults if fault.startswith("First install: ")], [
+            "First install: " + row for row in ("Claude Code version", "Matt Pocock plugin", "better-tui", *(
+                ("logo-design plugin", "frontend-design plugin") if WINDOWS else ()))], said)
+        self.assertEqual([fault for fault in faults if not fault.startswith("First install: ")], [], said)
+
+
 @unittest.skipUnless(WINDOWS, "the designer, whose tools need Node, is supported on Windows alone so far")
 class NodeTest(RunnerTest):
     def test_what_needs_node_has_to_come_in_the_run_that_installs_it(self):
@@ -264,7 +293,7 @@ class NodeTest(RunnerTest):
 
     def test_an_image_whose_node_stays_shows_nothing_and_is_a_fault(self):
         self.pc.answer("powershell", ["-NoProfile", "-NonInteractive", "-Command"], "print(%r)" % os.pathsep.join(
-            [self.pc.env["PATH"], str(self.pc.home / "AppData/Roaming/npm")]))
+            [self.pc.env["PATH"], *(str(self.pc.home / folder) for folder in ("AppData/Roaming/npm", ".local/bin"))]))
         said, faults = self.job()
         self.assertEqual([re.search(r"(\w+)\.cmd is still there", fault, re.IGNORECASE)[1] for fault in faults],
                          ["node", "npm"], said)
@@ -303,6 +332,7 @@ class FaultyTest(RunnerTest):
         self.pc.put("installer/parts/restless.py", RESTLESS, under=self.pc.clone)
         self.pc.commit()  # so another commit is checked out than the one the job names
         self.pc.answer("claude", ["plugin", "install", "better-tui@rotemgrinhut"], "sys.exit('no network')")
+        self.pc.off_path("claude")
         # As it starts, the clone's commit goes too, so that the job itself cannot do its last step.
         self.pc.answer("gh", ["--version"], "import pathlib\nheld = pathlib.Path(%r)\nheld.rename(held.with_name('gone'))\n"
                        "held.mkdir()\nsys.exit('a library is missing')" % str(self.pc.clone / ".git/objects"))

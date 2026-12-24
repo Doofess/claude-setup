@@ -25,8 +25,8 @@ name = "CI"
 status = "being built"
 spec = "#512"
 area = "installer-dev"
-does = "GitHub Actions (.github/workflows/ci.yml) runs the suite and the strict plugin validates on Ubuntu, macOS and Windows for every pull request and every commit on main, which does not require them yet, and by .github/real_install.py installs that commit for real on each of the three with install.py, signed in to nothing, where a second install may leave only the failures named there and a third must change nothing."
-decided = "#512, #517, #541"
+does = "GitHub Actions (.github/workflows/ci.yml) runs the suite and the strict plugin validates on Ubuntu, macOS and Windows for every pull request and every commit on main, which does not require them yet, and by .github/real_install.py installs that commit for real on each of the three with install.py, signed in to nothing, where the first install has to do all that needs claude though no terminal finds it yet, a second may leave only the failures named there and a third must change nothing."
+decided = "#512, #517, #524, #541"
 
 [feature.devops-manifest]
 name = "claude-setup's DevOps manifest"

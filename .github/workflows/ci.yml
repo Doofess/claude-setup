@@ -108,22 +108,20 @@ jobs:
           persist-credentials: false
 
       # The latest, as a new PC gets it, and not the floor: a plugin the setup installs may need a newer one, as better-tui
-      # does. Linked where every terminal looks, not put on PATH, which would hide whether a login finds ~/.local/bin.
+      # does. Why nothing here puts it on PATH: its own installer does not on a new PC, and the setup has to do all that
+      # needs claude in its first run all the same (#524). No later step needs it there either: the real install's next
+      # terminals get it from what the setup and the person did, or on macOS from the image's own login.
       - name: Install Claude Code (Linux and macOS)
         if: runner.os != 'Windows'
         run: |
           curl -fsSL https://claude.ai/install.sh | bash
-          sudo ln -s "$HOME/.local/bin/claude" /usr/local/bin/claude
+          "$HOME/.local/bin/claude" --version
 
       - name: Install Claude Code (Windows)
         if: runner.os == 'Windows'
         run: |
           irm https://claude.ai/install.ps1 | iex
-          "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-
-      # A step of its own, as Windows has the folder on PATH only from the next one on.
-      - name: Say which Claude Code it is
-        run: claude --version
+          & "$env:USERPROFILE\.local\bin\claude.exe" --version
 
       - name: Install the setup, as a person would
         run: ${{ matrix.python }} .github/real_install.py
