@@ -2,8 +2,10 @@
 fails where that does not end right. It takes no argument, needs no secret and is run by the install job of
 workflows/ci.yml; tests/test_real_install.py runs it on a scratch PC.
 
-1. Takes away the tools the runner's image has and the setup installs, so that each is really installed.
-2. Installs, then does what the installer prints for the person to do, and opens a new terminal.
+1. Takes away the tools the runner's image has and the setup installs, so that each is really installed, and has the
+   terminal find no claude, as on a new PC.
+2. Installs, which has to do all that needs claude, then does what the installer prints for the person to do, and opens a
+   new terminal.
 3. Installs again. Only the failures named in MAY_FAIL are let through; any other is a fault.
 4. Installs once more, which must change nothing.
 5. Compares what is installed with the commit, and starts the tools.
@@ -53,6 +55,13 @@ NO_NODE = ("powershell", "-NoProfile", "-NonInteractive", "-Command",
             "msiexec.exe -Wait -PassThru -ArgumentList '/x', $_.PSChildName, '/qn', '/norestart').ExitCode }"))
 # The rows of what has to come in the one run that installs Node, by the owner's decision on #533.
 WITH_NODE = ("Node", "svgo", "Playwright")
+# The rows of what needs claude, which has to come in the first install, by the owner's decision on #524 (V2). Why the
+# version's is judged by what it read and not by its status: on Ubuntu it rightly fails until the person's part, as no
+# terminal finds claude before.
+VERSION = "Claude Code version"
+VERSION_READ = re.compile(r"\d+\.\d+\.\d+, native\b")
+WITH_CLAUDE = (VERSION, "Matt Pocock plugin", "better-tui",
+               *(("logo-design plugin", "frontend-design plugin") if WINDOWS else ()))
 IMAGES_OWN = {
     # imagemagick is a name alone at Chocolatey, whose program is imagemagick.app's.
     "win32": ([(*WINGET, "GitHub.cli"), (*WINGET, "Microsoft.PowerShell"),
@@ -175,9 +184,7 @@ class Job:
                 self.run(*command)
             if WINDOWS:
                 # Why: on a PC that never had the tool, the terminal the person installs from has no folder of it on PATH.
-                # The new terminal's own PATH would not do: Claude's folder is on this one alone.
-                taken = set(folders(before)) - set(folders(self.new_terminal()))
-                self.path = os.pathsep.join(entry for entry in self.path.split(os.pathsep) if folder(entry) not in taken)
+                self.leave_out(set(folders(before)) - set(folders(self.new_terminal())))
                 # Why: with this setting of the image's, npm puts its commands where no other PC has them.
                 os.environ.pop("npm_config_prefix", None)
             for command in gone:
@@ -185,6 +192,21 @@ class Job:
                 if left:
                     self.fault("%s is still there, so the job does not show that the setup can install it: %s has to "
                                "take it away" % (left, Path(__file__).name))
+
+    def leave_out(self, taken):
+        """Have the open terminal's PATH without these folders."""
+        self.path = os.pathsep.join(entry for entry in self.path.split(os.pathsep) if folder(entry) not in taken)
+
+    def hide_claude(self):
+        """Have the terminal the person installs from find no claude, as on a new PC, where Claude Code's own installer has
+        just put it in a folder no terminal looks in yet: the installer has to find it there (#524). Why here and not by
+        the workflow alone: a login on the macOS image has that folder on PATH. Nothing puts it back but what the setup and
+        the person do, which every terminal opened after the first install shows."""
+        self.leave_out({folder(HOME / ".local/bin")})
+        found = shutil.which("claude", path=self.path)
+        if found:
+            self.fault("%s is on the terminal's PATH before the first install, so the job does not show that one install is "
+                       "enough on a new PC: %s has to leave it out" % (found, Path(__file__).name))
 
     def play_the_person(self, printed, rows):
         """Do what the failing rows ask of the person."""
@@ -343,10 +365,10 @@ class Job:
 
     def first_and_second(self):
         if not WINDOWS:
-            # Why: the runner's own PATH has folders that no login gives a person. Windows' has claude's folder from the
-            # workflow alone, so that the installer still has it to put on the user's Path.
+            # Why: the runner's own PATH has folders that no login gives a person.
             self.path = self.new_terminal()
         self.take_away()
+        self.hide_claude()
         printed = self.install(
             "First install", "--projects-folder", PROJECTS, "--synced-folder", SYNCED, "--better-tui", "--designer",
             "--shell-profile-line", "--wiki-folder", PROJECTS / "wiki",
@@ -356,8 +378,20 @@ class Job:
         for row in rows:
             if row["name"] in WITH_NODE and row["status"] == "FAIL":
                 self.fault("First install: %s is to come with Node in this run: %s" % (row["name"], row["actual"]))
+        self.judge_claude({row["name"]: row for row in rows})
         self.play_the_person(printed, rows)
         self.second(printed)
+
+    def judge_claude(self, rows):
+        """What needs claude came in the first install. Why a row that is not there is a fault too: under another name it
+        would no longer be looked at."""
+        none = {"status": "FAIL", "actual": "no such row"}
+        for name in WITH_CLAUDE:
+            row = rows.get(name, none)
+            came = VERSION_READ.match(row["actual"]) if name == VERSION else row["status"] != "FAIL"
+            if not came:
+                self.fault("First install: %s is to come in this run, though no terminal finds claude yet: %s" % (
+                    name, row["actual"]))
 
     def finish(self):
         for named, reason in MAY_FAIL.items():
