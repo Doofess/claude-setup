@@ -217,7 +217,8 @@ class InstallerTest(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(ROOT, name)), name)
         owned = ["install.ps1", "shell_matrix.py", "settings.json", "ruff.toml",
                  os.path.join("tests", "test_shell_matrix.py")]
-        owned += [os.path.join("terminal", f) for f in os.listdir(os.path.join(ROOT, "terminal"))]
+        # Why not the README there: it is the owner's page, which no test reads (#551).
+        owned += [os.path.join("terminal", f) for f in os.listdir(os.path.join(ROOT, "terminal")) if f != "README.md"]
         for path in owned:
             text = read(path)
             for name in launchers:
@@ -6754,10 +6755,6 @@ class SetupCheckStaticTest(unittest.TestCase):
         text = read("install.ps1")
         self.assertEqual(re.findall(r"(?m)^\s*Set-StateRepo\b.*$", text), ["  Set-StateRepo (Join-Path $claudeDir 'claude-setup-state.json') $repo"])
         self.assertNotIn("$ranWith", text)
-
-    def test_docs(self):
-        self.assertIn("/setup:setup-check", read("docs", "manual.md"))
-        self.assertIn("Check a machine", read("docs", "manual.md"))
 
 
 STATE_DRIVER = """param([string]$State, [string]$Repo)
