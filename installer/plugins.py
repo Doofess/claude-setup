@@ -5,7 +5,6 @@ switch in place of the person's (2.1.357), and an install can rewrite its tracke
 is about a project's own, at project scope, takes the project's folder and runs there.
 """
 import json
-import shutil
 from typing import NamedTuple
 
 from . import commands, report
@@ -143,7 +142,7 @@ def _have_marketplace(run, plugin):
 def _list(run, *of, at=None):
     # Why a check does not ask a Claude Code that never ran for this person: its first start writes files of its own in
     # the home, ~/.claude.json among them, and there is no plugin yet to tell of.
-    if run.args.check and not (run.home / ".claude.json").exists() and shutil.which("claude"):
+    if run.args.check and not (run.home / ".claude.json").exists() and commands.find("claude"):
         return []
     asked = ("plugin", *of, "list", "--json")
     said = commands.output("claude", *asked, cwd=at or run.claude)

@@ -288,5 +288,32 @@ PART = Quiet()
         self.assertEqual((self.changes(), self.switches()), ([], {MATT: True}))
 
 
+class ClaudeOffPathTest(PluginTest):
+    """A new PC, where Claude Code's own installer has just run: claude is in ~/.local/bin, and the terminal the setup is
+    installed from does not find it (#524, #543)."""
+
+    PARTS = ("matt_plugin", "better_tui")
+
+    def setUp(self):
+        super().setUp()
+        self.pc.off_path("claude")
+
+    def test_the_first_run_installs_the_plugins(self):
+        self.installed()
+        self.assertEqual(self.switches(), {MATT: True, BETTER_TUI: True})
+        self.assertEqual({row["name"]: row["status"] for row in self.pc.checked()["rows"]},
+                         {"Per-PC config": "ok", "Matt Pocock plugin": "ok", "better-tui": "ok"})
+        before, changes = self.pc.snapshot(), self.changes()
+        self.installed()
+        self.assertEqual(self.changes(), changes)
+        self.assertUnchanged(before)
+
+    def test_a_check_does_not_start_one_that_never_ran_here(self):
+        before = self.pc.snapshot()
+        self.assertEqual(self.pc.row("Matt Pocock plugin")["actual"], "not installed at user scope")
+        self.assertUnchanged(before)
+        self.assertEqual(self.pc.calls("claude"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

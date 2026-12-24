@@ -49,7 +49,7 @@ Try each one's command, and install only what is missing.
 - git and Python 3.11 or later: `git --version` and `python3 --version`. A missing one is the person's to install, by the table above. Ubuntu 22.04's own Python is 3.10, too old: tell the person, and stop there.
 - Any other Linux is not supported: the installer gets no tools for it.
 
-A program you just installed may not be found in your own session, which keeps the PATH it started with. If its command still fails, have the person open a new terminal, start Claude Code there and point you here again. On Ubuntu and Debian a new `~/.local/bin` is found only after the next login, so there they log out and in first. If a new terminal does not find `claude` either, go on without it: the first run then fails what needs it, and step 4 makes up for that.
+A program you just installed may not be found in your own session, which keeps the PATH it started with. For Claude Code, go on all the same: the installer finds it in `~/.local/bin`, where its own installer puts it. If git's or Python's command still fails, have the person open a new terminal, start Claude Code there, from `~/.local/bin` if that terminal does not find it yet, and point you here again.
 
 ## 2. The clone
 
@@ -73,7 +73,7 @@ On a new PC, run `python install.py` with none of the choices below. With nobody
 | Synced folder | `--synced-folder FOLDER` or `--no-synced-folder` | A folder that a sync service (OneDrive, Dropbox and the like) keeps the same on all their PCs. Claude's memory goes there, and so do their keybindings, which only PCs on the same system share. It is the same folder as on their other PCs, where `~/.claude/claude-setup.json` names it. The service must be running on this PC first. |
 | better-tui | `--better-tui` or `--no-better-tui` | A status bar and session cards for Claude Code. The installer installs it once and never updates it. |
 | The designer, asked on Windows only | `--designer` or `--no-designer` | A graphic-designer agent, started with the `designer` command. Its tools, Node among them where the PC has none, are large downloads. It is not supported on macOS and Linux yet. |
-| A line in the shell's profile, asked on macOS only, where it is needed | `--shell-profile-line` or `--no-shell-profile-line` | It puts `~/.local/bin` on PATH, so that a terminal finds the `lead` command, and `claude`, which the installer needs. |
+| A line in the shell's profile, asked on macOS only, where it is needed | `--shell-profile-line` or `--no-shell-profile-line` | It puts `~/.local/bin` on PATH, so that a terminal finds the `lead` command, and `claude`. |
 
 On Windows, tell the person to stay at the PC for this run: Windows may ask them for permission for the GitHub CLI and PowerShell 7, and several times more for the designer's tools.
 
@@ -94,9 +94,9 @@ On a new PC, expect the first run to end with failures: it says how to repair ea
 1. **The `sudo` command, on Ubuntu and Debian.** The installer never runs `sudo`. For the tools that need it, it prints one command, several lines long. Give the person all of it, unchanged, to paste into a terminal.
 2. **The GitHub sign-in, on every system.** The GitHub CLI must be signed in for two things: to clone and update a private wiki, and to give each clone that lacks a commit identity one from that account, in that clone alone. The account must be allowed to read the wiki. If `gh auth status` says that it is signed in, as after step 1, there is nothing to do. Otherwise the first run has installed the GitHub CLI, or on Ubuntu and Debian the command above has. The person opens a new terminal and runs `gh auth login`, choosing GitHub.com, HTTPS and the web browser.
    - It may also ask whether git should use the GitHub CLI's sign-in. A yes puts credential helpers for github.com and gist.github.com in their global git config, and no name or email (seen on Ubuntu on 2026-12-24). The installer works with either answer.
-3. **Claude Code's first start and sign-in**, if step 1 left it: in a new terminal, after a new login on Ubuntu and Debian. They then point you here again from there, as your own session does not find `claude`.
+3. **Claude Code's first start and sign-in**, if step 1 left it: in a new terminal, after a new login on Ubuntu and Debian. The second run does not wait for it.
 
-Then run `python install.py` again, without the choices. The wiki and the identities come with this run, and what failed for want of `claude`.
+Then run `python install.py` again, without the choices. The wiki and the identities come with this run.
 
 ## 5. The check
 

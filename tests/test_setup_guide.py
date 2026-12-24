@@ -121,6 +121,13 @@ class SetupGuideTest(InstallerTest):
         offered = re.search(r"--projects-folder .*\(offer: (.*)\)", said)[1].replace(str(self.pc.home) + os.sep, "~/")
         self.assertIn("`%s`" % offered, guide())
 
+    def test_a_run_needs_no_terminal_that_finds_claude(self):
+        # So the guide has nobody open a new terminal, or log in again, for Claude Code before the first run (#524).
+        self.pc.off_path("claude")
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 0, ran)
+        self.assertIn("plugin", {args[0] for args in self.pc.calls("claude")})
+
 
 class PublicDocsTest(unittest.TestCase):
     @classmethod
