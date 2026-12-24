@@ -5,10 +5,12 @@ switch in place of the person's (2.1.357), and an install can rewrite its tracke
 is about a project's own, at project scope, takes the project's folder and runs there.
 """
 import json
+import re
 import shutil
+from pathlib import Path
 from typing import NamedTuple
 
-from . import commands, report
+from . import commands, jsonfile, report
 from .memory import same
 
 ON, OFF, MISSING = "on", "off", "missing"
@@ -35,11 +37,12 @@ BETTER_TUI = Plugin("better-tui@rotemgrinhut", "Doofess/better-tui")
 
 
 class Found(NamedTuple):
-    """How a plugin stands at a scope: ON, OFF or MISSING, and why it does not load, or ""."""
+    """How a plugin stands at a scope: ON, OFF or MISSING, why it does not load, or "", and the folder it is in, or ""."""
 
     state: str
     error: str = ""
     scope: str = "user"
+    folder: str = ""
 
     def __str__(self):
         said = {ON: "installed and on", OFF: "installed and off", MISSING: "not installed"}[self.state]
@@ -62,7 +65,8 @@ def find(run, plugin, project=None, look=look):
                 not project or same(entry.get("projectPath", ""), project)):
             if ABSENT & {detail.get("type") for detail in entry.get("errorDetails", ())}:
                 break
-            return Found(ON if entry.get("enabled") else OFF, "; ".join(entry.get("errors", ())), scope)
+            return Found(ON if entry.get("enabled") else OFF, "; ".join(entry.get("errors", ())), scope,
+                         entry.get("installPath", ""))
     return Found(MISSING, scope=scope)
 
 
@@ -112,15 +116,47 @@ def switch(run, plugin, on):
     _change(run, "enable" if on else "disable", plugin.id)
 
 
-def row(run, name, plugin, wanted, on=report.OK, off=report.FAIL, missing=report.FAIL, project=None, look=look):
+def too_old(found):
+    """What an installed plugin asks for in its own manifest and this PC's Claude Code is below, in words, or "". It goes
+    by a range that starts with >= alone, better-tui's kind; where either version cannot be told it says nothing, as the
+    list and the Claude Code version row have their own word on that."""
+    try:
+        manifest = found.folder and jsonfile.read(Path(found.folder, ".claude-plugin/plugin.json"))
+    except jsonfile.Unreadable:
+        return ""
+    engines = (manifest or {}).get("engines")
+    floor = re.match(r"\s*>=\s*(\d+(?:\.\d+)*)", str(engines.get("claude-code"))) if isinstance(engines, dict) else None
+    if not floor:
+        return ""
+    try:
+        have = re.search(r"\d+\.\d+\.\d+", commands.output("claude", "--version", timeout=60).decode("utf-8", "replace"))
+    except commands.CommandFailed:
+        return ""
+    if not have or _numbers(have[0]) >= _numbers(floor[1]):
+        return ""
+    return "asks for Claude Code %s or later, this is %s" % (floor[1], have[0])
+
+
+def _numbers(version):
+    return tuple(map(int, version.split(".")))
+
+
+def row(run, name, plugin, wanted, on=report.OK, off=report.FAIL, missing=report.FAIL, project=None, look=look,
+        floor=False):
     """The table's row for it, called name: wanted is how it should stand, in words, and on, off and missing are the
-    statuses of the ways it can. One that does not load fails it. project and look are find()'s."""
+    statuses of the ways it can. One that does not load fails it, and with floor so does a Claude Code older than an
+    installed one asks for, on or off. project and look are find()'s."""
     expected = "%s %s at %s scope" % (plugin.id, wanted, "project" if project else "user")
     try:
         found = find(run, plugin, project, look)
     except commands.CommandFailed as failed:
         return report.Row(name, expected, "unreadable: %s" % failed, report.FAIL, "see that `claude plugin list --json` "
                           "works in a terminal, which takes Claude Code, then run the installer again")
+    # Why before the error: Claude Code gives this as one too (2.1.358), and what mends it is no word of /plugin's.
+    old = too_old(found) if floor else ""
+    if old:
+        return report.Row(name, expected, "%s, %s" % (found._replace(error=""), old), report.FAIL,
+                          "run claude update, then restart Claude Code")
     if found.error:
         # Why not the installer: it does not install again what is there, and that would not mend it either.
         return report.Row(name, expected, str(found), report.FAIL, "open /plugin in Claude Code, which says what is "

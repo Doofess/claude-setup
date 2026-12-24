@@ -20,7 +20,7 @@ class BetterTui(Part):
             plugins.install(run, self, BETTER_TUI)
 
     def rows(self, run):
-        return [plugins.row(run, self.name, BETTER_TUI, "installed", off=KEPT)]
+        return [plugins.row(run, self.name, BETTER_TUI, "installed", off=KEPT, floor=True)]
 
 
 PART = BetterTui()
