@@ -35,7 +35,10 @@ def run(name, *args, env=None, cwd=None, timeout=None, live=False, console=False
              part's install() alone, as in rows() they would land in the middle of --json
     console  on Windows it gets a hidden console of its own, whose code page it may set: the terminal's stays
     """
-    env = {**os.environ, **(env or {})}
+    # Why the variable: a .cmd, npm's say, calls others by their bare names, and without it cmd takes one of the current
+    # folder, a project's own, before PATH's. In capitals, as os.environ has every name there, so none is in env twice.
+    alone = {"NoDefaultCurrentDirectoryInExePath".upper(): "1"} if os.name == "nt" else {}
+    env = {**os.environ, **alone, **(env or {})}
     found = find(name, env.get("PATH"))
     if not found:
         raise CommandFailed("%s not found on PATH" % name)

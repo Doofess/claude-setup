@@ -1101,6 +1101,16 @@ PART = Calls()
         ran = self.ran("output('tool', cwd=run.claude)", "import os\nprint(os.getcwd())")
         self.assertIn("    then %s\n" % (self.pc.home / ".claude"), ran.out, ran)
 
+    @unittest.skipUnless(WINDOWS, "only cmd looks in the current folder before PATH")
+    def test_a_batch_file_takes_no_program_from_the_folder_the_run_is_started_in(self):
+        self.pc.put("installer/parts/calls.py", self.CALLS % "output('tool')", under=self.pc.clone)
+        self.pc.put("tool.cmd", "@helper\r\n", under=self.pc.bin)  # as npm's own commands call node
+        project = self.pc.folder / "project"
+        for folder, says in ((self.pc.bin, "PATH"), (project, "the project")):
+            self.pc.put("helper.cmd", "@echo the helper of %s\r\n" % says, under=folder)
+        ran = self.pc.install(at=project)
+        self.assertIn("    then the helper of PATH\n", ran.out, ran)
+
     def test_a_program_past_its_time_is_ended_and_fails_its_step(self):
         # The tool waits on a program of its own, as npm's command does: ending the tool alone would leave that running.
         pid = self.pc.folder / "pid"
