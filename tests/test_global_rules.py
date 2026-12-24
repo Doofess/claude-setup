@@ -948,6 +948,9 @@ class PublicWritingTest(unittest.TestCase):
                       "`SETUP.md`", "plugin", "Issues", "PR descriptions", "commit messages", "names by path",
                       "help text", "scratch repository", "dependency"):
             self.assertIn(token, other)
+        # Decision 39: who writes a changelog decides whose it is.
+        self.assertIn("a changelog written or edited by hand", what)
+        self.assertIn("a changelog a tool generates", other)
 
     def test_unasked_every_agent_leaves_it_alone_and_says_nothing_of_it(self):
         # Rule points 2 and 5, decisions 4 and 36: the friction was as much the reports and briefs as the edits.
@@ -987,6 +990,8 @@ class PublicWritingTest(unittest.TestCase):
                       "fresh read-only agent", "each fact", "against the code", "by running", "cannot check",
                       "before the user gets it", "Only the user sends", "writing Project"):
             self.assertIn(token, help_)
+        # Decision 40: an edit asked for in the chat opens no other line of the page.
+        self.assertRegex(help_, r"edit to a page[^.]*exactly that edit[^.]*diff[^.]*no other line")
 
     def test_work_that_meets_a_public_page_leaves_its_bytes_to_the_user(self):
         # Decisions 1, 12, 22, 32, 33, 34 and 37: git, a tool or a test meets the page with nobody having asked.
