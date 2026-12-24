@@ -200,8 +200,8 @@ class Job:
     def hide_claude(self):
         """Have the terminal the person installs from find no claude, as on a new PC, where Claude Code's own installer has
         just put it in a folder no terminal looks in yet: the installer has to find it there (#524). Why here and not by
-        the workflow alone: a login on the macOS image has that folder on PATH. Nothing puts it back but what the setup and
-        the person do, which every terminal opened after the first install shows."""
+        the workflow alone: a login on the macOS image has that folder on PATH. So later terminals there have it from the
+        image; on Ubuntu and Windows, from what the setup and the person did."""
         self.leave_out({folder(HOME / ".local/bin")})
         found = shutil.which("claude", path=self.path)
         if found:

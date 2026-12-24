@@ -110,7 +110,7 @@ jobs:
       # The latest, as a new PC gets it, and not the floor: a plugin the setup installs may need a newer one, as better-tui
       # does. Why nothing here puts it on PATH: its own installer does not on a new PC, and the setup has to do all that
       # needs claude in its first run all the same (#524). No later step needs it there either: the real install's next
-      # terminals get it from what the setup and the person did.
+      # terminals get it from what the setup and the person did, or on macOS from the image's own login.
       - name: Install Claude Code (Linux and macOS)
         if: runner.os != 'Windows'
         run: |
