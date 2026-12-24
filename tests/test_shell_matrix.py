@@ -391,6 +391,17 @@ class ScratchPCTest(InstallerTest):
                 self.assertEqual(said["claude"], CLAUDE, name)
         skip_lacking(self)
 
+    def test_no_shell_is_taken_from_the_folder_it_is_started_in(self):
+        # Windows looks there before PATH, and /setup:setup-check runs it in whichever project the person is in.
+        project = self.pc.folder / "project"
+        for name in ("git", "bash", "zsh", "pwsh", "powershell", "cmd"):
+            for end in ("", ".exe", ".cmd"):
+                self.pc.put(name + end, "exit 3\n", under=project).chmod(0o755)
+        for own in OWN_SHELLS:
+            said = [self.pc.python("-I", self.pc.clone / "shell_matrix.py", "--print-commands", env={"SHELL": own}, at=at)
+                    for at in (self.pc.folder, project)]
+            self.assertEqual((said[0].code, said[1]), (0, said[0]))
+
     def test_a_path_that_neither_the_registry_nor_the_login_gives_is_a_difference_and_no_traceback(self):
         # Without it every shell would lack the same folders, and so match.
         if WINDOWS:
