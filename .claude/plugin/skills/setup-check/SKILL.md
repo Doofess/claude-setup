@@ -64,7 +64,7 @@ repairs drift with that installer. Never edit the repo's files here: the install
 
    | What | Expected | A gap's repair |
    |---|---|---|
-   | The user's own `better-tui@rotemgrinhut`; `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai) plugins; claude.ai's `synced` skill | allowed, never required (the template's sync switches move synced skills and plugins to `.trash` at the next launch, Claude Code 2.1.340) | none: fine as it is |
+   | The user's own `better-tui@rotemgrinhut`; `@builtin` (Claude Code's own), `@inline` (session) and `@synced` (claude.ai) plugins; claude.ai's `synced` skill; `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` | allowed, never required (the template's sync switches move synced skills and plugins to `.trash` at the next launch, Claude Code 2.1.340) | none: fine as it is |
    | Any other plugin, `enabledPlugins` entry or agent, a `deniedMcpServers` list, every `hooks` entry in `settings.json` | the user's or another app's | none: report each one and leave it |
 
    This prints each hook, one per line: its event, matcher and type, then its command, URL, prompt, or MCP server and tool:
