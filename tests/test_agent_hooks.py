@@ -445,8 +445,11 @@ class MergerIntegrationWorktreeTest(GuardCase):
             steps = f.read().split("\n1. ", 1)[1].split("\n## ", 1)[0]
         commands = re.findall(r"`(git [^`]+)`", steps)
         self.assertGreaterEqual(len(commands), 6, steps)  # status, merge, abort, rev-parse, diff, reset, push
-        return [c.replace("<builder branch>", "worktree-agent-1").replace("<integration branch>", "worktree-matt-bootstrap")
-                for c in commands]
+        # Why the path too (#549): a literal <path> reads as two redirections, so the guard would never see the file.
+        for placeholder, value in (("<builder branch>", "worktree-agent-1"), ("<path>", "docs/page.md"),
+                                   ("<integration branch>", "worktree-matt-bootstrap")):
+            commands = [c.replace(placeholder, value) for c in commands]
+        return commands
 
     def test_the_mergers_steps_pass_in_its_integration_worktree_from_the_main_checkout(self):
         wt = self.lead.replace("\\", "/")
