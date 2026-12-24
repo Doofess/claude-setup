@@ -180,6 +180,20 @@ class LaunchTest(LeadBase):
         self.assertEqual(self.refused(at=top, env={"PATH": os.pathsep.join(path)}),
                          "claude is not found on PATH, so lead starts none: install Claude Code")
 
+    def test_a_claude_in_its_own_folder_alone_is_found_by_a_lead_typed_in_full(self):
+        # A new PC before the folder is on PATH: the installer finds this claude, so lead does too (#524).
+        top = self.project()
+        self.addCleanup(self.make_claude, self.pc)
+        self.addCleanup(self.pc.off_path("claude").unlink)
+        lead = self.pc.home / ".local/bin/lead"
+        ways = {"cmd": '"%s.cmd"' % lead, "powershell": "& '%s.cmd'" % lead, "pwsh": "& '%s.cmd'" % lead}
+        for shell in SHELLS:
+            with self.subTest(shell):
+                ran = installer_shells.run(self.pc, ways.get(shell, "'%s'" % lead.as_posix()), shell, at=top, shell=shell,
+                                           env={"PATH": self.pc.env["PATH"]})
+                self.assertEqual(ran, (0, "", ""))
+                self.assertEqual(self.started()[0][-1], shell)
+
     @unittest.skipIf(WINDOWS, "a signal of POSIX")
     def test_claude_gets_the_signals_a_program_from_a_shell_gets(self):
         # Python ignores a closed pipe, and what a program ignores stays so in the one that takes its place.

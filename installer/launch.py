@@ -58,6 +58,13 @@ def on_path(name, path=None):
     return next((os.path.abspath(file) for file in files if os.path.isfile(file) and os.access(file, os.X_OK)), None)
 
 
+def find_claude(path=None):
+    """claude's full path, or None: the one on PATH, or on the path given, else the one in ~/.local/bin, where its native
+    installer puts it on Windows, macOS and Linux alike. Why the second: on a new PC no terminal looks there yet, and a
+    command typed in full, or what the installer needs claude for, would wait for one that does (#524)."""
+    return on_path("claude", path) or on_path("claude", str(Path.home() / ".local/bin"))
+
+
 def git(*args):
     """The paths git prints here, a line each; none when it fails."""
     program = on_path("git")
@@ -155,7 +162,7 @@ def designer(words, raw):
 def start(command, args, folder=None):
     """Run claude with args for the command, in folder or else where it was typed, in this process's place where the
     system can; its exit code."""
-    claude = on_path("claude")
+    claude = find_claude()
     if not claude:
         raise Refused("claude is not found on PATH, so %s starts none: install Claude Code" % command)
     if folder:

@@ -3,7 +3,6 @@ outside the home, but for a vendor's release, which tools.py downloads itself.""
 import contextlib
 import os
 import subprocess
-from pathlib import Path
 
 from . import launch
 
@@ -13,15 +12,10 @@ class CommandFailed(Exception):
 
 
 def find(name, path=None):
-    """The file run() starts for the program, or None: the first on PATH, or on the path given. claude is then looked for
-    in ~/.local/bin, where its native installer puts it on Windows, macOS and Linux alike: on a new PC no terminal looks
-    there yet, and what needs claude would wait for a second run (#524). Why the folder is not put on this run's PATH
-    instead: off Windows that PATH says what the person's terminal finds, so the step and the rows of on_path.py would
-    take it for done."""
-    found = launch.on_path(name, path)
-    if not found and name == "claude":
-        found = launch.on_path(name, str(Path.home() / ".local/bin"))
-    return found
+    """The file run() starts for the program, or None: the first on PATH, or on the path given, and claude in its own
+    folder too. Why that folder is not put on this run's PATH instead: off Windows that PATH says what the person's
+    terminal finds, so the step and the rows of on_path.py would take it for done."""
+    return launch.find_claude(path) if name == "claude" else launch.on_path(name, path)
 
 
 def run(name, *args, env=None, cwd=None, timeout=None, live=False, console=False):
