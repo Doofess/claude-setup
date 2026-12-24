@@ -350,6 +350,14 @@ class SetupReviewRunTest(unittest.TestCase):
             [drift] = [c for c in self.by_role(out, role) if c["label"].endswith("Drift, docs and rollout")]
             self.assertRegex(drift["prompt"], r"CLAUDE\.md[^\n]*glossary[^\n]*against the code at HEAD")
 
+    def test_a_live_credential_is_the_one_finding_on_public_text_that_is_kept(self):
+        # #548's decision 50: a leak on a public page must reach the user. The report is a file others may read, so it
+        # names the place and never the value; the verifier gets the same rule, or it would judge the finding not real.
+        out = self.ok()
+        for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+            [rule] = [x for x in c["prompt"].splitlines() if x.startswith(PUBLIC_TEXT_ANCHOR)]
+            self.assertRegex(rule, r"one exception[^.]*live credential[^.]*file and line[^.]*value", c["label"])
+
     def test_in_a_lead_agents_project_the_live_probe_starts_as_the_lead_command_does(self):
         # Spec #285 story 53: a probe from a plain session lacks the lead's settings and plugins, so a roster agent
         # it spawns misses the project plugin's skills it preloads.

@@ -302,7 +302,7 @@ const EVIDENCE = [
   '- Every finding carries its evidence: a command you ran with its output (trimmed to what proves the point), or a quoted line with its file and line number.',
   '- Report only what you reproduced. An empty findings list is a valid result.',
   // Why: the user alone works on it, and a report that names a line of it is that work unasked (#548).
-  "- Public text (every README, a manual and whatever else the user rules' `## Public writing` covers) is the user's alone: you may read it, and where it and the code differ, the code wins. Nothing you return names it or asks for a change to it, a finding, its evidence and a not_checked item included; leave out an earlier round's finding on it, and judge one given to you not real.",
+  "- Public text (every README, a manual and whatever else the user rules' `## Public writing` covers) is the user's alone: you may read it, and where it and the code differ, the code wins. Nothing you return names it or asks for a change to it, a finding, its evidence and a not_checked item included; leave out an earlier round's finding on it, and judge one given to you not real. The one exception is a live credential in it: report or judge that as any finding, naming its file and line and quoting its value nowhere, the evidence and its commands' output included.",
   '- Severity: important = it can break a session, an install, a guard or the user\'s data, or leads an agent to do the wrong job; nit = real but low impact.',
 ].join('\n')
 
