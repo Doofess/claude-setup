@@ -64,8 +64,11 @@ ROSTER = {
 # better-tui, which Doofess/better-tui builds now.
 BUILDERS = ("installer-dev", "skill-writer", "docs-writer")
 CODE_BUILDERS = BUILDERS[:2]
-# #499: the public-writing procedure, which a builder (no Skill tool) reads by the skill's installed path.
-PUBLIC_WRITING = "`~/.claude/skills/chief-of-staff/public-writing.md`"
+# #549: how a file whose agent loads the global rules points at the public-text rule, and the procedure #548 replaced,
+# each phrase of which had an agent work on the owner's pages unasked.
+PUBLIC_WRITING = "the global rules' `## Public writing`"
+OLD_PUBLIC_WRITING = (r"(?i)fact-only|facts for (?:a|the lead's|its) brief|writing Project|Placing it unchanged"
+                      r"|while placing|reworded prose|pictures you need|leave its place marked")
 SCOUTS = ("engine-scout", "platform-scout")
 # The agents that can run a live-check demo: one preloads live-check, and one holds the Skill tool, which loads it as it
 # is model-invocable (#286, PR #288 review round 3). #504: the engine scout preloads it no more.
@@ -75,6 +78,7 @@ NO_BUILDER = {
     "tests/": "a test goes with the code it tests (the runner itself is skill-writer's, in OWNED_FILES)",
     "GLOSSARY.md": "Matt's domain-modeling writes it, in the lead's grilling with the user (docs/agents/domain.md)",
     "LICENSE": "the user's own choice of licence",
+    "README.md": "public text, the user's alone: no ticket takes it (global/CLAUDE.md, Public writing; #548, #549)",
     ".gitignore": "a line goes with the change that needs it, as a test does",
     ".worktreeinclude": "a line goes with the change that needs it, as a test does (#143: the shared memory setting)",
     "devops-manifest.toml": "an entry goes with the change that needs it, so any builder edits its own feature's entry (#261)",
@@ -218,7 +222,7 @@ class RosterTest(unittest.TestCase):
     def test_the_lead_only_sections_load_only_in_the_leads_session(self):
         # #505 (spec #500, stories 15 to 17): five of the nine agents load CLAUDE.md, so the lead's flow, its notes on
         # running the roster and the agents' guards live in the lead's own file; CLAUDE.md keeps the one roster table,
-        # which ticket routing and the README and manual point at.
+        # which ticket routing points at.
         text, body = rules(), read(LEAD)[1]
         for heading in ("Flow", "Roster", "Guards"):
             self.assertTrue(lead_section(heading).strip(), heading)
@@ -233,8 +237,9 @@ class RosterTest(unittest.TestCase):
             self.assertNotIn("## Flow", self.agents[name][1], name)
         # Every pointer at the moved sections follows them: none still finds them in CLAUDE.md.
         stale = re.compile(r"CLAUDE\.md`?(?:'s)? \(?`?(?:##+ )?(?:Flow|Guards)\b")
-        paths = [os.path.join(ROOT, n) for n in ("CLAUDE.md", "README.md", "GLOSSARY.md", "devops-manifest.toml")]
-        for folder in (".claude", "docs", "global", "plugins", "skills", "workflows"):
+        # Why docs/ by its two agent folders: no test reads the user's pages, so a new one never turns the suite red (#548).
+        paths = [os.path.join(ROOT, n) for n in ("CLAUDE.md", "GLOSSARY.md", "devops-manifest.toml")]
+        for folder in (".claude", "docs/adr", "docs/agents", "global", "plugins", "skills", "workflows"):
             for dirpath, _, files in os.walk(os.path.join(ROOT, folder)):
                 if "worktrees" in os.path.relpath(dirpath, ROOT).split(os.sep):
                     continue
@@ -316,64 +321,82 @@ class RosterTest(unittest.TestCase):
                 self.assertIn("`codebase-design`", self.section(name, "Pitfalls"), name)
         self.assertNotIn("skills", self.agents["docs-writer"][0])  # prose has no red-green loop
 
-    def test_the_docs_writer_places_the_writing_projects_text_unchanged(self):
-        # #499 decision 12: a public-writing ticket brings the user's writing Project's text, placed by the procedure's
-        # "Placing it unchanged" bullet, which the writer reads by its path (it has no Skill tool).
-        line = lines_with_text(self.section("docs-writer", "How to write here"), "public-writing ticket")
-        self.assertEqual(len(line), 1, line)
-        for token in ("writing Project", PUBLIC_WRITING, "\"Placing it unchanged\""):
-            self.assertIn(token, line[0])
-
-    def test_a_builder_makes_only_cuts_and_fact_only_changes_in_a_public_file_and_reports_new_prose(self):
-        # #499 decisions 2 and 5 (the lead's ruling of 2026-12-22): a subagent writes no new or reworded prose in a
-        # README or the manual; it cuts or makes fact-only changes and reports the facts for the lead's brief.
-        # PR #501 review: public-writing.md holds the one definition of a fact-only change; every other file points.
-        definition = "a command, a flag, a path"
-
-        def loop(name):
-            return self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
-
+    def test_a_code_builders_docs_step_leaves_public_text_to_the_global_rule(self):
+        # #549 (the owner's rule of 2026-12-24, #548, SIM 0069): the step had a builder cut and correct his pages and
+        # report the lines it left. The rule has one home, the global rules, which the step points at.
+        with open(os.path.join(ROOT, "global", "CLAUDE.md"), encoding="utf-8") as f:
+            self.assertTrue(section(f.read(), "Public writing").strip())  # the heading each pointer names
         for name in CODE_BUILDERS:
-            step = loop(name)[loop(name).index("5. **Docs.**"):loop(name).index("6. **")]
-            for token in ("Any README and docs/manual.md", "cut a line your change made false", "fact-only change",
-                          PUBLIC_WRITING, "\"Fact-only changes\"", "report the facts for the lead's brief"):
-                self.assertIn(token, step, name)
-            self.assertNotIn(definition, step, name)
-            # Decision 4's report: the facts for a brief.
-            report = loop(name)[loop(name).index("9. **Report**"):]
-            self.assertIn("the facts for a brief", report, name)
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            step = loop[loop.index("5. **Docs.**"):loop.index("6. **")]
+            self.assertIn(PUBLIC_WRITING, step, name)
+            self.assertNotRegex(step + loop[loop.index("9. **Report**"):], OLD_PUBLIC_WRITING, name)
+
+    def test_the_docs_writer_writes_the_agent_docs_and_leaves_public_text_to_the_global_rule(self):
+        # #549: decisions 9 and 40 of #548 give a placement and an asked edit to the session the user asked, and decision
+        # 21 has no agent mark a place for a picture in his page.
+        description, body = self.agents["docs-writer"][0]["description"], self.agents["docs-writer"][1]
         scope = self.scope("docs-writer")
-        for token in ("fact-only changes", "writing Project", "report the facts", "`docs/agents/`", "`docs/adr/`"):
-            self.assertIn(token, scope)
-        # PR #501 review: its own writing is the agent docs; in public files new prose is reported as facts, and it
-        # places, cuts and changes facts there.
-        how = self.section("docs-writer", "How to write here")
-        self.assertNotIn(definition, scope + how)
-        prose = lines_with_text(how, "New or reworded prose there")
-        self.assertEqual(len(prose), 1, how)
-        for token in ("report its facts", "\"Fact-only changes\""):
-            self.assertIn(token, prose[0])
-        self.assertEqual(len(lines_with_text(how, "the outcome first")), 1, how)
-        self.assertIn("`docs/agents/`", lines_with_text(how, "the outcome first")[0])
-        docs_loop = loop("docs-writer")
-        self.assertIn("every change you made while placing", docs_loop[docs_loop.index("7. **Report**"):])
-        self.assertIn("the facts for a brief", docs_loop[docs_loop.index("7. **Report**"):])
-        # Decision 4: a review finding that would reword placed text goes to the user and the Project.
-        self.assertTrue(lines_with_text(docs_loop, "goes to the user and the Project"), docs_loop)
-        text = rules()
-        row = lines_with_text(text, "| `docs-writer` |")
+        row = lines_with_text(rules(), "| `docs-writer` |")
         self.assertEqual(len(row), 1, row)
-        for token in ("fact-only", "a restructure", "`docs/agents/`", "ADRs"):
-            self.assertIn(token, row[0])
-        own = lines_with_text(text, "code ticket's own doc lines")
-        self.assertEqual(len(own), 1, own)
-        for token in ("cuts and fact-only changes", "`public-writing.md`"):
-            self.assertIn(token, own[0])
-        finding = lines_with_text(lead_section("Flow"), "- Each finding to fix goes back to the builder")
-        self.assertEqual(len(finding), 1, finding)
-        self.assertIn("would change the wording of public text placed from the user's writing Project", finding[0])
-        for line in row + own:
-            self.assertNotIn(definition, line)
+        for where, part in (("description", description), ("scope line", scope), ("row", row[0])):
+            for token in ("docs/agents/", "docs/adr/"):
+                self.assertIn(token, part, where)
+            self.assertNotRegex(part, r"README|\bmanual\b", where)  # what the lead would brief it on
+        self.assertIn(PUBLIC_WRITING, scope)
+        self.assertNotRegex(body + row[0], OLD_PUBLIC_WRITING)
+
+    def test_ticket_routing_and_the_leads_flow_leave_public_text_out(self):
+        # #549: Matt's to-tickets reads the routing, so his pages stay out of a breakdown there (decision 30 of #548); a
+        # finding on one is dropped by the review skill (decision 4), so the Flow sends none on.
+        rule = rules().split("\n### Ticket routing\n", 1)[1].split("\n## ", 1)[0]
+        own = lines_with_text(rule, "code ticket's own doc lines")
+        self.assertEqual(len(own), 1, rule)
+        self.assertIn(PUBLIC_WRITING, own[0])
+        self.assertNotRegex(rule, OLD_PUBLIC_WRITING)
+        self.assertNotRegex(read(LEAD)[1], OLD_PUBLIC_WRITING)
+
+    def test_the_merger_never_merges_a_public_page_by_hand(self):
+        # #549, decisions 12 and 13 of #548: it loads no rules file, so its own file carries the rule with its reason.
+        # MergerIntegrationWorktreeTest (tests/test_agent_hooks.py) runs each command the step names through its guard.
+        body = self.agents["merger"][1]
+        step = body[body.index("2. **Merge.**"):body.index("3. **Green.**")]
+        self.assertIn("A public page", step)
+        rule = step[step.index("A public page"):]
+        for token in ("README", "manual", "outside the repo", "the user's alone", "last placed", "whole",
+                      "`git merge --abort`", 'only "conflict in <path>"'):
+            self.assertIn(token, rule)
+        self.assertIn("public page", section(body, "Report"))
+        # Decision 46: a clean merge of two versions is a page the user never wrote, so the merger looks for one before
+        # it merges and holds the commit back. Why not --ours and --theirs: they take a side of a conflicted path only,
+        # and after a clean merge leave the mixed page as it is.
+        for token in ("`git diff --name-only HEAD...<builder branch>`", "`git diff --name-only <builder branch>...HEAD`",
+                      "`--no-commit`", "conflict or not", "`git checkout HEAD -- <path>`",
+                      "`git checkout MERGE_HEAD -- <path>`", "`git commit --no-edit`"):
+            self.assertIn(token, rule)
+        self.assertNotRegex(rule, r"--(?:ours|theirs)\b")
+
+    def test_the_lead_asks_the_user_which_version_of_a_public_page_stands_and_says_nothing_else_of_it(self):
+        # #549, decision 47 of #548: the merger's abort reaches the user as one question, and the answer goes back.
+        rule = lines_with_text(lead_section("Flow"), '"conflict in <path>"')
+        self.assertEqual(len(rule), 1)
+        for token in ("merger", "tell the user only", "which side's version stands", "quoted with its date"):
+            self.assertIn(token, rule[0])
+        body = self.agents["merger"][1]
+        self.assertIn("quoted in your brief", body[body.index("A public page"):body.index("3. **Green.**")])
+
+    def test_the_live_checker_takes_a_docs_picture_only_on_the_users_own_ask(self):
+        # #549, decisions 2, 13 and 21 of #548: a picture a public page embeds is part of the page. It loads no rules
+        # file, so its own file carries the rule with its reason; its description and row are what the lead briefs by.
+        rule = lines_with_text(self.section("live-checker", "A docs picture"), "the user's alone")
+        self.assertEqual(len(rule), 1)
+        for token in ("README", "manual", "outside the repo", "only when the brief quotes the user's own message",
+                      "date", "where that message says", "take none"):
+            self.assertIn(token, rule[0])
+        row = lines_with_text(rules(), "| `live-checker` |")
+        self.assertEqual(len(row), 1, row)
+        for part in (self.agents["live-checker"][0]["description"], row[0]):
+            self.assertIn("a docs picture the user asked for", part)
 
     def test_matts_plugin_comes_from_user_level_and_nothing_here_turns_it_off(self):
         # #291: install.ps1 turns it on at user scope (MattPluginTest in tests/test_install.py); a project file that
