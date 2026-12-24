@@ -268,7 +268,7 @@ const LAYERS = [
   '',
   'THE SETUP UNDER REVIEW has two layers. Discover every part from files and assume nothing about names, counts or paths:',
   '- Global layer, the same on every PC: the user rules file ~/.claude/CLAUDE.md, the user skills in ~/.claude/skills/ (the lead skill the rules file names among them), ~/.claude/settings.json and the template it was written from, the user workflows in ~/.claude/workflows/, the lead plugin every lead agent loads (its folder is ~/.claude/claude-setup-plugins/lead), and the agent wiki whose location and conventions the rules file and its lead skill give. Its source repo is the target itself when the target holds the source of the installed rules file; otherwise it is the checkout whose path is `repo` in ~/.claude/claude-setup-state.json, which every install records.',
-  '- Project layer: the target\'s CLAUDE.md files; its lead agent if it has one, the main session the `lead` command starts: the agent file .claude/agents/<name>.md, its settings file .claude/<name>-settings.json (enabled plugins, skill overrides, hooks, worktree settings) and its project plugin in .claude/plugin/ (the project\'s own skills); .claude/settings.json if there is one, which every session in the target loads; the roster in .claude/agents/*.md, .claude/hooks/, .claude/skills/, .mcp.json if there is one, its docs (README, manual, glossary, docs/) and its tests.',
+  '- Project layer: the target\'s CLAUDE.md files; its lead agent if it has one, the main session the `lead` command starts: the agent file .claude/agents/<name>.md, its settings file .claude/<name>-settings.json (enabled plugins, skill overrides, hooks, worktree settings) and its project plugin in .claude/plugin/ (the project\'s own skills); .claude/settings.json if there is one, which every session in the target loads; the roster in .claude/agents/*.md, .claude/hooks/, .claude/skills/, .mcp.json if there is one, its docs for agents (the glossary, docs/) and its tests.',
   'Start with the target\'s CLAUDE.md and README: they say what lives where.',
 ].join('\n')
 
@@ -301,6 +301,8 @@ const EVIDENCE = [
   '- Facts with evidence; no style nits; no findings about wording alone.',
   '- Every finding carries its evidence: a command you ran with its output (trimmed to what proves the point), or a quoted line with its file and line number.',
   '- Report only what you reproduced. An empty findings list is a valid result.',
+  // Why: the user alone works on it, and a report that names a line of it is that work unasked (#548).
+  "- Public text (every README, a manual and whatever else the user rules' `## Public writing` covers) is the user's alone: you may read it, and where it and the code differ, the code wins. Nothing you return names it or asks for a change to it, a finding, its evidence and a not_checked item included; leave out an earlier round's finding on it, and judge one given to you not real. The one exception is a live credential in it: report or judge that as any finding, naming its file and line and quoting its value nowhere, the evidence and its commands' output included.",
   '- Severity: important = it can break a session, an install, a guard or the user\'s data, or leads an agent to do the wrong job; nit = real but low impact.',
 ].join('\n')
 
@@ -408,10 +410,10 @@ const FACTORS = [
   {
     key: 'drift-docs',
     title: 'Drift, docs and rollout',
-    question: 'What will go stale, which doc claims are already false, and does the pattern carry to the next projects?',
+    question: 'What will go stale, which claims in the docs for agents are already false, and does the pattern carry to the next projects?',
     checklist: [
       'Version pins and engine facts that will go stale: the engine version the files cite against `claude --version` and the installed versions; the plugin version pinned against installed and newest; MCP packages pinned in npx commands against `npm view <package> version`; linters and formatters pinned in package files, lockfiles or package-manager ids against installed. Give each pin with its file and line.',
-      'Every doc claim true of the code: counts, file names, commands, defaults and tables in the README, CLAUDE.md, the manual and the glossary, each checked against the code at HEAD.',
+      'Every claim in CLAUDE.md and the glossary true of the code: counts, file names, commands, defaults and tables, each checked against the code at HEAD.',
       'Tests that pin a doc claim or a version and will fail on the next engine or plugin update, and claims no test pins.',
       'Wiki conventions consistent between the rules file, the lead skill and the wiki itself (layout, index, dated claims, notes folders). Read the wiki; never write it.',
       "Rollout: the next projects are the other project folders the wiki's index lists. Does anything in the global layer assume this target (its paths, agents, plugin, tools)? Does anything the project layer needs lack the docs a next project would need to build its own?",

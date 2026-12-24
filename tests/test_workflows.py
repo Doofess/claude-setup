@@ -38,6 +38,7 @@ FACTORS = [
 ]
 READ_ONLY_ANCHOR = "READ-ONLY RULES"
 EVIDENCE_RULE = "Facts with evidence; no style nits; no findings about wording alone."
+PUBLIC_TEXT_ANCHOR = "- Public text"
 INTEGRITY = "Workflow integrity"
 
 # Names that belong to one project, and must be discovered from the target's files instead of written into the script:
@@ -331,6 +332,31 @@ class SetupReviewRunTest(unittest.TestCase):
         for c in self.by_role(out, "review") + self.by_role(out, "verify"):
             self.assertIn("`repo` in " + STATE_FILE, c["prompt"], c["label"])
             self.assertNotIn("env.CLAUDE_CODE_PLUGIN_DIRS", c["prompt"], c["label"])
+
+    def test_no_reviewer_or_verifier_judges_public_text(self):
+        # #550 (#548's decision 16, SIM 0069): a README and a manual are the user's alone. Every reviewer and verifier may
+        # read one and names none in what it returns, and no factor asks for a check of one; CLAUDE.md and the glossary,
+        # text for agents, are still checked against the code.
+        out = self.ok(args={"round": 2})
+        for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+            [rule] = [x for x in c["prompt"].splitlines() if x.startswith(PUBLIC_TEXT_ANCHOR)]
+            for token in ("README", "manual", "`## Public writing`", "earlier round", "not_checked"):
+                self.assertIn(token, rule, c["label"])
+            rest = c["prompt"].replace(rule, "")
+            for line in rest.splitlines():
+                if re.search(r"README|\bmanual\b", line):
+                    self.assertTrue(line.startswith("Start with "), (c["label"], line))  # where to read, not what to judge
+        for role in ("review", "verify"):
+            [drift] = [c for c in self.by_role(out, role) if c["label"].endswith("Drift, docs and rollout")]
+            self.assertRegex(drift["prompt"], r"CLAUDE\.md[^\n]*glossary[^\n]*against the code at HEAD")
+
+    def test_a_live_credential_is_the_one_finding_on_public_text_that_is_kept(self):
+        # #548's decision 50: a leak on a public page must reach the user. The report is a file others may read, so it
+        # names the place and never the value; the verifier gets the same rule, or it would judge the finding not real.
+        out = self.ok()
+        for c in self.by_role(out, "review") + self.by_role(out, "verify"):
+            [rule] = [x for x in c["prompt"].splitlines() if x.startswith(PUBLIC_TEXT_ANCHOR)]
+            self.assertRegex(rule, r"one exception[^.]*live credential[^.]*file and line[^.]*value", c["label"])
 
     def test_in_a_lead_agents_project_the_live_probe_starts_as_the_lead_command_does(self):
         # Spec #285 story 53: a probe from a plain session lacks the lead's settings and plugins, so a roster agent

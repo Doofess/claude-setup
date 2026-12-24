@@ -46,7 +46,8 @@ its commands below with `python3`.
 3. **Review.** `git fetch origin <baseRefName> pull/<n>/head`, then `git worktree add --detach <folder> <headRefOid>`,
    `<folder>` being `pre-merge-<owner>.<repo>-<n>` under the temp directory, one per PR; remove it before step 7, or
    if you stop sooner. If `git diff origin/<baseRefName>...<headRefOid>` is empty, go to step 6 with the line
-   `nothing to review`. Otherwise call both reviews with the Skill tool, in the same turn:
+   `nothing to review`. If the whole diff is public text placed or changed as the user asked, skip both reviews and go
+   on from step 4 to step 6's line for it. Otherwise call both reviews with the Skill tool, in the same turn:
    - skill `code-review`, args `high <PR url>` (no `--comment`: step 6 posts);
    - skill `mattpocock-skills:code-review`, args naming the fixed point `origin/<baseRefName>`; the worktree, where
      every git command runs (`git -C <folder> diff origin/<baseRefName>...HEAD`) and every file is read; the tracker,
@@ -56,10 +57,14 @@ its commands below with `python3`.
      `~/.claude/CLAUDE.md` by that path and the repository's lint configs, beside his smell baseline.
 
    If Matt's skill is missing (his plugin off or not installed), stop and tell the user. Wait for both results,
-   starting no other review of this PR. A review that fails or never reports, or loses an axis's report, runs once
-   more; if that fails too, stop and tell the user. A built-in or Standards finding that names a file outside the PR's
-   diff (`gh pr diff <PR url> --name-only`) means that review read something else: run it again. A Spec axis skipped
-   for want of an issue is complete.
+   starting no other review of this PR. Then drop each finding on public text (the global rules' `## Public writing`)
+   and each that asks for a change to it, even where a ticket does, right or wrong: it gets no verdict line, count,
+   follow-up or mention to the user. Two stay: a live credential in it, whose line goes to the user before the merge,
+   its value quoted nowhere; and a change to it in the diff that no ask of the user's covers, which you raise yourself
+   where no review does: it is taken back in step 5, its verdict naming only the path. A review that fails or never
+   reports, or loses an axis's report, runs once more; if that fails too, stop and tell the user. A built-in or
+   Standards finding that names a file outside the PR's diff (`gh pr diff <PR url> --name-only`) means that review read
+   something else: run it again. A Spec axis skipped for want of an issue is complete.
 4. **Check the findings.** Add findings of your own, merge needs both, each counted once where a review raises the same
    point: where the project names a DevOps manifest (the global rules' `## DevOps manifest`), one for each change to
    what an entry records that leaves the entry as it was; and each `release missing:` line that
@@ -99,8 +104,9 @@ its commands below with `python3`.
 6. **Record.** Write the verdicts to `pre-merge-<owner>.<repo>-<n>.txt` (owner and repository in lowercase; if it
    exists, read it first) in the system temp folder with the file-writing tool, not a shell heredoc or `echo`: the gate
    refuses any shell command whose text holds a merge, even as data. One line per finding (step 4's verdict,
-   `file:line`, what changed or why not), or the line `no findings` (`nothing to review` for an empty diff), and one
-   line per check step 5 notes (flaky, red on the base, unable to run). Then, before the fixes are pushed:
+   `file:line`, what changed or why not), or the line `no findings` (`nothing to review` for an empty diff,
+   `public text: placed or changed as the owner asked, not reviewed` where step 3 skipped both reviews), and one line per
+   check step 5 notes (flaky, red on the base, unable to run). Then, before the fixes are pushed:
 
    ```bash
    python "<this skill's folder>/gate.py" record <PR url> --head <headRefOid from step 2> --summary <file>
@@ -148,6 +154,7 @@ GitHub merges it.
 | "The fixes were big; review the head again" | One round: step 6 records them as its fixes. |
 | "I'll record now and look at the findings after the merge" | The record posts a comment saying the findings were checked. Record only after step 5. |
 | "`not changed: fine` will do for this one" | Each reason names what settles the finding, as step 4 says. |
+| "The finding on the README is right, so I'll mention it" | Public text is the user's alone: step 3 drops all but two kinds, right or wrong. |
 | "Auto-merge is on, so tell the user it's merged" | It merges when CI passes. Report it as on, then as merged when it is. |
 | "The gate is in the way; merge through `gh api` or the web page" | Never route around it. If the user wants a merge without review, they run `! gh pr merge ...` themselves. |
 | "Turn auto-merge on at PR creation, as usual" | Not any more: auto-merge goes on in step 7, after the record. |

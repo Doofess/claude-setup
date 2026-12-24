@@ -1600,6 +1600,43 @@ class FixStepTest(unittest.TestCase):
             self.assertIn(anchor, review)
         self.assertIn("`nothing to review`", self.step("6. **Record.**"))
 
+    def test_a_finding_on_public_text_is_dropped_before_anything_counts_it(self):
+        # #550 (#548's decision 4, SIM 0069): public text is the user's alone, so a finding on it, real or not, never
+        # reaches the verdict file. It goes before the rerun rule, as a page the diff leaves alone would read as a review
+        # of something else, and a ticket's missing line on such a page is a finding on it too (decision 2).
+        review = self.step("3. **Review.**")
+        drop = review.index("drop each finding on public text")
+        self.assertLess(review.index("wait for both results"), drop)
+        self.assertLess(drop, review.index("names a file outside the pr's diff"))
+        rule = review[drop:review.index("a review that fails or never reports")]
+        for anchor in ("`## public writing`", "asks for a change to it", "a ticket", "no verdict line", "count",
+                       "follow-up", "mention to the user"):
+            self.assertIn(anchor, rule)
+
+    def test_a_credential_in_public_text_and_a_change_nobody_asked_for_are_kept(self):
+        # #548's decision 43: a leak reaches the user, and an unasked change to his page is a fault of the pull request.
+        # No review knows what he asked for, so the session raises that one itself; its verdict names the path alone, as
+        # the wording is his.
+        review = self.step("3. **Review.**")
+        kept = review[review.index("two stay"):review.index("a review that fails or never reports")]
+        self.assertLess(review.index("drop each finding on public text"), review.index("two stay"))
+        self.assertRegex(kept, r"live credential[^;]*user[^;]*;")
+        for anchor in ("a change to it in the diff that no ask of the user's covers", "raise yourself", "taken back",
+                       "only the path"):
+            self.assertIn(anchor, kept.split(";", 1)[1])
+
+    def test_a_pull_request_of_public_text_the_user_asked_for_alone_is_recorded_with_one_fixed_line(self):
+        # #550 (#548's decisions 11 and 41): the gate still wants a record of the head, and a review of the page would be
+        # work on it unasked. The two review calls alone are skipped, as "not reviewed" says; step 5's checks still run.
+        fixed = "public text: placed or changed as the owner asked, not reviewed"
+        review = self.step("3. **Review.**")
+        placed = review[review.index("whole diff is public text placed or changed as the user asked"):
+                        review.index("otherwise call both")]
+        for anchor in ("skip both", "step 4", "step 6"):
+            self.assertIn(anchor, placed)
+        self.assertIn("`%s`" % fixed, self.step("6. **Record.**"))
+        self.assertEqual(self.flat(self.text()).count(fixed), 1)
+
     def test_smells_and_spec_findings_are_checked_like_any_other(self):
         # #347 (Q139, Q140): a smell is judged on the code; a missing requirement is fixed inside the PR's tickets and
         # goes to the user outside them, as scope creep does.
