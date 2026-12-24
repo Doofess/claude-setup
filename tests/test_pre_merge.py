@@ -1613,12 +1613,25 @@ class FixStepTest(unittest.TestCase):
                        "follow-up", "mention to the user"):
             self.assertIn(anchor, rule)
 
-    def test_a_pull_request_of_the_users_placed_files_alone_is_recorded_with_one_fixed_line(self):
-        # #550 (#548's decision 11): the gate still wants a record of the head, and a review of the page would be work on
-        # it unasked. The two review calls alone are skipped, as "not reviewed" says; step 5's checks still run.
-        fixed = "public text: placed as handed over, not reviewed"
+    def test_a_credential_in_public_text_and_a_change_nobody_asked_for_are_kept(self):
+        # #548's decision 43: a leak reaches the user, and an unasked change to his page is a fault of the pull request.
+        # No review knows what he asked for, so the session raises that one itself; its verdict names the path alone, as
+        # the wording is his.
         review = self.step("3. **Review.**")
-        placed = review[review.index("whole diff is public text the user handed over"):review.index("otherwise call both")]
+        kept = review[review.index("two stay"):review.index("a review that fails or never reports")]
+        self.assertLess(review.index("drop each finding on public text"), review.index("two stay"))
+        self.assertRegex(kept, r"live credential[^;]*user[^;]*;")
+        for anchor in ("a change to it in the diff that no ask of the user's covers", "raise yourself", "taken back",
+                       "only the path"):
+            self.assertIn(anchor, kept.split(";", 1)[1])
+
+    def test_a_pull_request_of_public_text_the_user_asked_for_alone_is_recorded_with_one_fixed_line(self):
+        # #550 (#548's decisions 11 and 41): the gate still wants a record of the head, and a review of the page would be
+        # work on it unasked. The two review calls alone are skipped, as "not reviewed" says; step 5's checks still run.
+        fixed = "public text: placed or changed as the owner asked, not reviewed"
+        review = self.step("3. **Review.**")
+        placed = review[review.index("whole diff is public text placed or changed as the user asked"):
+                        review.index("otherwise call both")]
         for anchor in ("skip both", "step 4", "step 6"):
             self.assertIn(anchor, placed)
         self.assertIn("`%s`" % fixed, self.step("6. **Record.**"))
