@@ -134,12 +134,7 @@ class CodeTest(TerminalsTest):
 
     def test_a_settings_file_that_is_a_link_stays_one(self):
         kept = self.pc.put("dotfiles/code.json", "{}")
-        link = self.pc.home / share.CODE_SETTINGS
-        link.parent.mkdir(parents=True)
-        try:
-            link.symlink_to(kept)
-        except OSError:
-            self.skipTest("this Windows account may make no link")
+        link = self.link(share.CODE_SETTINGS, kept)
         self.installed()
         self.assertTrue(link.is_symlink())
         self.assertIn(b"PowerShell", kept.read_bytes())

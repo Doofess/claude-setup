@@ -337,6 +337,16 @@ class InstallerTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         return PC(folder.name, parts, root)
 
+    def link(self, rel, to):
+        """Make rel, in the home, a link to the file `to`; the test is skipped where the system allows no link."""
+        link = self.pc.home / rel
+        link.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            link.symlink_to(to)
+        except OSError as error:
+            self.skipTest("this account may make no link: %s" % error)
+        return link
+
     def assertUnchanged(self, before):
         """Nothing was written, removed or touched since the snapshot before."""
         now = self.pc.snapshot()

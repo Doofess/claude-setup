@@ -106,8 +106,7 @@ def put_on_login_path(run):
     if on_path(run):
         return
     if run.choices[OPTION.key] and asked(run):
-        # Why resolve: a profile that is a link, into a dotfiles repository say, stays one.
-        file = login_files(run)[0].resolve()
+        file = login_files(run)[0]
         held = file.read_bytes() if file.exists() else b""
         run.write(file, held + (b"\n" if held and not held.endswith(b"\n") else b"") + MARKED.encode("ascii") + b"\n")
     if named_at_login(run):
