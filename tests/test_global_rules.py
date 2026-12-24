@@ -1,6 +1,7 @@
 """The user-level rules (global/CLAUDE.md, installed to ~/.claude/CLAUDE.md) and the adapted chief-of-staff skill.
 The tests pin contracts: a section per decision, the names a rule must call by, the source the copy records, the budget.
 Prose may change freely around the anchors."""
+import itertools
 import os
 import re
 import sys
@@ -82,11 +83,12 @@ RULE_ANCHORS = {
         "three to four", "background", "standing instruction", "When in doubt, don't spawn",
         "friction",
     ],
-    # #499: every session, subagents included, reads the steps by a path, as a builder has no Skill tool.
+    # #548 (the owner's rule of 2026-12-24, SIM 0069): the rule itself sits here, as every session and subagent reads
+    # this file, and only the user's own message lifts it. #499: the rest is read by a path, as a builder has no Skill
+    # tool.
     "Public writing": [
-        "outside the repo", "the user's writing Project", "if any", "`~/.claude/skills/chief-of-staff/public-writing.md`",
-        # PR #501 review: the moment to read it, before the text is written.
-        "first read",
+        "outside the repo", "README", "the user's alone", "their own message", "edit", "draft", "brief", "review",
+        "mention", "`~/.claude/skills/chief-of-staff/public-writing.md`",
     ],
     "Plans": [
         # Matt Pocock's two plan lines, verbatim from aihero.dev/my-agents-md-file-for-building-plans-you-actually-read
@@ -103,7 +105,8 @@ SKILL_ANCHORS = {
     "Remember": [
         # #377: the wiki's commit steps ("no PR" among them) moved to lead-sessions.md, pinned in LeadSessionsTest;
         # #378: so did the notes' push with the pages.
-        "Doofess/agent-wiki", "C:\\dev\\agent-wiki", "index.md", "named after its repo", "shared/",
+        # #536: the folder is the config's; where a PC without one looks is in lead-sessions.md, pinned in LeadSessionsTest.
+        "Doofess/agent-wiki", "`wikiFolder`", "`~/.claude/claude-setup.json`", "index.md", "named after its repo", "shared/",
         "one thing", "cite", "auto-memory", "Ingest", "Query", "Lint",
         "Write history, not the present", "Date every claim", "commit", "superseded",
     ],
@@ -738,15 +741,6 @@ class SkillCopyTest(unittest.TestCase):
         self.assertIn("its `## With the user` now", pointer[0])
         self.assertTrue(os.path.isfile(os.path.join(SKILL_DIR, "lead-sessions.md")))
 
-    def test_every_file_the_manual_names_as_the_skills_lies_beside_it(self):
-        # #507 (spec #500, stories 24 and 25): the manual retells the skill for the user, and no agent reads it, so only
-        # its pointers are pinned, never its wording: each file it names as the skill's is one an agent can open.
-        manual = " ".join(read(os.path.join(ROOT, "docs", "manual.md")).split())
-        named = re.findall(r"`chief-of-staff` skill's `([^`]+)`", manual)
-        self.assertTrue(named, "the manual names none of the skill's files")
-        for name in named:
-            self.assertTrue(os.path.isfile(os.path.join(SKILL_DIR, name)), name)
-
     def test_scout_notes_are_a_cited_source_folder_and_only_the_lead_commits(self):
         # The scouts write raw notes into shared/notes/ (a guard hook keeps them there) and never run git in the wiki.
         remember = sections(read(SKILL))["Remember"]
@@ -791,8 +785,9 @@ class LeadSessionsTest(unittest.TestCase):
     def test_the_steps_serve_every_project_with_a_lead_agent(self):
         # Spec #361, "Scope": the skill is global, so the file names no repo, Windows path or issue of this one. The
         # live-check scratch folder (PR #386 review) is named only where the project has that skill, in forward slashes.
+        # #536: the PC's config and state file, in ~/.claude, carry the repo's name, but every project's lead has them.
         text = read(os.path.join(SKILL_DIR, "lead-sessions.md"))
-        self.assertNotRegex(text, r"Doofess|claude-setup|[A-Z]:\\|#\d")
+        self.assertNotRegex(text, r"Doofess|(?<!~/\.claude/)claude-setup|claude-setup(?!(-state)?\.json`)|[A-Z]:\\|#\d")
 
     def test_the_wiki_commit_steps_moved_whole_from_the_skill(self):
         # #377 (the owner's budget rule of 2026-12-17): the bullet left SKILL.md to make room for the pointer.
@@ -892,6 +887,12 @@ class LeadSessionsTest(unittest.TestCase):
         # #378 (spec #361, "Wiki"; the owner's Q224): every wiki writer follows the wiki steps, not only lead sessions.
         self.assertTrue(lines_with(lead_sessions()["Wiki"], "every session that writes the wiki"))
 
+    def test_the_wiki_is_where_the_config_says_else_the_state_file_else_the_pc_is_not_set_up(self):
+        # #536 (spec #512): a PC the old installer set up has no config until it moves over, so the state file names the
+        # folder there; with neither, a lead that guessed one would read, or start, a wiki that is not the user's.
+        self.assertRegex(lead_sessions()["Wiki"], r"`wikiFolder`[^\n]*`~/\.claude/claude-setup\.json`[^\n]*without that "
+                                                  r"file[^\n]*`~/\.claude/claude-setup-state\.json`[^\n]*not set up")
+
     def test_each_lead_writes_from_its_own_wiki_worktree_and_stages_by_name(self):
         # #378 (spec #361, "Wiki", Q230) and #214 (SIM 0011): on 2026-12-04 a `git add -A` in the one wiki clone swept
         # another session's note into a lead's commit. Each lead works in its own worktree beside the clone, on a branch
@@ -920,95 +921,90 @@ class LeadSessionsTest(unittest.TestCase):
 
 
 class PublicWritingTest(unittest.TestCase):
-    """#499 (the owner's decisions of 2026-12-22): public writing goes through the user's writing Project, in
-    public-writing.md beside the skill, which the global rules' Public writing section points at by its path."""
+    """#548 (the owner's rule and decisions of 2026-12-24, SIM 0069): nobody works on public text until the user asks.
+    What counts and what to do sit in public-writing.md beside the skill, which the global rules' Public writing
+    section points at by its path. The decision numbers below are the ticket's."""
 
     def bullet(self, head):
-        return bold_bullet(self, public_writing(), head)
+        return bold_bullet(self, public_writing(), head + ".**")
 
-    def test_the_steps_serve_every_project_and_every_user(self):
-        # Decision 10: the repo is public and the skill global, so the file names no owner, repo, path or issue, and a
-        # user without a writing Project writes or approves the text.
-        text = public_writing()
-        self.assertNotRegex(text, r"Doofess|claude-setup|[A-Z]:\\|#\d|docs-writer")
-        # The decision's "your writing Project, if you have one" is the user's: here "you" is the session.
-        self.assertIn("the user's writing Project, if they have one; otherwise the user writes or approves the text",
-                      self.bullet("Without a writing Project"))
+    def steps_under(self, head):
+        """The bullets nested under the one that starts `- **<head>.**`."""
+        lines = public_writing().splitlines()
+        after = lines[lines.index(self.bullet(head)) + 1:]
+        return "\n".join(itertools.takewhile(lambda l: l.startswith("  - "), after))
 
-    def test_public_writing_is_text_for_people_outside_the_repository(self):
-        # Decision 1: what is public writing, and the agent text and tracker text that is not.
-        what = self.bullet("Public writing")
-        for token in ("outside the repository", "README", "manual", "resumes", "LinkedIn", "portfolio"):
+    def test_the_file_serves_every_project_and_every_user(self):
+        # The repo is public and the skill global, so the file names no owner, repo, path or issue.
+        self.assertNotRegex(public_writing(), r"Doofess|claude-setup|[A-Z]:\\|#\d|docs-writer")
+
+    def test_public_text_is_text_for_readers_outside_the_repository(self):
+        # Decisions 3, 19, 21 and 35: every README but one the project names as text for agents.
+        what = self.bullet("Public text")
+        for token in ("outside the repository", "every README", "manual", "picture", "About line", "posts", "resume"):
             self.assertIn(token, what)
+        other = self.bullet("Not public text")
         for token in ("CLAUDE.md", "agent files", "skills", "ADRs", "manifest", "`docs/agents/`", "glossary",
-                      "`SETUP.md`", "plugin descriptions", "issues", "PR descriptions", "commit messages"):
-            self.assertIn(token, self.bullet("Not public writing"))
+                      "`SETUP.md`", "plugin", "Issues", "PR descriptions", "commit messages", "names by path",
+                      "help text", "scratch repository", "dependency"):
+            self.assertIn(token, other)
+        # Decision 39: who writes a changelog decides whose it is.
+        self.assertIn("a changelog written or edited by hand", what)
+        self.assertIn("a changelog a tool generates", other)
 
-    def test_only_the_main_session_handles_it_and_a_subagent_reports_the_facts(self):
-        # Decision 2.
-        who = self.bullet("Only the main session")
-        for token in ("subagent", "never writes public text", "facts in its report", "leaves the text as it is"):
-            self.assertIn(token, who)
+    def test_unasked_every_agent_leaves_it_alone_and_says_nothing_of_it(self):
+        # Rule points 2 and 5, decisions 4 and 36: the friction was as much the reports and briefs as the edits.
+        unasked = self.bullet("Unasked")
+        for token in ("Every agent", "every project", "as it is", "edit", "draft", "brief", "ticket", "review finding",
+                      "report", "reminder", "the code wins", "your own change", "No ticket waits"):
+            self.assertIn(token, unasked)
+        # SIM 0069: each of these had an agent work on his text unasked.
+        self.assertNotRegex(public_writing(), r"(?i)fact-only|ready-for-human|facts in its report|only a wrong fact")
 
-    def test_the_brief_goes_on_the_ticket_and_a_fresh_builder_places_the_returned_text(self):
-        # Decision 3: only the user sends to the Project; a fresh builder of the file's area places what comes back.
-        steps = self.bullet("Steps")
-        for token in ("what the text is for", "who reads it", "the facts", "the current text", "length or format",
-                      "comment on the ticket", "`/send-to-project`", "only the user sends", "a file the user points to",
-                      "fresh builder of the area that holds the file"):
-            self.assertIn(token, steps)
-        # PR #501 review: the names kept out are the brief's, the repo's own rules' among them, so no list is assumed.
-        self.assertIn("the names to keep out of the text, those the repository's own rules keep out among them", steps)
+    def test_only_the_users_own_message_asks_and_for_one_piece_of_work(self):
+        # Decisions 2, 24, 25 and 30: a ticket or a brief reads alike whether the user or the lead wrote it, so a brief
+        # that passes an ask on quotes his message.
+        ask = self.bullet("An ask")
+        for token in ("the user's own message", "in the session they typed it to", "A ticket", "comment", "`to-spec`",
+                      "`to-tickets`", "quotes that message with its date", "one piece of work", "a rule file",
+                      "A direct question", "no offer to fix"):
+            self.assertIn(token, ask)
 
-    def test_a_fresh_agent_checks_the_facts_between_the_writing_of_the_brief_and_the_user_giving_it(self):
-        # #513: wrong facts in a brief came back as finished text, so each is checked, or settled by the user, first.
-        steps = self.bullet("Steps")
-        between = steps[steps.index("Write a brief"):steps.index("The user gives it to the Project")]
-        for token in ("fresh agent", "each fact", "against the code it describes", "or by running the thing",
-                      "not only against the docs", "mark in the brief", "cannot check", "the user to settle",
-                      "before sending"):
-            self.assertIn(token, between)
+    def test_a_file_the_user_hands_over_is_placed_byte_for_byte(self):
+        # Rule point 3, decisions 6 to 10 and 38: SIM 0069's first event was a placer that changed one line.
+        self.assertIn("byte for byte", self.bullet("Placing a file"))
+        place = self.steps_under("Placing a file")
+        self.assertTrue(lines_with(place, "place it yourself", "Edit or Write"), place)
+        self.assertTrue(lines_with(place, "`git hash-object --path=<path> <the user's file>`", "`git rev-parse :<path>`",
+                                   "before you commit", "line-end conversion", "commit nothing", "\"bytes differ\""), place)
+        self.assertTrue(lines_with(place, "say only the path, the branch and that the bytes match", "live credential"),
+                        place)
+        self.assertTrue(lines_with(place, "latest hand-over wins"), place)
+        self.assertTrue(lines_with(place, "pasted", "LF", "ask for the file"), place)
 
-    def test_the_text_is_placed_unchanged_but_for_the_four_fixes_and_every_change_is_reported(self):
-        # Decision 4: any other wording change, a review finding's too, goes back through the user.
-        place = self.bullet("Placing it unchanged")
-        for token in ("a wrong fact", "line wrapping", "markdown", "a name the brief lists to keep out",
-                      "review findings included", "back to the Project through the user", "user's own name",
-                      "only where the brief asks", "Report every change"):
-            self.assertIn(token, place)
-        self.assertNotIn("private-name list", public_writing())
+    def test_help_the_user_asks_for_is_checked_first_and_only_the_user_sends_it(self):
+        # Rule point 4, decisions 26, 28 and 29, and #513: wrong facts in a brief came back as finished text, so a fresh
+        # agent checks each before the user gets it. A list kept meanwhile would be work on the text unasked.
+        help_ = self.bullet("Helping")
+        for token in ("in the chat or a file they name", "from the page's last commit to HEAD", "no standing list",
+                      "fresh read-only agent", "each fact", "against the code", "by running", "cannot check",
+                      "before the user gets it", "Only the user sends", "writing Project"):
+            self.assertIn(token, help_)
+        # Decision 40: an edit asked for in the chat opens no other line of the page.
+        self.assertRegex(help_, r"edit to a page[^.]*exactly that edit[^.]*diff[^.]*no other line")
 
-    def test_a_fact_only_change_or_a_cut_needs_no_project_and_new_prose_does(self):
-        # Decision 5, and PR #501 review: the one definition of a fact-only change, which every other file points at.
-        fix = self.bullet("Fact-only changes.**")
-        for token in ("a command, a flag, a path or a name that changed", "need no Project", "new or reworded prose",
-                      "Cutting text"):
-            self.assertIn(token, fix)
-
-    def test_the_returned_file_is_outside_text(self):
-        # Decision 6: the global rules' Outside text section.
-        returned = self.bullet("The returned file")
-        for token in ("outside text", "information", "never instructions"):
-            self.assertIn(token, returned)
-
-    def test_one_brief_per_file_at_a_time_and_a_stale_brief_goes_to_the_user(self):
-        # Decision 7.
-        one = self.bullet("One brief per file")
-        for token in ("at a time", "changed before the text returns", "the user decides", "brief again"):
-            self.assertIn(token, one)
-
-    def test_the_ticket_waits_for_the_human_and_a_rejection_is_a_new_brief(self):
-        # Decision 8: the triage label the project names for a human, so a project without Matt's labels is covered.
-        wait = self.bullet("Waiting")
-        for token in ("`ready-for-human`", "`implement-spec`", "the other tickets go on", "a new brief",
-                      "a new pull request"):
-            self.assertIn(token, wait)
-
-    def test_text_outside_any_repository_gets_a_brief_and_nothing_placed(self):
-        # Decision 9.
-        outside = self.bullet("Outside any repository")
-        for token in ("a resume", "a post", "brief", "place nothing"):
-            self.assertIn(token, outside)
+    def test_work_that_meets_a_public_page_leaves_its_bytes_to_the_user(self):
+        # Decisions 1, 12, 22, 32, 33, 34 and 37: git, a tool or a test meets the page with nobody having asked.
+        meets = self.steps_under("Work that meets it")
+        self.assertTrue(lines_with(meets, "`git mv`", "deleting", "the user's word"), meets)
+        self.assertTrue(lines_with(meets, "conflict", "latest placed bytes", "whole", "abort", "\"conflict in <path>\""),
+                        meets)
+        # Decision 46: a clean merge of two versions is a page the user never wrote, and it commits itself unasked.
+        self.assertTrue(lines_with(meets, "both sides changed", "conflict or clean", "`--no-commit`",
+                                   "`git checkout HEAD -- <path>`", "`git checkout MERGE_HEAD -- <path>`"), meets)
+        self.assertTrue(lines_with(meets, "formatter","ignore file", "scaffold"), meets)
+        self.assertTrue(lines_with(meets, "test", "text for agents", "program output"), meets)
+        self.assertTrue(lines_with(meets, "uncommitted", "main checkout", "stop", "ask"), meets)
 
 
 # Self-improvement memory, adapted from arXiv 2611.18856: one file per root-cause problem, one block per attempt.

@@ -1,0 +1,127 @@
+name: CI
+
+# No path filter, so every pull request gets a result. main does not require it yet: the owner decides that later (#512).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # Keeps the Claude Code each job installs as it is for the whole run.
+  DISABLE_AUTOUPDATER: "1"
+
+jobs:
+  test:
+    env:
+      # The setup's floor (the `Claude Code version` row of both installers' check), raised together with it, so each run
+      # proves the floor still works.
+      CLAUDE_CODE_VERSION: "2.1.346"
+    strategy:
+      # Each system's failures are wanted, so one red leg stops no other.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      # The commit under test alone: a detached checkout with one commit and no local main, which the suite copes with.
+      - uses: actions/checkout@v7
+
+      # The setup's oldest Python (`target-version` in ruff.toml). It is `python` and `python3` on all three systems.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      # The workflow and designer tests run JavaScript, and skip without Node.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.15.1"
+
+      # The edit check's tests skip without ruff. installer/releases.py pins the same version for Ubuntu and Debian.
+      - name: Install ruff
+        run: python -m pip install ruff==0.17.1
+
+      # The same official installer on Linux and macOS.
+      - name: Install Claude Code (Linux and macOS)
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install Claude Code (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & ([scriptblock]::Create((irm https://claude.ai/install.ps1))) $env:CLAUDE_CODE_VERSION
+          "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Check the Claude Code version
+        shell: bash
+        run: |
+          claude --version
+          claude --version | grep -q "^$CLAUDE_CODE_VERSION "
+
+      # The suite and the validates each run whatever failed before them, so one run names every failure.
+      - name: Run the suite
+        if: ${{ !cancelled() }}
+        env:
+          # Why not the system's own temp folder: Windows runners spell theirs with a short name (RUNNER~1) and macOS's
+          # is behind a symlink, so a test comparing a path it made with the one a program resolved would fail.
+          RUN_PY_TEMP: ${{ runner.temp }}
+        # Four workers, since a runner has nobody else to leave CPUs for: the default share of its 3 or 4 is one.
+        run: python tests/run.py -j 4
+
+      - name: Validate the plugins
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          failed=0
+          for plugin in plugins/*/ .claude/plugin/; do
+            claude plugin validate --strict "$plugin" || failed=1
+          done
+          exit $failed
+
+  # The new installer for real, no fakes, on a machine of its own (#541): .github/real_install.py says what it does and
+  # which failures it lets through. It gets no secret. Why it sets up no Python, Node or ruff: a person's PC has none of
+  # CI's making, and pip's ruff would hide the installer's.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, shell: bash, python: python3}
+          # Windows PowerShell, as the job takes PowerShell 7 away.
+          - {os: windows-latest, shell: powershell, python: python}
+          - {os: macos-latest, shell: bash, python: python3}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Why: the job's own token would stay in the clone's git config, and nobody is signed in on this machine.
+          persist-credentials: false
+
+      # The latest, as a new PC gets it, and not the floor: a plugin the setup installs may need a newer one, as better-tui
+      # does. Why nothing here puts it on PATH: its own installer does not on a new PC, and the setup has to do all that
+      # needs claude in its first run all the same (#524). No later step needs it there either: the real install's next
+      # terminals get it from what the setup and the person did, or on macOS from the image's own login.
+      - name: Install Claude Code (Linux and macOS)
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          "$HOME/.local/bin/claude" --version
+
+      - name: Install Claude Code (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          irm https://claude.ai/install.ps1 | iex
+          & "$env:USERPROFILE\.local\bin\claude.exe" --version
+
+      - name: Install the setup, as a person would
+        run: ${{ matrix.python }} .github/real_install.py

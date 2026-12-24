@@ -190,6 +190,16 @@ class DevopsManifestTest(unittest.TestCase):
     def test_the_manifest_keeps_the_format(self):
         self.assertEqual(problems(MANIFEST), [])
 
+    def test_the_public_pages_entries_record_only_whose_they_are(self):
+        # #550 (#548's decision 23, SIM 0069): the pages are the user's alone, so an entry that said what one holds would
+        # go stale at each file he hands over, and an agent would have to read the page to mend it.
+        with open(MANIFEST, "rb") as f:
+            features = tomllib.load(f)["feature"]
+        for id_, does in (("docs-manual", "docs/manual.md is the owner's page, placed on request."),
+                          ("docs-readme", "README.md and terminal/README.md are the owner's pages, placed on request.")):
+            with self.subTest(id_):
+                self.assertEqual((features[id_]["does"], features[id_]["area"]), (does, "docs-writer"))
+
     def test_claude_md_names_the_manifests_path(self):
         # Why: the global rules' `## DevOps manifest` binds a session only where the project's CLAUDE.md names the path.
         with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:

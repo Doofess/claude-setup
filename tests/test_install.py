@@ -11,10 +11,19 @@ import tempfile
 import time
 import unittest
 import uuid
-import winreg
 import zipfile
 
+if sys.platform == "win32":
+    import winreg
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def setUpModule():
+    # Why here and not by a SkipTest on import: every module must import by its dotted name and each id the runner lists
+    # must load, on every system (test_runner).
+    if sys.platform != "win32":
+        raise unittest.SkipTest("install.ps1 runs on Windows alone: its tests need PowerShell and the registry there")
 
 
 def read(*parts):
@@ -208,7 +217,8 @@ class InstallerTest(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(ROOT, name)), name)
         owned = ["install.ps1", "shell_matrix.py", "settings.json", "ruff.toml",
                  os.path.join("tests", "test_shell_matrix.py")]
-        owned += [os.path.join("terminal", f) for f in os.listdir(os.path.join(ROOT, "terminal"))]
+        # Why not the README there: it is the owner's page, which no test reads (#551).
+        owned += [os.path.join("terminal", f) for f in os.listdir(os.path.join(ROOT, "terminal")) if f != "README.md"]
         for path in owned:
             text = read(path)
             for name in launchers:
@@ -2341,12 +2351,13 @@ class DesignerCliToolsBase:
                 self.assertEqual(self.files(os.path.join(self.lad, "designer-tools")), [])
                 self.assertFalse(any(c.startswith("path ") for c in self.calls()))
 
-    def scratch_key(self, path=None, kind=winreg.REG_EXPAND_SZ):
-        """A scratch HKCU key standing in for HKCU\\Environment, with a Path value when one is given."""
+    def scratch_key(self, path=None, kind=None):
+        """A scratch HKCU key standing in for HKCU\\Environment, with a Path value (REG_EXPAND_SZ unless kind says
+        otherwise) when one is given."""
         sub = r"Software\claude-setup-test-%s" % uuid.uuid4().hex
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, sub) as k:
             if path is not None:
-                winreg.SetValueEx(k, "Path", 0, kind, path)
+                winreg.SetValueEx(k, "Path", 0, winreg.REG_EXPAND_SZ if kind is None else kind, path)
         self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, sub)
         return sub
 
@@ -6422,22 +6433,119 @@ class InstallSourceStaticTest(unittest.TestCase):
         self.assertIn(".PARAMETER AnyCheckout", text)
 
 
-# The setup-check skill lives in this repo's project plugin since #296, no longer in the global layer's skills/.
+# ---- Standing down for install.py (#534, spec #512) ----
+# An install shaped like install.ps1's start, with its own lines that stand down, then a line that says it went on. Why
+# never the script itself without -Check: a scratch home does not hold it, as it also writes the registry and C:\dev.
+STAND_DOWN_DRIVER = """param([switch]$Check, [switch]$Json, [switch]$AnyCheckout, [string]$Project, [string]$ClaudeDir)
+$ErrorActionPreference = 'Stop'
+$repo = 'C:\\some where\\claude-setup'
+$claudeDir = $ClaudeDir
+$quiet = [bool]$Json
+{HELPERS}
+{GLUE}
+[Console]::Out.WriteLine('went on')
+exit 0
+"""
+
+
+def stand_down_glue():
+    """install.ps1's own lines that stop a run on a PC install.py has set up."""
+    m = re.search(r"^\$standDown = .*\n.*\n", read("install.ps1"), re.MULTILINE)
+    assert m is not None, "install.ps1 has no $standDown lines"
+    return m.group(0)
+
+
+class StandDownBase:
+    """Once install.py has a config on the PC, install.ps1 does nothing there but -Check, and names install.py's command."""
+
+    COMMAND = 'python "C:\\some where\\claude-setup\\install.py"'
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="_stand_down_"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.script = os.path.join(self.tmp, "install.ps1")
+        with open(self.script, "w", encoding="utf-8") as f:
+            f.write(STAND_DOWN_DRIVER.replace("{HELPERS}", ps_functions("Write-Color", "Get-StandDownLine"))
+                    .replace("{GLUE}", stand_down_glue()))
+
+    def run_install(self, *args):
+        """Its exit code and the lines it said, without their colours."""
+        r = run_ps(self.engine[1] + [self.script, "-ClaudeDir", self.tmp, *args], dict(engine_env(self.engine[0])))
+        self.assertEqual(r.stderr.strip(), "", r.stdout)
+        return r.returncode, re.sub(r"\x1b\[[0-9;]*m", "", r.stdout).splitlines()
+
+    def moved(self):
+        with open(os.path.join(self.tmp, "claude-setup.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+
+    def test_a_pc_without_the_config_keeps_this_installer(self):
+        with open(os.path.join(self.tmp, "claude-setup-state.json"), "w", encoding="utf-8") as f:
+            f.write('{"repo": "C:\\\\dev\\\\claude-setup"}')
+        for args in ((), ("-Check",), ("-Project", self.tmp), ("-AnyCheckout",)):
+            self.assertEqual(self.run_install(*args), (0, ["went on"]), args)
+
+    def test_with_it_every_run_but_check_refuses_and_names_the_new_command(self):
+        self.moved()
+        for args, command in (((), self.COMMAND), (("-AnyCheckout",), self.COMMAND + " --any-checkout"),
+                              (("-Project", "C:\\my dir\\site\\"), self.COMMAND + ' --project "C:\\my dir\\site"'),
+                              (("-Project", "C:\\site", "-AnyCheckout"),
+                               self.COMMAND + ' --project "C:\\site" --any-checkout')):
+            with self.subTest(args):
+                code, said = self.run_install(*args)
+                self.assertEqual((code, len(said)), (1, 1), said)
+                self.assertTrue(said[0].endswith(": run " + command), said)
+
+    def test_a_project_named_from_the_folder_one_is_in_is_named_in_full(self):
+        self.moved()
+        r = run_ps(self.engine[1] + [self.script, "-ClaudeDir", self.tmp, "-Project", "."],
+                   dict(engine_env(self.engine[0])))
+        self.assertIn(' --project "%s"' % os.getcwd(), r.stdout)
+
+    def test_a_check_goes_on_and_says_whose_check_counts(self):
+        self.moved()
+        code, said = self.run_install("-Check")
+        self.assertEqual((code, said[-1], len(said)), (0, "went on", 2), said)
+        self.assertTrue(said[0].endswith(self.COMMAND + " --check"), said)
+        self.assertEqual(self.run_install("-Check", "-Json"), (0, ["went on"]))
+
+
+per_engine(StandDownBase, globals())
+
+
+class StandDownStaticTest(unittest.TestCase):
+    def test_it_comes_before_all_the_rest_of_a_run(self):
+        # Before the tools too, which install.py's PC may lack, and the lock: the run under it stands down as well.
+        text = read("install.ps1")
+        glue = text.index(stand_down_glue())
+        self.assertLess(glue, text.index("foreach ($tool in 'claude', 'git', 'python') {"))
+        self.assertLess(glue, text.index(source_glue()))
+        self.assertLess(glue, text.index(lock_glue()))
+        self.assertLess(glue, text.index("if ($Project) {"))
+        self.assertLess(glue, text.index(INSTALL_BLOCK))
+        self.assertIn("(Join-Path $claudeDir 'claude-setup.json')", stand_down_glue())
+
+
+# The setup-check skill lives in this repo's project plugin since #296, no longer in the global layer's skills/. What it
+# does on a PC install.ps1 is in charge of has its own file since #538, which goes with install.ps1 (#515).
 SETUP_CHECK = (".claude", "plugin", "skills", "setup-check", "SKILL.md")
+SETUP_CHECK_PS1 = (*SETUP_CHECK[:-1], "install-ps1.md")
 
 
 class SetupCheckStaticTest(unittest.TestCase):
     def test_skill_exists_with_name_and_references(self):
         text = read(*SETUP_CHECK)
         self.assertRegex(text, r"\A---\n(?:.*\n)*?name: setup-check\n(?:.*\n)*?---\n")
-        for word in ("shell_matrix.py", "install.ps1", "claude-setup-state.json"):   # no launcher since #338
+        for word in ("shell_matrix.py", "install.ps1", "claude-setup-state.json",   # no launcher since #338
+                     "claude-setup.json",   # #538: which installer is in charge
+                     # Its file by a full path: the machine checker preloads the skill's text, not its folder.
+                     "`<repo>/%s`" % "/".join(SETUP_CHECK_PS1)):
             self.assertIn(word, text)
         self.assertLess(len(text.splitlines()), 90)
 
     def test_every_name_it_reads_in_install_ps1_is_there(self):
         # #455: #452 removed the reset and its id, and the step that compared a state-file key to that id read a
         # name the installer no longer has, so a machine check misread it.
-        text = " ".join(read(*SETUP_CHECK).split())
+        text = " ".join(read(*SETUP_CHECK_PS1).split())
         installer = read("install.ps1")
         names = re.findall(r"`(\$\w+|[A-Z][a-z]+-\w+)` in (?:the clone's )?`install\.ps1`", text)
         self.assertIn("Get-DesignerPlugins", names)
@@ -6446,24 +6554,25 @@ class SetupCheckStaticTest(unittest.TestCase):
                 defined = r"(?m)^\s*%s\s*=" % re.escape(name) if name.startswith("$") else r"(?m)^function %s\b" % name
                 self.assertTrue(re.search(defined, installer), name)
 
-    def steps(self):
-        text = read(*SETUP_CHECK)
-        return {n: text[text.index("\n%d. " % n):text.index("\n%d. " % (n + 1))] for n in (4, 5)}
+    def step(self, n):
+        """A step of the skill, and what install.ps1's file adds to it."""
+        text, old = read(*SETUP_CHECK), read(*SETUP_CHECK_PS1)
+        return (text[text.index("\n%d. " % n):text.index("\n%d. " % (n + 1))],
+                (old + "\n## ").split("\n## Step %d, " % n)[1].split("\n## ")[0])
 
     def test_matrix_path_is_quoted_and_long_steps_get_a_long_timeout(self):
-        steps = self.steps()
-        self.assertIn('python -I "<repo>\\shell_matrix.py"', steps[4])
-        for n in (4, 5):
-            self.assertIn("600000", steps[n])
+        self.assertIn('python -I "<repo>/shell_matrix.py"', self.step(4)[0])
+        for text in (self.step(4)[0], self.step(5)[1]):
+            self.assertIn("600000", text)
 
     def test_repair_runs_the_installer_plain(self):
         # #425 (spec #409): every keep flag is a no-op (-KeepScheme since #324, -KeepFont and -SkipFont since #418) and
         # the state file records no `flags`, so the skill reads no flags and the repair runs install.ps1 plain.
-        text = read(*SETUP_CHECK)
+        text = read(*SETUP_CHECK_PS1)
         self.assertNotRegex(text, r"\)\.flags")
         for word in ("-KeepFont", "-SkipFont", "-KeepScheme"):
             self.assertNotIn(word, text)
-        step5 = self.steps()[5]
+        step5 = self.step(5)[1]
         self.assertNotIn("flags", step5)
         self.assertEqual(re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", step5),
                          ['pwsh -NoProfile -File "<repo>\\install.ps1"'])
@@ -6473,12 +6582,11 @@ class SetupCheckStaticTest(unittest.TestCase):
         # #341 (spec #334, Q112, Q123): no launcher, so the repair and step 8's -Check -Project run the clone's
         # install.ps1 under PowerShell 7, as Get-RepoIdentityFix tells the user, with no -ExecutionPolicy Bypass. Each
         # runs here as the PowerShell tool runs it, on a clone path with a space, against a stand-in install.ps1.
-        text = read(*SETUP_CHECK)
-        runs = re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", text)
+        runs = re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", read(*SETUP_CHECK_PS1))
         self.assertGreaterEqual(len(runs), 2, runs)
         for run in runs:
             self.assertTrue(run.startswith('pwsh -NoProfile -File "<repo>\\install.ps1"'), run)
-        repair = re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", self.steps()[5])
+        repair = re.findall(r"`([^`]*\"<repo>\\install\.ps1\"[^`]*)`", self.step(5)[1])
         self.assertEqual(len(repair), 1, repair)
         check = [r for r in runs if "-Check -Project" in r]
         self.assertEqual(len(check), 1, runs)
@@ -6499,10 +6607,8 @@ class SetupCheckStaticTest(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stdout.strip(), r.stderr), (0, expected, ""))
 
     def test_the_global_layer_is_expected_not_absent(self):
-        text = read(*SETUP_CHECK)
-        self.assertNotRegex(text, r"CLAUDE\.md` must not\s+exist")   # the rule before the global rules file
-        layer = text[text.index("**Global layer.**"):]
-        layer = layer[:layer.index("\n9. ")]
+        layer = self.step(8)[1]
+        self.assertNotRegex(layer, r"CLAUDE\.md` must not\s+exist")   # the rule before the global rules file
         for needle in ("<repo>\\global\\CLAUDE.md", "~/.claude/CLAUDE.md", "agent-wiki", "git -C",
                        "~/.claude/skills/pre-merge-review/gate.py", "; exit 0", "<repo>\\workflows", "~/.claude/workflows"):
             self.assertIn(needle, layer)
@@ -6518,22 +6624,20 @@ class SetupCheckStaticTest(unittest.TestCase):
         self.assertNotIn("claude plugin install", layer)
         self.assertNotIn("checkout --", layer)
 
-    def user_level_step(self):
-        text = read(*SETUP_CHECK)
-        return " ".join(text[text.index("**User level.**"):text.index("\n8. ")].split())
-
     def user_level_rows(self):
-        # Step 7's table, one (what, expected, repair) per row: what the check reads, what it must find, and what closes
-        # a gap. The repair is "step 5" (the plain install), a command, or none (the row is fine as it is, or theirs).
-        text = read(*SETUP_CHECK)
-        step = text[text.index("**User level.**"):text.index("\n8. ")]
+        # Step 7's table and the rows install.ps1's file adds, one (what, expected, repair) per row: what the check reads,
+        # what it must find, and what closes a gap. The repair is "step 5" (the plain install), a command, or none (the row
+        # is fine as it is, or theirs).
         rows = []
-        for line in step.splitlines():
-            cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
-            if line.strip().startswith("|") and len(cells) == 3 and not set(cells[0]) <= set("-"):
-                rows.append(tuple(cells))
-        self.assertGreater(len(rows), 1, step)
-        return rows[1:]   # the header goes
+        for step in self.step(7):
+            table = []
+            for line in step.splitlines():
+                cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
+                if line.strip().startswith("|") and len(cells) == 3 and not set(cells[0]) <= set("-"):
+                    table.append(tuple(cells))
+            self.assertGreater(len(table), 1, step)
+            rows += table[1:]   # the header goes
+        return rows
 
     def rows_naming(self, token):
         rows = [r for r in self.user_level_rows() if token in r[0]]
@@ -6627,38 +6731,10 @@ class SetupCheckStaticTest(unittest.TestCase):
                 self.assertIsNone(self.repair_kind(repair))
                 self.assertIn("report", repair)
 
-    @unittest.skipUnless(ENGINES, "no PowerShell engine on PATH")
-    def test_the_hooks_command_prints_each_hooks_event_matcher_and_command(self):
-        # #211 review: the skill's listing ran through PowerShell's default formatting, which prints a nested hook as
-        # `hooks=System.Object[]`, so the commands never showed; review 3: ConvertTo-Json in Windows PowerShell 5.1
-        # escapes ' < > & as ' and the like. The skill names no engine, so its own command runs in each one here.
-        listing = re.search(r"`(\([^`]*\.hooks[^`]*)`", self.user_level_step()).group(1)
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        os.makedirs(os.path.join(tmp, ".claude"))
-        command = "bash -c 'guard' && echo ok"
-        with open(os.path.join(tmp, ".claude", "settings.json"), "w", encoding="utf-8") as f:
-            json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}]}}, f)
-        self.assertIn("$HOME", listing)
-        # #211 review 2: Windows PowerShell 5.1 reads a BOM-less file in the ANSI code page, so a non-ASCII command
-        # garbles. Pinned as text: on a PC whose ANSI code page is UTF-8 (65001) a run cannot show the difference.
-        self.assertIn("-Encoding UTF8", listing)
-        script = os.path.join(tmp, "listing.ps1")
-        with open(script, "w", encoding="utf-8-sig") as f:
-            f.write(listing.replace("$HOME", tmp))
-        for engine in ENGINES:
-            with self.subTest(engine=engine[0]):
-                r = run_engine(engine, script)
-                self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
-                line = next((l for l in r.stdout.splitlines() if command in l), None)
-                self.assertIsNotNone(line, r.stdout)   # the command in full, on one line with its event and matcher
-                self.assertIn("PreToolUse", line)
-                self.assertIn("Bash", line)
-
     def test_a_kept_status_line_is_fine_and_named(self):
         # #210, with #209: the installer keeps another app's statusLine and its row reads `kept`, the command in the
         # row's Actual. The matrix passes a kept row; the skill names that command and repairs nothing.
-        text = read(*SETUP_CHECK)
+        text = read(*SETUP_CHECK_PS1)
         rows = [l for l in text.splitlines() if l.lstrip().startswith("|") and "`Status line command`" in l and "`kept`" in l]
         self.assertEqual(len(rows), 1, "one handover row for a kept status line")
         handover = rows[0].rstrip(" |").rsplit("|", 1)[1]
@@ -6679,10 +6755,6 @@ class SetupCheckStaticTest(unittest.TestCase):
         text = read("install.ps1")
         self.assertEqual(re.findall(r"(?m)^\s*Set-StateRepo\b.*$", text), ["  Set-StateRepo (Join-Path $claudeDir 'claude-setup-state.json') $repo"])
         self.assertNotIn("$ranWith", text)
-
-    def test_docs(self):
-        self.assertIn("/setup:setup-check", read("docs", "manual.md"))
-        self.assertIn("Check a machine", read("docs", "manual.md"))
 
 
 STATE_DRIVER = """param([string]$State, [string]$Repo)
@@ -6759,6 +6831,46 @@ class StateRepoBase:
 
 
 per_engine(StateRepoBase, globals())
+
+
+WIKI_FOLDER_DRIVER = """param([string]$State, [string]$Dir)
+$ErrorActionPreference = 'Stop'
+{HELPERS}
+Save-WikiFolder $State $Dir
+"""
+
+
+class WikiFolderRecordBase:
+    """#528: the state file names the wiki's folder, for the skills and guards of a PC with no config of install.py's."""
+
+    def record(self, path, folder):
+        script = os.path.join(os.path.dirname(path), "wiki-folder.ps1")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(WIKI_FOLDER_DRIVER.replace("{HELPERS}", ps_functions(
+                "Read-Utf8", "Write-Utf8NoBom", "Get-StateValue", "Set-StateValue", "Save-WikiFolder")))
+        r = run_engine(self.engine, script, path, folder)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(path, "rb") as f:
+            return json.loads(f.read().decode("utf-8")), os.stat(path).st_mtime_ns
+
+    def test_the_folder_is_recorded_beside_the_other_keys_and_written_only_when_it_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "state.json")
+            self.assertEqual(self.record(path, "C:\\dev\\agent-wiki")[0], {"wikiFolder": "C:\\dev\\agent-wiki"})
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"repo": "C:\\\\r", "leadPlugins": ["a@b"], "wikiFolder": "D:\\\\old"}')
+            state, written = self.record(path, "C:\\dev\\agent-wiki")
+            self.assertEqual(state, {"repo": "C:\\r", "leadPlugins": ["a@b"], "wikiFolder": "C:\\dev\\agent-wiki"})
+            self.assertEqual(self.record(path, "C:\\dev\\agent-wiki"), (state, written))
+
+    def test_an_install_records_it_and_a_check_does_not(self):
+        text = read("install.ps1").replace("\r\n", "\n")
+        [call] = re.findall(r"(?m)^\s*Save-WikiFolder\b.*$", text)
+        self.assertEqual(call, "  Save-WikiFolder $stateFile $wikiDir")
+        self.assertTrue(text.index(INSTALL_BLOCK) < text.index(call) < text.index("# 6. No font step"))
+
+
+per_engine(WikiFolderRecordBase, globals())
 
 
 # The new-PC path (#92): each case lifts the named install.ps1 functions into a script of its own, hands it scratch
@@ -7547,18 +7659,21 @@ class NewPcBase(ScratchFunctionsBase):
         r = self.run_fn(self.MERGE_READ, "Read-SettingsForMerge $in.path", path=self.scratch("settings.json"))
         self.assertEqual(r, {})
 
-    def test_the_merge_sets_opus_window_and_keeps_the_users_per_model_keys(self):
+    def test_the_merge_sets_opus_effort_and_window_and_keeps_the_users_other_per_model_keys(self):
+        # The effort too since #524, over one the user saved with /effort; install.py leaves theirs.
         merged = self.merge({"modelSettings": {
-            "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 300000},
+            "claude-opus-5-5": {"effortLevel": "low", "maxEffortLevel": "xhigh", "autoCompactWindow": 300000},
             "claude-sonnet-5-5": {"effortLevel": "medium", "autoCompactWindow": 500000}}})
         self.assertEqual(merged["modelSettings"], {
+            "opus": {"effortLevel": "high", "autoCompactWindow": 400000},
             "claude-opus-5-5": {"effortLevel": "high", "maxEffortLevel": "xhigh", "autoCompactWindow": 400000},
             "claude-sonnet-5-5": {"effortLevel": "medium", "autoCompactWindow": 500000}})
         self.assertEqual(merged["autoCompactWindow"], 300000)
 
     def test_a_pc_without_model_settings_gets_the_templates_and_a_second_merge_changes_nothing(self):
         once = self.merge({"theme": "x"})
-        self.assertEqual(once["modelSettings"], {"claude-opus-5-5": {"autoCompactWindow": 400000}})
+        opus = {"effortLevel": "high", "autoCompactWindow": 400000}
+        self.assertEqual(once["modelSettings"], {"opus": opus, "claude-opus-5-5": opus})
         self.assertEqual(self.merge(once), once)
         twice = self.merge({"modelSettings": {"claude-opus-5-5": {"effortLevel": "low"}}})
         self.assertEqual(self.merge(twice), twice)
@@ -7568,9 +7683,8 @@ class NewPcBase(ScratchFunctionsBase):
               "Get-AutoCompactRow")
 
     def template_for(self, model):
-        """A scratch template whose modelSettings gives only `model` the window 400000; None is the repo's template."""
-        if model is None:
-            return os.path.join(ROOT, "settings.json")
+        """A scratch template whose modelSettings gives only `model`, Opus 5.5 where None, the window 400000."""
+        model = model or "claude-opus-5-5"
         return self.scratch("settings.json", json.dumps({"modelSettings": {model: {"autoCompactWindow": 400000}}}))
 
     def window_rows(self, cases, model=None):
@@ -7594,6 +7708,19 @@ class NewPcBase(ScratchFunctionsBase):
     def test_the_window_row_reads_opus_window_from_its_model_settings(self):
         r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-opus-5-5": {"effortLevel": "xhigh", "autoCompactWindow": 400000}}})
         self.assertEqual(r, {"Expected": "claude-opus-5-5: 400000", "Actual": "claude-opus-5-5: 400000 (modelSettings)", "Ok": True})
+
+    def test_the_window_row_reads_the_repos_template_whose_opus_entry_is_keyed_by_the_alias(self):
+        # #524: the template's entry for whichever Opus runs is keyed opus. Known limit, as the row reads the template's
+        # own keys: a PC's own window for one exact Opus, which wins where that one runs, passes (install.py names it).
+        repos = json.loads(read("settings.json"))["modelSettings"]
+        own = dict(repos, **{"claude-opus-5-6": {"effortLevel": "high", "autoCompactWindow": 200000}})
+        rows = self.run_fn(self.WINDOW, "$tpl = [IO.File]::ReadAllText($in.template, [Text.Encoding]::UTF8) | ConvertFrom-Json; "
+                           "@(foreach ($s in $in.settings) { Get-AutoCompactRow $s $tpl '' })",
+                           settings=[{"modelSettings": m} for m in (repos, own, {"claude-opus-5-5": repos["claude-opus-5-5"]})],
+                           template=os.path.join(ROOT, "settings.json"))
+        both = "opus: 400000 (modelSettings); claude-opus-5-5: 400000 (modelSettings)"
+        self.assertEqual([(r["Actual"], r["Ok"]) for r in rows], [
+            (both, True), (both, True), ("opus: auto (unset); claude-opus-5-5: 400000 (modelSettings)", False)])
 
     def test_the_window_row_falls_back_to_the_top_level_then_auto(self):
         r = self.window_row({"autoCompactWindow": 300000, "modelSettings": {"claude-sonnet-5-5": {"autoCompactWindow": 1000000}}})

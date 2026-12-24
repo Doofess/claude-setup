@@ -86,7 +86,7 @@ switch ($Command) {
 . (Join-Path $here 'PsCom.ps1')
 $latest = Get-LatestPhotoshopProgId
 if (-not $latest) {
-    Stop-Script 3 'missing tool: Photoshop (no Photoshop.Application.<n> COM registration with an existing exe; install.ps1 leaves Photoshop to the user)'
+    Stop-Script 3 'missing tool: Photoshop (no Photoshop.Application.<n> COM registration with an existing exe; the setup leaves Photoshop to the user)'
 }
 if ($Command -eq 'find') {
     $latest | Select-Object ProgId, Version, Exe | ConvertTo-Json -Compress

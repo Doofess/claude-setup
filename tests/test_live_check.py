@@ -1,6 +1,6 @@
 """The live check's scripts (.claude/plugin/skills/live-check): capture.ps1 end to end with a stand-in window and demo,
-stop-demo.ps1 on stand-in demos, and contrast.py, turn_end.py, hold.py, type_prompt.py and empty_scratch.py on their
-arguments and input."""
+stop-demo.ps1 on stand-in demos, engine.ps1 on a scratch home, and contrast.py, turn_end.py, hold.py, type_prompt.py
+and empty_scratch.py on their arguments and input."""
 import contextlib
 import glob
 import io
@@ -174,7 +174,10 @@ def quiet_form():
 
 
 CHECK = load(CHECK_EDIT, "check_edit") if os.path.isfile(CHECK_EDIT) else None
-HAS_PS = bool(shutil.which("powershell.exe"))
+# Why Windows alone: WSL puts Windows' folders on PATH, so its Linux Python finds powershell.exe too, and would open the
+# capture tests' windows (#518).
+HAS_PS = os.name == "nt" and bool(shutil.which("powershell.exe"))
+NEEDS_PS = "needs Windows, with powershell.exe: a demo and its window live in Windows Terminal"
 
 
 LIVE_CHECK = os.path.join(ROOT, ".claude", "plugin", "skills", "live-check")  # setup:live-check (#296)
@@ -185,7 +188,7 @@ LEAD_NAME = "claude-setup-lead-353"  # a lead session's name, <project>-lead-<na
 HEX = "0123456789abcdef0123456789abcdef"
 
 
-@unittest.skipUnless(HAS_PS, "needs powershell.exe")
+@unittest.skipUnless(HAS_PS, NEEDS_PS)
 class StopDemoScriptTest(unittest.TestCase):
     """stop-demo.ps1 stops one kept demo: the claude.exe whose command line carries its literal token. The fake demos
     here are cmd.exe copies named claude.exe, waiting on stdin, each with a fresh token, so nothing else can match."""
@@ -327,7 +330,7 @@ class StopDemoScriptTest(unittest.TestCase):
             self.assertNotRegex(f.read(), r"(?i)stop-process|\.kill\(")  # one implementation: the stop is the script's
 
 
-@unittest.skipUnless(HAS_PS, "needs powershell.exe")
+@unittest.skipUnless(HAS_PS, NEEDS_PS)
 class CaptureScriptTest(unittest.TestCase):
     """capture.ps1 end to end without a real demo: a stand-in Start-Process opens a small off-screen window titled as
     the demo's would be (no claude.exe, so the demo has already exited), and Start-Sleep's waits in seconds return at
@@ -2349,6 +2352,7 @@ with open(log, "w") as f:
 """
 
 
+@unittest.skipUnless(os.name == "nt", "needs a Windows console, which type_prompt.py types into")
 class TypePromptScriptTest(unittest.TestCase):
     """type_prompt.py, which capture.ps1 runs for -Then, writes key records into the console of the process it names.
     Here that process is a stand-in demo in a hidden console of its own, which notes the records it reads."""
@@ -2383,8 +2387,104 @@ class TypePromptScriptTest(unittest.TestCase):
                                      [0, 0, 0, ord("i"), 0], [1, 0x0D, 0, 0x0D, 0], [0, 0x0D, 0, 0x0D, 0]])
 
 
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh")
+class EngineScriptTest(unittest.TestCase):
+    """#521: engine.ps1 finds the installed Claude Code's binary and types on Windows, macOS and Linux, on a scratch home
+    and temp folder, with a stand-in claude on PATH that only prints its version. Another version is newer on disk."""
+    INSTALLED, NEWER = "9.9.8", "9.9.9"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="engine search ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home, self.temp = os.path.join(self.tmp, "home"), os.path.join(self.tmp, "temp")
+        os.makedirs(self.temp)
+        # A launcher of the user's own, a script: what it starts is the engine, not the script's text.
+        name, text = (("claude.cmd", "@rem probeWord-launcher\r\n@echo %s (Claude Code)\r\n") if os.name == "nt" else
+                      ("claude", "#!/bin/sh\n# probeWord-launcher\necho '%s (Claude Code)'\n"))
+        self.launcher = write(self.tmp, "bin/" + name, text % self.INSTALLED)
+        os.chmod(self.launcher, 0o755)
+
+    def binary(self, version):
+        return write(self.home, ".local/share/claude/versions/" + version, "\0 probeWord-%s \0" % version)
+
+    def types(self, root, version, age):
+        """version's claude-code.d.ts, age seconds old, under the engine's own folder in the temp folder root."""
+        own = "claude" if os.name == "nt" else "claude-%d" % os.getuid()
+        path = write(root, "%s/bundled-skills/%s/0a1b/plugin-authoring/types/claude-code.d.ts" % (own, version),
+                     "// Written by Claude Code %s.\n" % version)
+        os.utime(path, (time.time() - age,) * 2)
+        return path
+
+    def engine(self, *args, **env):
+        base = {k: v for k, v in os.environ.items() if k.upper() not in ("CLAUDE_CODE_TMPDIR", "PATH")}
+        base.update(HOME=self.home, USERPROFILE=self.home, TMPDIR=self.temp, TMP=self.temp, TEMP=self.temp,
+                    PATH=os.path.dirname(self.launcher) + os.pathsep + os.environ["PATH"], **env)
+        p = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", os.path.join(LIVE_CHECK, "engine.ps1"), *args],
+                           env=base, capture_output=True, text=True, encoding="utf-8", timeout=120,
+                           creationflags=OWN_CONSOLE)
+        return p.returncode, p.stdout + p.stderr
+
+    def named(self, out, label):
+        """The path the output's line for label names."""
+        return re.search(r"(?m)^%s: +(.+?)\r?$" % label, out).group(1)
+
+    def test_it_searches_the_installed_versions_binary_not_the_newest_or_the_launcher(self):
+        installed, _ = self.binary(self.INSTALLED), self.binary(self.NEWER)
+        code, out = self.engine("-Pattern", "probeWord")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.samefile(self.named(out, "binary"), installed), out)
+        self.assertIn("probeWord-" + self.INSTALLED, out)
+        self.assertNotIn("probeWord-" + self.NEWER, out)
+        self.assertNotIn("probeWord-launcher", out)
+
+    def test_an_install_with_no_versions_folder_is_searched_at_its_command(self):
+        code, out = self.engine("-Pattern", "probeWord")  # Homebrew, apt and the like
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.samefile(self.named(out, "binary"), self.launcher), out)
+        self.assertIn("probeWord-launcher", out)
+
+    def test_it_prints_the_installed_versions_types_not_the_newest(self):
+        # The same root on every system: Claude Code's own variable for its temp folder.
+        root = os.path.join(self.tmp, "own temp")
+        installed, _ = self.types(root, self.INSTALLED, age=9000), self.types(root, self.NEWER, age=0)
+        code, out = self.engine("-Types", CLAUDE_CODE_TMPDIR=root)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.samefile(self.named(out, "types"), installed), out)
+        self.assertIn("// Written by Claude Code %s." % self.INSTALLED, out)
+        self.assertNotIn("// Written by Claude Code %s." % self.NEWER, out)
+
+    def test_another_versions_types_are_named_never_printed_as_the_installed_ones(self):
+        root = os.path.join(self.tmp, "own temp")
+        self.types(root, self.NEWER, age=0)
+        code, out = self.engine("-Types", CLAUDE_CODE_TMPDIR=root)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^types: +none for %s .*%s" % (re.escape(self.INSTALLED), re.escape(self.NEWER)))
+        self.assertNotIn("// Written by Claude Code", out)
+        # Only -Types needs them: a search of the binary goes on without.
+        self.assertEqual(self.engine("-Pattern", "probeWord", CLAUDE_CODE_TMPDIR=root)[0], 0)
+
+    def test_the_types_are_looked_for_in_each_systems_own_temp_folder(self):
+        # The env-vars docs, CLAUDE_CODE_TMPDIR: /tmp on macOS, whatever TMPDIR says, and os.tmpdir() elsewhere, with
+        # claude-<uid> added on Unix and claude on Windows.
+        if sys.platform == "darwin":
+            code, out = self.engine()
+            self.assertEqual(code, 0, out)
+            self.assertIn("/tmp/claude-%d/bundled-skills" % os.getuid(), self.named(out, "types"))
+            self.assertNotIn(self.temp, self.named(out, "types"))
+            return
+        installed = self.types(self.temp, self.INSTALLED, age=0)
+        code, out = self.engine()
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.samefile(self.named(out, "types"), installed), out)
+
+
 EMPTY_SCRATCH = os.path.join(LIVE_CHECK, "empty_scratch.py")
 SCRATCH = "C:\\dev\\livecheck-scratch"  # the standing folder whose lead folders the script empties; no test runs on it
+
+
+# Why the refusals run everywhere all the same: off Windows the script refuses every path, and must delete nothing (#518).
+empties_on_windows = unittest.skipUnless(
+    os.name == "nt", "needs Windows paths: empty_scratch.py empties only the live check's C:\\dev\\livecheck-scratch")
 
 
 class EmptyScratchScriptTest(unittest.TestCase):
@@ -2440,6 +2540,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
             self.assertIn(self.root.replace("\\", "/") + "/<lead name>", out)  # the usage's own spelling
             self.assertNotIn(SCRATCH, out)
 
+    @empties_on_windows
     def test_remove_takes_a_leads_folder_away_and_keeps_every_other(self):
         # PR #386 review item 4 (spec #361, Recovery): a dead lead's scratch folder goes, not just its contents.
         for given in (self.fixture, self.fixture.replace("\\", "/")):
@@ -2468,6 +2569,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertTrue(all(os.path.isfile(f) for f in self.files + self.others))
 
+    @empties_on_windows
     def test_a_leads_folder_is_emptied_and_every_other_folder_kept(self):
         # #375: one lead's check never wipes another's, nor what sits beside the lead folders.
         for given in (self.fixture, self.fixture.replace("\\", "/"), self.root.upper() + "\\" + LEAD_NAME):
@@ -2478,12 +2580,14 @@ class EmptyScratchScriptTest(unittest.TestCase):
             self.assertTrue(all(os.path.isfile(f) for f in self.others), given)
             self.assertIn(self.fixture, out)
 
+    @empties_on_windows
     def test_a_leads_first_check_makes_its_folder_and_the_root(self):
         shutil.rmtree(self.root)
         code, out = self.empty_redirected(self.fixture)
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.fixture), [])
 
+    @empties_on_windows
     def test_a_read_only_file_is_emptied_too(self):
         # PR #225 review round 1 item 1: rmtree stopped at a read-only file (a copied clone's .git objects, WinError 5),
         # blamed a running demo and left the folder half emptied.
@@ -2493,6 +2597,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.fixture), [])
 
+    @empties_on_windows
     def test_a_read_only_link_is_never_made_writable_through(self):
         # PR #225 review round 5 item 1: os.chmod follows a link, so the retry would clear the read-only bit on a
         # target outside the folder. A file symlink needs elevation on this PC (WinError 1314), so a mocked islink
@@ -2533,6 +2638,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertIn("could not empty ", out)  # PR #386 fix round: --remove's verb had turned it into "emptie"
         self.assertTrue(all(os.path.isfile(f) for f in self.files + self.others))
 
+    @empties_on_windows
     def test_a_folder_still_pending_delete_is_made_on_a_retry(self):
         # #226 item 6: a folder just deleted can stay pending-delete while an indexer holds a handle (access denied).
         fails = [PermissionError(13, "Access is denied")] * 2
@@ -2545,6 +2651,7 @@ class EmptyScratchScriptTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.fixture), [])
 
+    @empties_on_windows
     def test_a_delete_still_pending_is_retried(self):
         # PR #230 review 2: the same race hits rmtree: WinError 145 (not empty) while a file inside is pending delete.
         fails = [OSError(41, "The directory is not empty", SCRATCH, 145)]

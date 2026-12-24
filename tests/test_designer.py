@@ -89,6 +89,14 @@ class PluginLayoutTest(unittest.TestCase):
         self.assertIn("design-critic", named)
         self.assertLessEqual(named, set(SKILL_NAMES) | {"designer", "design-critic"})
 
+    def test_no_text_names_an_installer(self):
+        # #537: which one is in charge differs per PC, so a script's message says it (InstallerInChargeTest).
+        texts = [os.path.join(folder, file) for folder, _, files in os.walk(PLUGIN) for file in files if file.endswith(".md")]
+        self.assertGreater(len(texts), len(SKILL_NAMES))
+        for path in texts:
+            with open(path, encoding="utf-8") as f:
+                self.assertNotRegex(f.read(), r"\binstall\.(ps1|py)\b", path)
+
 
 # The install.ps1 functions that make the designer's -Check rows: #197's tools and Photoshop, #198's Python 3.13, rembg
 # and Playwright, #196's settings file, launcher, one row per shell, and taste-notes folder, #199's retired skills and
@@ -129,8 +137,10 @@ class SetupCheckDesignerRowsTest(unittest.TestCase):
         for known in ("vtracer", "Photoshop", "Python 3.13", "designer in Git Bash", "Taste notes folder",
                       "Retired skills"):
             self.assertIn(known, rows)
-        with open(SETUP_CHECK, encoding="utf-8") as f:
-            skill = f.read()
+        skill = ""  # the rows of install.ps1's check alone are in the file beside it (#538)
+        for path in (SETUP_CHECK, os.path.join(os.path.dirname(SETUP_CHECK), "install-ps1.md")):
+            with open(path, encoding="utf-8") as f:
+                skill += f.read()
         self.assertEqual([row for row in rows if "`%s`" % row not in skill], [])
 
 
@@ -284,7 +294,7 @@ class DesignerLoopTest(BodyCase):
         for tokens in (
             ("price", "ask", "Recraft", "Adobe"),  # nothing costs money without the user's yes
             ("third-party", "study only"),  # a mark never copies someone's trademark
-            ("`python`", "`python3`"),  # python3 is the Store stub on Windows
+            ("`python`", "`python3`", "no `python`"),  # either name; python3 last, as it may be Windows' Store stub (#537)
             ("subagent", "`designer:design-critic`"),  # the designer's context and cost stay predictable
             ("rembg", "`-m birefnet-general`", "commercial"),  # rembg's default model is not the licence-checked one
             ("`trace.py`", "`cutout.py`", "Recraft"),  # stories 31 and 32 of #182: the local tools cost nothing
@@ -411,12 +421,12 @@ class DesignerTasteTest(BodyCase):
         for step in (steps[0], steps[-1]):  # read first, record last
             self.assertIn("`designer:taste`", step)
 
-    def test_the_notes_live_in_the_synced_onedrive_folder(self):
-        # Both PCs' designers read one file (#193, the user's decision of 2026-12-04). `memory: user` keeps a fixed
-        # folder under ~/.claude that does not sync, so the designer agent sets no memory key (DesignerAgentTest).
-        where = self.section("Where")
-        self.assertIn(r"`$env:OneDrive\Claude\designer\taste.md`", where)
-        self.assertIn("install.ps1", where)  # it creates the designer folder (#196)
+    def test_the_notes_live_where_notes_py_says(self):
+        # The PCs' designers read one synced file (#193, the user's decision of 2026-12-04), which the per-PC config
+        # places since #537: notes.py answers (NotesTest), so the text names no folder of its own. `memory: user` keeps
+        # a fixed folder under ~/.claude that does not sync, so the designer agent sets no memory key (DesignerAgentTest).
+        self.assertIn("/scripts/notes.py", self.section("Where"))
+        self.assertNotIn("$env:OneDrive", self.body)
         self.assertNotIn("memory", KEYS)
 
     def test_the_protocol_holds_each_rule(self):

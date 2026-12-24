@@ -1,5 +1,5 @@
 {
-  "description": "Why: no pull request merges unreviewed from a session that loads this plugin; `; exit 0` keeps it fail-open where python is missing, so such a PC is not blocked.",
+  "description": "Why: no pull request merges unreviewed from a session that loads this plugin; the command runs `python`, else `python3`, in that order as `python3` may be the Microsoft Store's stub on Windows, in POSIX sh alone, as macOS and Linux run it with `sh -c`; `; exit 0` keeps it fail-open where neither is there, so such a PC is not blocked: the `lead` command is what stops a session there (#525).",
   "hooks": {
     "PreToolUse": [
       {
@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -I -S \"${CLAUDE_PLUGIN_ROOT}/skills/pre-merge-review/gate.py\" check; exit 0",
+            "command": "\"$(command -v python || command -v python3)\" -I -S \"${CLAUDE_PLUGIN_ROOT}/skills/pre-merge-review/gate.py\" check; exit 0",
             "timeout": 30
           }
         ]

@@ -1,6 +1,6 @@
 # claude-setup
 
-A Claude Code setup kept as code, so that every Windows PC the user works on looks and behaves the same, and every project's main agent works the same way. The terms of better-tui, the owner's Claude Code mod, are in its own repository's glossary ([Doofess/better-tui](https://github.com/Doofess/better-tui)).
+A Claude Code setup kept as code, so that every PC the user works on, running Windows, macOS, Ubuntu or Debian, behaves the same, and every project's main agent works the same way. The terms of better-tui, the owner's Claude Code mod, are in its own repository's glossary ([Doofess/better-tui](https://github.com/Doofess/better-tui)).
 
 ## Language
 
@@ -23,8 +23,16 @@ How every install brings the template into the machine's settings while keeping 
 _Avoid_: sync, overwrite
 
 **Clone**:
-A PC's main checkout of this repo, the only one an install runs from.
-_Avoid_: worktree (a worktree is never installed from)
+A PC's main checkout of this repo, the one an install runs from.
+_Avoid_: worktree (installed from only by a deliberate run of unmerged work)
+
+**Per-PC config**:
+`~/.claude/claude-setup.json`: what the person chose for this PC. Where it is there, `install.py` is in charge.
+_Avoid_: settings, state file
+
+**Synced folder**:
+A folder the person keeps the same across PCs with any sync service; it carries auto-memory, keybindings and taste notes, and a PC may have none.
+_Avoid_: OneDrive folder
 
 **Install check**:
 An install run that reports how the PC differs from the repo and changes nothing.
@@ -37,7 +45,7 @@ A difference between what the repo says a PC should have and what the PC has.
 The table every install ends with: one row for each thing that decides what the screen looks like, each with what was expected, what was found, and whether they match.
 
 **Shell matrix**:
-The proof that every Windows shell on a PC (Windows PowerShell, PowerShell 7, Git Bash and cmd) sees the same setup.
+The proof that a PC's shells see the same setup.
 
 ### Review and checks
 
@@ -81,7 +89,7 @@ _Avoid_: plugin (a mod is loaded as one, but most plugins change no interface)
 ### The global layer
 
 **Global layer**:
-Everything this repo installs at user level, on every PC for every project: the template, the global rules, the global skills, the saved workflows and the wiki. It also installs the lead plugin, the designer toolset and the two launchers.
+Everything this repo installs at user level, on every PC for every project: the template, the global rules, the global skills, the saved workflows and the wiki. It also installs the lead plugin and the lead launcher, and, where the designer was chosen, the designer toolset and launcher.
 _Avoid_: global config
 
 **Global rules**:
@@ -140,7 +148,7 @@ The read-only agent the designer sends its finalists to, which judges them again
 _Avoid_: reviewer (a review here is the pre-merge one)
 
 **Designer launcher**:
-The `designer` command every shell gets, which starts a session as the designer with the designer settings.
+The `designer` command every shell gets on a PC that has the designer, which starts a session as the designer with the designer settings.
 _Avoid_: alias, shortcut
 
 **Designer plugin**:
@@ -155,7 +163,7 @@ Everything only a designer session loads: the designer plugin and the third-part
 _Avoid_: designer kit
 
 **Taste notes**:
-The user's dated picks and rejections, with reasons, kept in the synced OneDrive folder so both PCs' designers know them; a preference becomes a rule only when it recurs.
+The user's dated picks and rejections, with reasons, kept in the synced folder so the designers on all the user's PCs know them; a PC with no synced folder keeps none; a preference becomes a rule only when it recurs.
 _Avoid_: preferences, memory (auto-memory is Claude Code's own)
 
 ### The project toolset
@@ -173,7 +181,7 @@ The name a lead session gets when it starts, `<project>-lead-<name>` in lowercas
 _Avoid_: session name, tab name
 
 **Machine-wide lock**:
-The one lock on a PC that a merge to main, an install and a live-check capture each run under, so that no two of them, from any lead session, overlap.
+The one lock that a merge to main, an install, a live-check capture and a whole test run each take, so that no two of them overlap: one for each user.
 _Avoid_: merge lock, install lock, global lock
 
 **Lead launcher**:

@@ -15,7 +15,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import load
+from support import load, posix_shell
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS = os.path.join(ROOT, "tests")
@@ -473,14 +473,66 @@ class RunnerTest(unittest.TestCase):
             self.fail("the nested run waited on its parent's lock")
         self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
 
-    def test_a_whole_run_nested_in_a_one_file_run_waits_on_the_pcs_lock_in_the_callers_temp_folder(self):
-        # #476: the default lock sits in the temp folder, and a worker's temp folder is its own, so a whole run started
-        # by a test would have taken a lock of its own and waited on no other whole run. The caller's TEMP is the test's,
-        # so the default lock is too.
-        temp = os.path.join(self.folder, "caller temp")
-        os.mkdir(temp)
-        env = {k: v for k, v in self.env.items() if k != "RUN_PY_LOCK"}
-        env.update(TEMP=temp, TMP=temp, TMPDIR=temp)
+    def person(self, home, temp):
+        """The environment of a session whose home and temp folders are these two, made in the test's folder, and whose
+        runs keep their files in their default places (#518), so no test takes this PC's lock."""
+        env = {k: v for k, v in self.env.items() if k not in ("RUN_PY_LOCK", "RUN_PY_LOCK_HELD", "RUN_PY_TEMP")}
+        home, temp = os.path.join(self.folder, home), os.path.join(self.folder, temp)
+        for folder in (home, temp):
+            os.makedirs(folder, exist_ok=True)
+        env.update(HOME=home, USERPROFILE=home, TEMP=temp, TMP=temp, TMPDIR=temp)
+        return env
+
+    def left_by_a_green_run(self, env, top):
+        """What is in the folder top once a whole run with env and its default places has ended green."""
+        inner = os.path.join(self.folder, "inner")
+        write(inner, "test_green.py", FIXTURE["test_green.py"])
+        p = subprocess.run([sys.executable, RUNNER, "-s", inner, *FEW], cwd=ROOT, env=env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
+        return sorted(os.path.relpath(os.path.join(at, name), top) for at, dirs, files in os.walk(top)
+                      for name in dirs + files)
+
+    @unittest.skipIf(sys.platform == "win32", "on Windows each user has a temp folder of their own")
+    def test_a_whole_run_leaves_nothing_in_a_shared_temp_folder_that_a_second_users_run_would_use(self):
+        # #518: /tmp is every user's, so a second user's run met the first user's lock file and run folders and failed.
+        env = self.person("home", "shared temp")
+        self.assertEqual(self.left_by_a_green_run(env, env["TMPDIR"]), ["claude-setup-tests-%d" % os.getuid()])
+        locks = [name for name in os.listdir(env["HOME"]) if name.endswith(".lock")]
+        self.assertEqual(len(locks), 1, locks)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(env["HOME"], locks[0])).st_mode), 0o600)
+
+    @unittest.skipIf(sys.platform == "win32", "on Windows the whole-run lock's place is the temp folder, one per user")
+    def test_two_whole_runs_of_one_user_with_different_temp_folders_wait_for_each_other(self):
+        # #518, as #520 for the machine-wide lock: macOS and some shells set TMPDIR, so two sessions' may differ.
+        holder, _, go = self.hold_the_lock(self.person("home", "temp one"))
+        inner = os.path.join(self.folder, "inner")
+        write(inner, "test_green.py", FIXTURE["test_green.py"])
+        p = subprocess.Popen([sys.executable, RUNNER, "-s", inner, *FEW], cwd=ROOT, env=self.person("home", "temp two"),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            said = p.stderr.readline()
+            open(go, "w").close()
+            _, err = p.communicate(timeout=120)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+        self.assertIn("waiting", said)
+        self.assertIn("pid %d" % holder.pid, said)
+        self.assertEqual(summary(err), ("2", "OK"), said + err)
+
+    @unittest.skipUnless(sys.platform == "win32", "the runner's places on Windows")
+    def test_on_windows_the_lock_and_the_run_folders_stay_in_the_temp_folder(self):
+        # A checkout with an older copy of the runner and this one meet only while the places never move (#518).
+        env = self.person("home", "temp")
+        self.assertEqual(self.left_by_a_green_run(env, env["TEMP"]),
+                         ["claude", "claude-setup-run-py.lock", os.path.join("claude", "claude-setup-tests")])
+        self.assertEqual(os.listdir(env["USERPROFILE"]), [])
+
+    def test_a_whole_run_nested_in_a_one_file_run_waits_on_the_callers_default_lock(self):
+        # #476: on Windows the default lock sits in the temp folder, and a worker's temp folder is its own, so a whole run
+        # started by a test would have taken a lock of its own and waited on no other whole run.
+        env = self.person("home", "caller temp")
         holder, _, go = self.hold_the_lock(env)
         inner = os.path.join(self.folder, "inner")
         write(inner, "test_green.py", FIXTURE["test_green.py"])
@@ -562,6 +614,34 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("pid %d" % holder.pid, said)
         self.assertEqual(summary(out + err), ("1", "OK"), said + err)
 
+    @unittest.skipIf(sys.platform == "win32", "on Windows the machine-wide lock's place is the temp folder")
+    def test_a_whole_run_takes_the_users_own_machine_lock_whatever_its_temp_folder(self):
+        # #520: with no LEAD_MACHINE_LOCK, a whole run and a merge meet at the one lock in the user's home folder, and
+        # the run, which opens the file itself, makes it one no other user can open.
+        home = os.path.join(self.folder, "home")
+        os.mkdir(home)
+        env = {k: v for k, v in self.env.items() if k not in ("LEAD_MACHINE_LOCK", "LEAD_MACHINE_LOCK_HELD")}
+        env.update(HOME=home, RUN_PY_MACHINE_LOCK_SCRIPT=MACHINE_LOCK)
+        inner = os.path.join(self.folder, "inner")
+        write(inner, "test_green.py", FIXTURE["test_green.py"])
+        p = subprocess.run([sys.executable, RUNNER, "-s", inner, *FEW], cwd=ROOT, env=env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=120, umask=0)
+        self.assertEqual(summary(p.stderr), ("2", "OK"), p.stderr)
+        locks = [name for name in os.listdir(home) if name.endswith(".lock")]
+        self.assertEqual(len(locks), 1, locks)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(home, locks[0])).st_mode), 0o600)
+        self.hold_the_machine_lock(env)
+        temp = os.path.join(self.folder, "another temp")
+        os.mkdir(temp)
+        p = subprocess.Popen([sys.executable, RUNNER, "-s", inner, *FEW], cwd=ROOT, env=dict(env, TMPDIR=temp),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            said = p.stderr.readline()
+        finally:
+            p.terminate()
+            p.communicate(timeout=60)
+        self.assertIn("waiting for the command that holds this PC's machine-wide lock", said)
+
     def test_a_whole_run_under_the_machine_lock_goes_on(self):
         # #487: a gated merge or an install holds the lock and may run the suite inside it, which would otherwise wait
         # forever on its own caller; the lock command names its lock in LEAD_MACHINE_LOCK_HELD for its command.
@@ -595,25 +675,46 @@ class RunnerTest(unittest.TestCase):
         # count less six, as each worker starts children of its own. Each worker loads the tests once, so the fixture
         # module names the processes that load it, the run's own process among them. The fixture has 8 units, the most
         # workers a run of it starts.
-        loads = os.path.join(self.folder, "loads")
+        # Why no unit ends before the run has handed out all 8: the pool starts a worker for a unit only while none is
+        # idle, so a unit that ended sooner left the pool short of its count (4 of 6 on CI's macOS, #518). A run first
+        # waits for its results, with as_completed, when every unit is handed out.
+        loads, handed_out = os.path.join(self.folder, "loads"), os.path.join(self.folder, "handed out")
         os.mkdir(loads)
-        source = "import os, unittest\n\nopen(os.path.join(%r, str(os.getpid())), 'w').close()\n" % loads
-        source += "".join("\n\nclass Unit%dTest(unittest.TestCase):\n    def test_one(self):\n        pass\n" % i
+        source = textwrap.dedent("""
+            import os, time, unittest
+
+            open(os.path.join(%r, str(os.getpid())), "w").close()
+
+
+            def hold(test):
+                end = time.monotonic() + 60
+                while not os.path.exists(%r):
+                    test.assertLess(time.monotonic(), end, "the run never said that every unit was handed out")
+                    time.sleep(0.01)
+        """) % (loads, handed_out)
+        source += "".join("\n\nclass Unit%dTest(unittest.TestCase):\n    def test_one(self):\n        hold(self)\n" % i
                           for i in range(8))
         with open(os.path.join(self.folder, "test_loads.py"), "w", encoding="utf-8") as f:
             f.write(source)
         faked = textwrap.dedent("""
-            import os, sys
+            import concurrent.futures, os, sys
             os.cpu_count = lambda: None if sys.argv[2] == "None" else int(sys.argv[2])
+            as_completed = concurrent.futures.as_completed
+            def handed_out(futures):
+                open(%r, "w").close()
+                return as_completed(futures)
+            concurrent.futures.as_completed = handed_out
             sys.path.insert(0, sys.argv[1])
             import run
             sys.exit(run.main(sys.argv[3:]))
-        """)
+        """) % handed_out
         for cpus, args, workers in (("16", [], 6), ("9", [], 3), ("7", [], 2), ("2", [], 1), ("None", [], 1),
                                     ("32", ["-j", "2"], 2)):
             with self.subTest(cpus=cpus, args=args):
                 for name in os.listdir(loads):
                     os.remove(os.path.join(loads, name))
+                if os.path.exists(handed_out):
+                    os.remove(handed_out)
                 p = subprocess.run([sys.executable, "-c", faked, TESTS, cpus, "-s", self.folder, *args], cwd=ROOT,
                                    env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=120)
                 self.assertEqual(summary(p.stderr), ("8", "OK"), p.stderr)
@@ -739,6 +840,43 @@ class RunnerTest(unittest.TestCase):
             for at, dirs, _ in os.walk(self.env["RUN_PY_TEMP"]):
                 for name in dirs:
                     os.chmod(os.path.join(at, name), stat.S_IRWXU)
+
+    @unittest.skipUnless(sys.platform == "win32" and posix_shell(), "needs Git for Windows' shells")
+    def test_a_git_shell_prints_nothing_of_its_own_after_another_tests_temp_folder_is_gone(self):
+        # #519: every shell of one Git install takes /tmp from the TEMP of the first of them alive, so one test's shell
+        # gave another worker's hook a /tmp already removed, and the hook's stderr held "could not find /tmp" (CI run
+        # 51370142637). Why a copy of the install: a Git Bash window open on this PC holds the real one's /tmp in place.
+        real = os.path.dirname(os.path.dirname(os.path.dirname(posix_shell())))
+        git = os.path.join(self.folder, "Git")
+        for source, copy in (("usr/bin/msys-2.0.dll",) * 2, ("usr/bin/dash.exe",) * 2, ("usr/bin/sh.exe",) * 2,
+                             ("etc/fstab",) * 2, ("bin/bash.exe",) * 2, ("usr/bin/dash.exe", "cmd/git.exe")):
+            os.makedirs(os.path.dirname(os.path.join(git, copy)), exist_ok=True)
+            shutil.copy(os.path.join(real, source), os.path.join(git, copy))
+        write(self.folder, "test_shells.py", """
+            import os, shutil, subprocess, tempfile, unittest
+
+            BIN = %r
+
+            class ShellsTest(unittest.TestCase):
+                def test_a_shell_beside_one_whose_temp_folder_is_gone(self):
+                    gone = tempfile.mkdtemp()
+                    other = subprocess.Popen([os.path.join(BIN, "dash.exe"), "-c", "echo up; read line"], text=True,
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             env=dict(os.environ, TEMP=gone, TMP=gone, TMPDIR=gone))
+                    try:
+                        self.assertEqual(other.stdout.readline(), "up\\n")
+                        shutil.rmtree(gone)
+                        p = subprocess.run([os.path.join(BIN, "sh.exe"), "-c", "echo hook >&2"], capture_output=True,
+                                           text=True, timeout=60)
+                        self.assertEqual((p.returncode, p.stderr), (0, "hook\\n"))
+                    finally:
+                        other.communicate("\\n", timeout=60)
+        """ % os.path.join(git, "usr", "bin"))
+        env = dict(self.env, PATH=os.path.join(git, "cmd") + os.pathsep + os.environ["PATH"])
+        for args in ([], ["-p", "test_shells.py"]):
+            with self.subTest(args=args):
+                p = run(RUNNER, "-s", self.folder, *args, *FEW, env=env, timeout=120)
+                self.assertEqual(summary(p.stderr), ("1", "OK"), p.stderr)
 
     def killed_run(self):
         """The run folder a whole run leaves when its own test ends it (TerminateProcess on Windows: none of its cleanup
@@ -1140,6 +1278,26 @@ class OneFileCommandTest(unittest.TestCase):
             with self.subTest(module=module):
                 p = run("-c", "import tests.%s" % module)
                 self.assertEqual(p.returncode, 0, p.stderr)
+
+
+class SharedHelpersEncodingTest(unittest.TestCase):
+    """The helpers in tests/support.py that write and read a text fixture hold it as UTF-8, whatever the PC's own."""
+
+    def test_a_fixture_file_holds_the_same_bytes_on_every_pc(self):
+        # #536: write() named no encoding, so a byte order mark passed on a PC whose code page is UTF-8 and failed on
+        # CI's cp1252. Python's warning about a default encoding, made an error, fails here on any PC.
+        folder = tempfile.mkdtemp(prefix="shared helpers ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        p = run("-X", "warn_default_encoding", "-W", "error::EncodingWarning", "-c", textwrap.dedent("""
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            from support import pythons_ran, write
+            write(sys.argv[2], "ran", "\\ufeff\\u05d0\\n")
+            assert pythons_ran(sys.argv[2]) == ["\\ufeff\\u05d0"]
+            """), TESTS, folder)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        with open(os.path.join(folder, "ran"), "rb") as f:
+            self.assertEqual(f.read(), b"\xef\xbb\xbf\xd7\x90\n")
 
 
 class RerunByIdTest(unittest.TestCase):

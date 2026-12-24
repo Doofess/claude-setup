@@ -1,11 +1,13 @@
 ---
 name: live-check
-description: Use for a "live check", to screenshot a real Claude Code window (a lead's, the designer's or an agent's session) and measure its contrast, or to answer "what does the engine do" by searching the installed claude binary and claude-code.d.ts.
+description: Use on Windows for a "live check", to screenshot a real Claude Code window (a lead's, the designer's or an agent's session) and measure its contrast, or on any system to answer "what does the engine do" by searching the installed claude binary and claude-code.d.ts.
 ---
 
 # live-check
 
 Three scripts, run from the repo root with `pwsh -NoProfile -File`, and two run with `python -I -S`: `contrast.py` to measure a capture, `empty_scratch.py` for a demo's project folder. `capture.ps1` runs its helpers, `turn_end.py`, `hold.py`, `profile_id.py`, `lock_hold.py` and `type_prompt.py`, itself.
+
+On macOS and Linux only `engine.ps1` (the last section) works: a demo window needs Windows Terminal, so report a live check there as unchecked, for a Windows PC.
 
 ## capture.ps1: screenshot a demo session
 
@@ -95,4 +97,4 @@ When a capture shows the folder-trust prompt, the folder is not trusted yet. Sto
 
 `.claude/plugin/skills/live-check/engine.ps1 [-Pattern <regex>] [-Types]`
 
-Prints the running version (`claude --version`), the binary path and the matching `claude-code.d.ts`. `-Pattern` searches the binary (ripgrep if present, else .NET regex; 80 characters of context, 20 matches); `-Types` prints the d.ts. Answers change between builds.
+On Windows, macOS and Linux: prints the installed version (`claude --version`), its binary's path and its `claude-code.d.ts`, never another version's. `-Pattern` searches the binary (ripgrep if present, else .NET regex; 80 characters of context, 20 matches); `-Types` prints the d.ts, or exits 1 when that version has written none yet (it does when a session first loads the `plugin-authoring` skill). Answers change between builds.

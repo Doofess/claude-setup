@@ -41,10 +41,10 @@ Nothing to look at here, but it shapes every session:
   `~/.claude/pre-merge-review/`) and the merge names that head with `--match-head-commit` (`-f sha=` through REST,
   `expectedHeadOid` through GraphQL), and refuses any `git push` from a branch whose open PR has auto-merge on. Its one source is the lead
   plugin (`plugins/lead` here, loaded by `lead` from the installer's copy as `lead:pre-merge-review`), which runs the
-  hook itself, so every lead agent has it; it ends in `; exit 0`, so a PC without python is not blocked. The template
+  hook itself, so every lead agent has it; it ends in `; exit 0`, so a PC without `python` or `python3` is not blocked. The template
   has no hooks, so a plain session has no gate and `main`'s protection on GitHub stays the barrier there. A project not
-  yet on a lead agent that wants the enforcement adds `python -I -S ~/.claude/skills/pre-merge-review/gate.py check; exit
-  0` as a `PreToolUse` hook on `Bash|PowerShell|Monitor`; the user-level copy of the skill and its gate script stay until
+  yet on a lead agent that wants the enforcement adds `"$(command -v python || command -v python3)" -I -S
+  ~/.claude/skills/pre-merge-review/gate.py check; exit 0` as a `PreToolUse` hook on `Bash|PowerShell|Monitor`; the user-level copy of the skill and its gate script stay until
   those projects have moved. Without either the procedure is a rule Claude follows, not a check on what commands run.
 - **`setup-check`**: `/setup:setup-check` proves every shell shows the same setup and repairs drift (see
   [Check a machine](#check-a-machine)). It is in claude-setup's project plugin, not at user level: run `lead` in the
@@ -328,7 +328,7 @@ clone's main checkout to start it, and its toolset is:
 - **Guards on the agents**: small hook scripts in `.claude/hooks/`, each wired in the agent's own file with its reason
   beside it. Code builders get their edits checked (the 5.1 parse, ruff); builders cannot push; the merger
   cannot force-push or touch main; a scout can write only its notes, in the wiki clone, and a probe's scratch repo in
-  the temp folder. A guard that cannot run (no python, a broken script) refuses the call.
+  the temp folder. A guard that cannot run (no `python` or `python3`, a broken script) refuses the call.
 - **Agent worktrees start at the lead's HEAD** (`worktree.baseRef` in `.claude/claude-setup-settings.json`), `main` in
   the main checkout; each builder's first step resets its branch to the integration branch, which lives in the spec's
   integration worktree (`.claude/worktrees/spec-<n>`), where the merger works.
@@ -814,7 +814,7 @@ git -C C:/dev/claude-setup pull && pwsh -NoProfile -File C:/dev/claude-setup/ins
 ## Daily habits
 
 - `/clear` when the context meter nears 100% (the auto-compact point), or when `/context` shows usage near 367k on
-  Opus 5.5 (267k on a model with the 300k auto-compact window).
+  Opus (267k on a model with the 300k auto-compact window).
 - `/usage` weekly; `/context` when a session feels heavy; `/skill-doctor` monthly to spot skills that load but never run.
 - Start sessions from the repo folder, not `C:\Windows\System32`. Windows Terminal opens in `C:\dev`, and the
   PowerShell 7 profile moves a shell started in System32 (Start menu, taskbar) to `C:\dev`.
@@ -825,7 +825,7 @@ git -C C:/dev/claude-setup pull && pwsh -NoProfile -File C:/dev/claude-setup/ins
 
 | In this repo | On the machine |
 | --- | --- |
-| `settings.json` | merged into `~/.claude/settings.json` on every run, into an empty one on a PC with none yet (model and effort, `env`, skill overrides, Opus 5.5's window in `modelSettings`, permissions; see the merge rules below) |
+| `settings.json` | merged into `~/.claude/settings.json` on every run, into an empty one on a PC with none yet (model and effort, `env`, skill overrides, Opus's window in `modelSettings`, permissions; see the merge rules below) |
 | `global/CLAUDE.md` | `~/.claude/CLAUDE.md`, the global rules, written on every run when missing or different; the file it replaces goes to the run's backup folder |
 | none (`Doofess/agent-wiki`, a private repo of its own) | cloned to `C:\dev\agent-wiki`, whatever folder the claude-setup clone is in, through `gh`'s credentials, fast-forwarded on every run when clean; local changes and unpushed commits are left alone |
 | none (the retired `statusbar.py`, deleted from the repo) | an install deletes `~/.claude/statusbar.py` and `~/.claude/statusbar-overflow` and takes our `statusLine` out of `settings.json` |
@@ -852,7 +852,7 @@ The user level (written into `~/.claude/` on every PC) holds only:
 - the template (`settings.json` here, written into `~/.claude/settings.json`): no status line and no theme (the PC's
   own theme stays), and nothing that loads better-tui (your own install of the plugin
   `better-tui@rotemgrinhut` from [its own repository](https://github.com/Doofess/better-tui) does), permissions (`bypassPermissions`), the model (`opus`) at `high` effort, the 13 skills
-  no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus 5.5's own 400k auto-compact window in
+  no project uses turned off, and a few preferences (`autoCompactWindow` at 300k, with Opus's own 400k auto-compact window in
   `modelSettings`, `feedbackDrafts`, `autoUpdatesChannel`, `tui`, `editorMode` and others), plus `remoteControlAtStartup: true`: every session but a live-check demo (whose own settings file turns it off) starts with Remote Control on, in bypass-permissions mode, so it can be driven from claude.ai or the phone app (a deliberate choice: the installer writes it back on every run), and `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false`: no Claude Code session on the PC (the CLI, the desktop app's Code tab, Remote Control) loads claude.ai's synced skills or synced plugins; only claude.ai chat (web and desktop) keeps them. By Claude Code 2.1.340, the setting's description, only `false` is honoured and a project's `.claude/settings.json` is not read for them; in user settings the synced skills and plugins are hidden and moved to `~/.claude/skills/.trash` and `~/.claude/plugins/.trash` at the next launch (turning sync back on downloads them again, it does not restore them), and in `.claude/settings.local.json` or `--settings` they are hidden for that workspace or run only. It also sets `disableClaudeAiConnectors: true`, so no CLI session or subagent loads a claude.ai connector set up for the desktop app's chats; by the owner's choice of 2026-12-13, which overruled the 2026-12-09 one that kept it out, this also turns off Claude in Chrome's tab reading and `/schedule`'s connector setup in CLI sessions. It also turns Claude artifacts off in every CLI session and subagent (the owner's choice of 2026-12-13): `Artifact` and its three sibling tools `ArtifactComments`, `ArtifactData` and `ArtifactCheck` in `permissions.deny`, which removes the built-in claude-artifacts server, its tools and its instructions, and `skillOverrides` turning off every `artifact-*` skill an interactive session lists (so far `artifact-design`, `artifact-diagramming` and `artifact-capabilities`), which the deny rule leaves listed. The session scratchpad line stays. It deliberately does not use `enableArtifact: false`, the simpler switch, because that also drops the session scratchpad line from the system prompt, which the lead's briefs and the scouts' rules lean on. The installer writes the switches back on every run too. The template turns no plugin on: Matt Pocock's is turned on at user scope by `claude plugin enable` (see the installer's run), since a template `enabledPlugins` would replace the PC's whole object, the third-party designer plugins' off switches with it;
 - the global rules (`global/CLAUDE.md` here, written as `~/.claude/CLAUDE.md`; see [The team lead](#the-team-lead));
 - skills: `advisor-switch` and `chief-of-staff`, and `pre-merge-review`, a copy of the lead plugin's that stays until the
@@ -883,7 +883,7 @@ Outside `~/.claude`, every PC also has the wiki clone in `C:\dev\agent-wiki`.
 It sets no plugin, hook or MCP rule: all of those are Claude Code's defaults (the installer turns Matt Pocock's plugin
 on with the CLI, above). It has no agents; the designer and its design critic are in the designer plugin, whose
 `.mcp.json` holds the one MCP server, Recraft, so none of them loads in a session that does not load the plugin. Its
-model settings are the ones above: `model` at `high` effort, and Opus 5.5's window in `modelSettings`. The installer's
+model settings are the ones above: `model` at `high` effort, and Opus's window in `modelSettings`. The installer's
 own plugin steps add to the machine's file what the template leaves out: Claude Code writes `extraKnownMarketplaces`
 entries for `claude-plugins-official` (on a PC whose marketplaces lacked it) and `logo-design-skill` when the installer
 adds them, and `enabledPlugins` holds the two third-party designer plugins, each `false`, and Matt Pocock's, `true`. The merge keeps
@@ -925,7 +925,7 @@ one that cannot be read as JSON (the parser's message says why), or is not a JSO
 
 Within one settings file Claude Code (2.1.332) takes a model's `modelSettings` window over the top-level
 `autoCompactWindow`, and clamps either to the model's context. A top-level `autoCompactWindow` applies to Sonnet 5.5
-and Haiku 5.5 as well (probed with `/context`, 2026-11-30), so Opus 5.5's 400k is its own `modelSettings` entry, and
+and Haiku 5.5 as well (probed with `/context`, 2026-11-30), so Opus's 400k is its own `modelSettings` entry, and
 the other models keep the top-level 300k.
 
 `skillOverrides` is the exception: its overrides retire themselves. Each run records the overrides it wrote (the

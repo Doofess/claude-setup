@@ -346,7 +346,7 @@ $leadTurn = $false
 if ($Launcher) {
   $plugin = if ($Worktree) { Join-Path (Resolve-Path $Worktree).Path "plugins\$Launcher" } else { Join-Path $HOME ".claude\claude-setup-plugins\$Launcher" }
   if (-not (Test-Path -LiteralPath $plugin -PathType Container)) {
-    Write-Output "refused: $plugin is missing. install.ps1 from main copies it; -Worktree loads a checkout's plugins\$Launcher."
+    Write-Output "refused: $plugin is missing. The PC's installer (CLAUDE.md, Install), run from main, copies it; -Worktree loads a checkout's plugins\$Launcher."
     exit 1
   }
 }

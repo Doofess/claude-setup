@@ -32,6 +32,8 @@ work; otherwise ask each one first, by the notice before an advisor switch in th
 python "<this skill's folder>/advisor.py" opus     # or fable, off, status
 ```
 
+Where the PC has no `python`, run it with `python3`.
+
 It switches the session's own top level (the git top level, or the folder outside git). In a project with a lead
 agent, run it from the main checkout (any folder in it), where every lead session runs; in a worktree there it changes
 nothing and names the main checkout. It prints one line, for example

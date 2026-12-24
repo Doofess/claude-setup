@@ -36,7 +36,7 @@ The variants, on a 1024 canvas:
 
 ## Scripts
 
-In this skill's `scripts/` folder. They render with resvg and pack `.ico` files with ImageMagick; a script that exits 3 names its missing tool on stderr: tell the user, as `install.ps1` installs each one.
+In this skill's `scripts/` folder. They render with resvg and pack `.ico` files with ImageMagick; a script that exits 3 names its missing tool on stderr, and the installer that installs it on this PC: tell the user both.
 - `python "<this skill's folder>/scripts/compose.py" "<glyph.svg>" "<background>" <variant> "<out.svg>"` writes one variant's composed SVG: the group `background`, then the group `glyph`.
 - `python "<this skill's folder>/scripts/export.py" "<glyph.svg>" "<background>" "design/export" <platform> ... [--small "<glyph-small.svg>"]` writes each platform's set into `design/export/<platform>/`, its composed SVGs in `source/`, checks each set, and prints every path. A platform is `windows`, `tauri`, `electron`, `android`, `apple` or `web`; `all` exports the six.
 - `python "<this skill's folder>/scripts/check.py" <platform> "design/export/<platform>"` checks a set again after you change it by hand: every file there at its sizes, each `.ico` with its layers in order, the opaque files opaque, and every SVG free of `<text>`, filters, `<image>`, `<style>`, scripts and animation, with its glyph inside the variant's safe zone. It prints each problem and exits 1, or prints a pass line.

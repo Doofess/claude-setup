@@ -10,13 +10,14 @@ and exit code at the end, its counts line followed by a line naming each test th
 
 A run without -p or --list is a whole run: before it finds the tests it takes the lead plugin's machine-wide lock,
 where the installed lead plugin has its lock command (RUN_PY_MACHINE_LOCK_SCRIPT names another copy), then this PC's
-whole-run lock, a file in the temp folder (RUN_PY_LOCK names another), and while another holds either, it waits,
-saying so each minute.
+whole-run lock, one for each user: a file in the temp folder on Windows, in the home folder on macOS and Linux
+(RUN_PY_LOCK names another). While another run holds either, it waits, saying so each minute.
 
-Every run keeps its temp files in a run folder of its own under %TEMP%\\claude\\claude-setup-tests (RUN_PY_TEMP names
-another parent), each worker in a folder of its own there, names it in RUN_PY_RUN_FOLDER for the files its tests share,
-and removes it when it ends, red or green; it first removes
-the run folders there that killed runs left, once a day old.
+Every run keeps its temp files in a run folder of its own under %TEMP%\\claude\\claude-setup-tests, on macOS and Linux
+claude-setup-tests-<uid> in the temp folder (RUN_PY_TEMP names another parent), each worker in a folder of its own there,
+names it in RUN_PY_RUN_FOLDER for the files its tests share, and removes it when it ends, red or green; it first removes
+the run folders there that killed runs left, once a day old. On Windows it holds one of Git's shells open meanwhile, so
+that the shells its tests start all have a /tmp that stays.
 """
 import argparse
 import contextlib
@@ -27,6 +28,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -36,6 +38,8 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from fractions import Fraction
 from typing import NamedTuple
+
+from support import posix_shell
 
 if sys.platform == "win32":
     import msvcrt
@@ -62,7 +66,11 @@ RETRIES = 3
 PROGRESS = 15
 # Why one whole run at a time on a PC: four or five agents' whole runs at once failed timing tests that passed alone
 # (#282, wiki SIM 0031). An OS file lock, so a holder that crashes or is ended frees it; the file itself stays.
-LOCK = os.path.join(tempfile.gettempdir(), "claude-setup-run-py.lock")
+# Why the home folder on macOS and Linux: /tmp is every user's, so one's lock file there shuts out the next, and two
+# sessions of one user may have different TMPDIRs (#518, as the machine-wide lock since #520). On Windows, where each
+# user has a temp folder, the place never moves: a checkout with an older copy of this file and this one must meet.
+LOCK = (os.path.join(tempfile.gettempdir(), "claude-setup-run-py.lock") if sys.platform == "win32" else
+        os.path.join(os.path.expanduser("~"), ".claude-setup-run-py.lock"))
 # The holder's pid and folder sit before the locked byte, where a waiting run can read them.
 HOLDER = 1024
 HELD = "RUN_PY_LOCK_HELD"  # the lock a run's ancestor holds
@@ -78,7 +86,10 @@ MACHINE_LOCK_SCRIPT = os.path.join(os.path.expanduser("~"), ".claude", "claude-s
 # Claude Code's own temp folder, which that PC's Defender skips; under the temp folder it is the same profile-relative
 # path on every PC, and outside every checkout, as the git guard's tests need their temp folders. RUN_PY_TEMP names
 # another; a run exports the one it uses, so a run nested in it uses that one too.
-TEMP_PARENT = os.path.join(tempfile.gettempdir(), "claude", "claude-setup-tests")
+# Why the user's id in its name on macOS and Linux: in /tmp, which every user shares, the first user's folder would take
+# no run folder of the next one's (#518).
+TEMP_PARENT = (os.path.join(tempfile.gettempdir(), "claude", "claude-setup-tests") if sys.platform == "win32" else
+               os.path.join(tempfile.gettempdir(), "claude-setup-tests-%d" % os.getuid()))
 TEMP_VARS = ("TEMP", "TMP", "TMPDIR")  # Windows reads TMP then TEMP, Python and POSIX tools TMPDIR first
 # The only folders a sweep removes: mkdtemp's names with the "run-" prefix. Why: RUN_PY_TEMP can name any parent, so a
 # sweep must never delete a folder another tool made there.
@@ -315,6 +326,24 @@ def sweep(parent, now):
 
 
 @contextlib.contextmanager
+def git_shell_open():
+    """On Windows, one of Git's shells held open for the block, started with the caller's own temp folder."""
+    shell = posix_shell() if sys.platform == "win32" else None
+    if not shell:
+        yield
+        return
+    # Why: every shell of one Git install takes /tmp from the TEMP of the first of them alive, until the last one ends. A
+    # test's own shell being first, its temp folder's removal made each shell started beside it, another worker's hook
+    # among them, print "could not find /tmp" on stderr (#519). Why the caller's TEMP and not the run folder: a Git Bash
+    # window opened during a run would be left with a /tmp the run then removes.
+    # Why it waits for the line: Popen returns before the shell has set /tmp. A killed run closes the pipe, which ends it.
+    with subprocess.Popen([shell, "-c", "echo up; read line"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as held_open:
+        held_open.stdout.readline()
+        yield
+
+
+@contextlib.contextmanager
 def run_temp():
     """A run folder of this run's own under the parent for the block, as the temp folder of this process and every
     process it starts, removed at the block's end whatever the run's result. A killed run leaves its folder, so each
@@ -333,8 +362,8 @@ def run_temp():
                 raise RuntimeError("run.py: another process holds this run folder's lock, %s, so the run stops"
                                    % os.path.join(folder, RUN_LOCK))
             before = tempfile.tempdir
-            # Why RUN_PY_LOCK too: a run nested in this one would find its default lock in its temp folder, a worker's,
-            # so it would neither see that its ancestor holds the PC's lock nor wait on another holder of it.
+            # Why RUN_PY_LOCK too: on Windows a run nested in this one would find its default lock in its temp folder, a
+            # worker's, so it would neither see that its ancestor holds the PC's lock nor wait on another holder of it.
             # Why RUN_PY_RUN_FOLDER: each worker's temp folder is its own, so a file a run's tests share across workers
             # (the capture tests' compiled window, #506) goes in the folder this names.
             values = dict.fromkeys(TEMP_VARS, folder)
@@ -372,7 +401,7 @@ def machine_lock():
     spec = importlib.util.spec_from_file_location("lead_machine_lock", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    # The lock command's own choice of file: LEAD_MACHINE_LOCK, else its default in the temp folder this run started in.
+    # The lock command's own choice of file: LEAD_MACHINE_LOCK, else its LOCK.
     path = os.path.abspath(os.environ.get("LEAD_MACHINE_LOCK") or module.LOCK)
     return Lock(path, module.HELD, module.HOLDER_BYTES, module.take, module.unlock,
                 "the command that holds this PC's machine-wide lock")
@@ -388,7 +417,8 @@ def holding(lock, folder, clock):
     if os.environ.get(lock.held) == lock.path:
         yield
         return
-    fd = os.open(lock.path, os.O_RDWR | os.O_CREAT, 0o666)
+    # Why 0600: a run may be the first to make the machine-wide lock's file, which the lock command keeps to its user.
+    fd = os.open(lock.path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         start = said = None
         while not lock.take(fd):
@@ -445,7 +475,9 @@ def main(argv=None, clock=time.monotonic):
     # Why the lock comes before discovery: the workers find the tests again once the wait ends, so tests found before
     # a long wait could differ from theirs, and each unit's index would name another unit (PR #283 review).
     whole = args.pattern is None and not args.list
-    with whole_run(os.path.abspath(args.start), clock) if whole else contextlib.nullcontext(), run_temp() as temp:
+    # Why the shell comes before the run folder: it takes the caller's temp folder, which run_temp changes.
+    with whole_run(os.path.abspath(args.start), clock) if whole else contextlib.nullcontext(), \
+            contextlib.nullcontext() if args.list else git_shell_open(), run_temp() as temp:
         return suite(args, clock, temp)
 
 

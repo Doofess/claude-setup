@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import struct
+import sys
 import zlib
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -25,6 +26,47 @@ def git_bash():
     return None
 
 
+def posix_shell():
+    """A plain POSIX shell: /bin/sh (dash on Ubuntu), or on Windows the dash Git for Windows ships, if any."""
+    path = "/bin/sh"
+    if os.name == "nt":
+        path = os.path.join(os.path.dirname(os.path.dirname(git_bash() or "")), "usr", "bin", "dash.exe")
+    return path if os.path.isfile(path) else None
+
+
+def hook_shells(case):
+    """Each shell a hook's command must hold in, as (name, path): git_bash()'s, and a plain POSIX one, as Claude Code runs
+    a hook through `sh -c` on macOS and Linux. One the PC lacks is a skip in the test `case` that names it (#518)."""
+    for name, path, what in (("bash", git_bash(), "bash (Git Bash on Windows)"),
+                             ("posix", posix_shell(), "a plain POSIX shell (/bin/sh, Git for Windows' dash.exe)")):
+        if path:
+            yield name, path
+        else:
+            with case.subTest(shell=name):
+                case.skipTest("needs %s, which this PC lacks" % what)
+
+
+def python_folder(folder, names, stub=()):
+    """Fill folder, a PATH of its own for a hook's shell, with a fake for each Python name: it notes its name in the
+    folder's `ran` file and runs this Python. One in stub fails as the Microsoft Store's `python3` does with no Python
+    installed. Returns the folder."""
+    os.makedirs(folder, exist_ok=True)
+    for name in names:
+        run = "exit 49" if name in stub else 'exec "%s" "$@"' % sys.executable.replace("\\", "/")
+        path = write(folder, name, '#!/bin/sh\necho %s >> "%s/ran"\n%s\n' % (name, folder.replace("\\", "/"), run))
+        os.chmod(path, 0o755)
+    return folder
+
+
+def pythons_ran(folder):
+    """The names of python_folder's fakes that ran, in order."""
+    path = os.path.join(folder, "ran")
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return f.read().split()
+
+
 def load(path, name):
     """The Python file at path, run as a module named name: a script that is no package's, or one this file must reach
     the same way whichever name the test module itself was imported under."""
@@ -35,11 +77,11 @@ def load(path, name):
 
 
 def write(folder, rel, text):
-    """Write text, with its newlines as they are, to the file at rel (its parts split by /) under folder, making the
-    folders it needs; returns its path."""
+    """Write text, as UTF-8 and with its newlines as they are, to the file at rel (its parts split by /) under folder,
+    making the folders it needs; returns its path."""
     path = os.path.join(folder, *rel.split("/"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", newline="\n") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     return path
 
@@ -62,6 +104,33 @@ def top(front):
         elif line.strip() and not line.lstrip().startswith("#"):
             keys[current].append(line)
     return keys
+
+
+def yaml_text(value):
+    """The text a one-line YAML scalar stands for, plain or in single quotes. Why it is so strict: a plain one that opens
+    with `"`, as a hook command's quoted program does, is no YAML at all, and the engine would drop the frontmatter."""
+    if value.startswith("'"):
+        assert re.fullmatch(r"'(?:[^']|'')*'", value), "not one single-quoted scalar: " + value
+        return value[1:-1].replace("''", "'")
+    assert not re.match(r"[\"&*!|>%@`\[{#]", value) and ": " not in value and " #" not in value, "quote it: " + value
+    return value
+
+
+def hooks_of(front):
+    """Each hook of an agent file's frontmatter as (event, matcher, command, the comment right above its matcher)."""
+    found, event, matcher, why = [], None, None, None
+    lines = front.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"^  (\w+):$", line)
+        if m:
+            event = m.group(1)
+        m = re.match(r"^    - matcher: (.+)$", line)
+        if m:
+            matcher, why = m.group(1), lines[i - 1].strip()
+        m = re.match(r"^          command: (.+)$", line)
+        if m:
+            found.append((event, matcher, yaml_text(m.group(1)), why))
+    return found
 
 
 def frontmatter(text):

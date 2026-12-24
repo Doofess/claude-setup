@@ -13,14 +13,21 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import load, write
+import support
+from support import front_and_body, hook_shells, hooks_of, load, python_folder, pythons_ran, write
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AGENTS = os.path.join(ROOT, ".claude", "agents")
 HOOKS = os.path.join(ROOT, ".claude", "hooks")
 CHECK_EDIT = os.path.join(HOOKS, "check_edit.py")
 GIT_GUARD = os.path.join(HOOKS, "git_guard.py")
 NOTES_GUARD = os.path.join(HOOKS, "notes_guard.py")
 PR = "gh pr "  # joined below, so no line of this file holds a whole PR command
+# A folder outside the temp folder. Why one per system: off Windows C:/dev is a relative path, a folder inside whichever
+# one a command runs in, so git would write in the scratch folder there and the guard rightly lets it (#518).
+ELSEWHERE = "C:/dev" if os.name == "nt" else "/opt/dev"
+# The two files the notes guard finds the wiki by, from the home folder, by the names installer/config.py and state.py fix.
+CONFIG, STATE = ".claude/claude-setup.json", ".claude/claude-setup-state.json"
 
 
 HOOK_TEMP = None  # the hooks' temp folder, the scouts' scratch root: a fresh folder that holds no checkout
@@ -37,11 +44,16 @@ def tearDownModule():
     shutil.rmtree(HOOK_TEMP, True)
 
 
-def run_hook(script, payload, *args, raw=None):
-    """Run a hook the way the agent files do (python -I -S), with HOOK_TEMP as its temp folder, and return (exit code,
-    stderr)."""
+def home_at(folder):
+    """The variables that make folder a program's home folder: Python reads USERPROFILE on Windows and HOME elsewhere."""
+    return {"HOME": folder, "USERPROFILE": folder}
+
+
+def run_hook(script, payload, *args, raw=None, home=None):
+    """Run a hook the way the agent files do (python -I -S), with HOOK_TEMP as its temp folder and home, when given, as
+    its home folder, and return (exit code, stderr)."""
     text = raw if raw is not None else json.dumps(payload)
-    env = dict(os.environ, TEMP=HOOK_TEMP, TMP=HOOK_TEMP, TMPDIR=HOOK_TEMP)
+    env = dict(os.environ, TEMP=HOOK_TEMP, TMP=HOOK_TEMP, TMPDIR=HOOK_TEMP, **(home_at(home) if home else {}))
     p = subprocess.run([sys.executable, "-I", "-S", script, *args], input=text, capture_output=True, text=True, env=env)
     return p.returncode, p.stderr
 
@@ -56,7 +68,8 @@ def git(cwd, *args):
 
 CHECK = load(CHECK_EDIT, "check_edit") if os.path.isfile(CHECK_EDIT) else None
 HAS_RUFF = bool(CHECK and CHECK.find_ruff())
-HAS_PS = bool(shutil.which("powershell.exe"))
+# Why Windows alone: WSL puts Windows' folders on PATH, and a powershell.exe started there reads no Linux path (#518).
+HAS_PS = os.name == "nt" and bool(shutil.which("powershell.exe"))
 
 
 class CheckEditTest(unittest.TestCase):
@@ -69,13 +82,13 @@ class CheckEditTest(unittest.TestCase):
         path = write(self.tmp, name, text)
         return run_hook(CHECK_EDIT, {"tool_input": {"file_path": path}, "cwd": self.tmp})
 
-    @unittest.skipUnless(HAS_PS, "needs powershell.exe")
+    @unittest.skipUnless(HAS_PS, "needs Windows PowerShell 5.1 (powershell.exe), which only Windows has")
     def test_a_ps1_that_51_cannot_parse_comes_back(self):
         code, err = self.edit("bad.ps1", "$x ??= 1\n")
         self.assertEqual(code, 2)
         self.assertIn("bad.ps1:1:", err)
 
-    @unittest.skipUnless(HAS_PS, "needs powershell.exe")
+    @unittest.skipUnless(HAS_PS, "needs Windows PowerShell 5.1 (powershell.exe), which only Windows has")
     def test_a_valid_ps1_passes(self):
         self.assertEqual(self.edit("good.ps1", "Write-Output 1\n"), (0, ""))
 
@@ -432,8 +445,11 @@ class MergerIntegrationWorktreeTest(GuardCase):
             steps = f.read().split("\n1. ", 1)[1].split("\n## ", 1)[0]
         commands = re.findall(r"`(git [^`]+)`", steps)
         self.assertGreaterEqual(len(commands), 6, steps)  # status, merge, abort, rev-parse, diff, reset, push
-        return [c.replace("<builder branch>", "worktree-agent-1").replace("<integration branch>", "worktree-matt-bootstrap")
-                for c in commands]
+        # Why the path too (#549): a literal <path> reads as two redirections, so the guard would never see the file.
+        for placeholder, value in (("<builder branch>", "worktree-agent-1"), ("<path>", "docs/page.md"),
+                                   ("<integration branch>", "worktree-matt-bootstrap")):
+            commands = [c.replace(placeholder, value) for c in commands]
+        return commands
 
     def test_the_mergers_steps_pass_in_its_integration_worktree_from_the_main_checkout(self):
         wt = self.lead.replace("\\", "/")
@@ -726,7 +742,7 @@ class MergerGitGuardStartPointTest(GuardCase):
 class ScoutGitGuardTest(GuardCase):
     """A scout reads git and GitHub and writes neither, in this repo or the wiki clone."""
     script, args = GIT_GUARD, ("scout",)
-    WIKI = "C:/dev/agent-wiki"
+    WIKI = ELSEWHERE + "/agent-wiki"
 
     def test_git_and_gh_writes_are_refused(self):
         for command in (
@@ -1202,6 +1218,27 @@ class VerifierGitGuardJobsTest(GuardCase):
         ):
             self.allowed(command, tool=tool)
 
+    def test_the_machine_checker_can_run_every_command_setup_check_gives_it(self):
+        # SIM 0007 attempt 12 (#538): the skill had the checker read `git config user.name` and `user.email`, and the guard
+        # refused the two in one call. Each command here is read from the skill as written, so a new one is tried too;
+        # what the guard refuses is what the skill leaves to the user.
+        folder = os.path.join(ROOT, ".claude", "plugin", "skills", "setup-check")
+        commands = set()
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                commands |= set(re.findall(r"`((?:(?:python|pwsh|git|gh|claude|winget) |\()[^`]+)`", f.read()))
+        users = {'git -C "<repo>" pull --ff-only', 'git -C "<wiki>" ...', "gh auth login"}
+        for known in ('python -I "<repo>/shell_matrix.py"', 'python "<repo>/install.py" --check --json',
+                      'pwsh -NoProfile -File "<repo>\\install.ps1" -Check -Json', "claude plugin list --json", *users):
+            self.assertIn(known, commands)
+        for command in sorted(commands):
+            real = command.replace("...", "commit -am x")
+            for place in ("repo", "wiki", "clone"):
+                real = real.replace("<%s>" % place, ELSEWHERE + "/my " + place)
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    (self.refused if command in users else self.allowed)(real, tool=tool)
+
     def test_their_writes_are_refused(self):
         for command in ("git push origin x", "git -C C:/dev/agent-wiki commit -am x",
                         "git -C C:/dev/claude-setup pull --ff-only", "git fetch origin main:main", PR + "create --fill"):
@@ -1413,14 +1450,14 @@ class ScoutScratchRepoTest(GuardCase):
         for command, cwd in (
             ("git init", ROOT),
             ("git init probe", ROOT),
-            ("git init C:/dev/probe", self.tmp),
-            ('git init "%s" --separate-git-dir C:/dev/probe.git' % os.path.join(self.tmp, "p"), ROOT),
+            ("git init %s/probe" % ELSEWHERE, self.tmp),
+            ('git init "%s" --separate-git-dir %s/probe.git' % (os.path.join(self.tmp, "p"), ELSEWHERE), ROOT),
             ("git commit --allow-empty -m x", ROOT),
             ('git -C "%s" commit -m x' % ROOT, self.repo),
-            ("cd C:/dev/agent-wiki && git commit -m x", self.repo),
-            ("git worktree add C:/dev/wt", self.repo),
+            ("cd %s/agent-wiki && git commit -m x" % ELSEWHERE, self.repo),
+            ("git worktree add %s/wt" % ELSEWHERE, self.repo),
             ("cd $d && git init", ROOT),
-            ("GIT_DIR=C:/dev/claude-setup/.git git commit -m x", self.repo),
+            ("GIT_DIR=%s/claude-setup/.git git commit -m x" % ELSEWHERE, self.repo),
         ):
             self.refused(command, cwd=cwd)
 
@@ -1437,7 +1474,7 @@ class ScoutScratchRepoTest(GuardCase):
     def test_a_scratch_write_cannot_point_git_outside_the_scratch_folder(self):
         # PR #96 review round 4: `-c core.worktree=<checkout>` made a scratch repo's checkout write the real checkout.
         # A scratch write takes no -c option and writes no config that points git elsewhere (the user, 2026-11-30).
-        repo, checkout = self.repo, "C:/dev/claude-setup"
+        repo, checkout = self.repo, ELSEWHERE + "/claude-setup"
         for command, cwd in (
             ('git -C "%s" -c core.worktree=%s checkout .' % (repo, checkout), ROOT),
             ('git -C "%s" config core.worktree %s' % (repo, checkout), ROOT),
@@ -1446,8 +1483,8 @@ class ScoutScratchRepoTest(GuardCase):
             ("git config core.hooksPath hooks", repo),
             ("git config set core.worktree %s" % checkout, repo),
             ("git config --add core.worktree %s" % checkout, repo),
-            ("git config --replace-all core.hooksPath C:/dev/hooks", repo),
-            ("git config core.fsmonitor C:/dev/x.exe", repo),
+            ("git config --replace-all core.hooksPath %s/hooks" % ELSEWHERE, repo),
+            ("git config core.fsmonitor %s/x.exe" % ELSEWHERE, repo),
             ("git config core.excludesFile ../../../x", repo),
             ("git config include.path C:/Users/x/.gitconfig", repo),
             ("git config includeIf.gitdir:C:/dev/.path x.cfg", repo),
@@ -1561,7 +1598,6 @@ class HookInputEncodingTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="encoding test ")
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.notes = os.path.join(self.tmp, "notes")
 
     def utf8(self, payload):
         return json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -1577,10 +1613,17 @@ class HookInputEncodingTest(unittest.TestCase):
         return p.returncode, p.stderr.decode("utf-8", "replace")
 
     def test_notes_guard_reads_utf8_whatever_the_code_page(self):
-        payload = {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.notes, "שלום.md"), "content": self.TEXT}}
-        with self.on_cp1252(payload):
-            self.assertEqual(load(NOTES_GUARD, "notes_guard_enc").main(["notes_guard.py", self.notes]), 0)
-        self.assertEqual(self.run_bytes(NOTES_GUARD, payload, self.notes), (0, ""))
+        # The config too: the installer writes it as UTF-8 with such letters as they are.
+        wiki = os.path.join(self.tmp, "ויקי")
+        os.makedirs(os.path.join(self.tmp, ".claude"))
+        with open(os.path.join(self.tmp, *CONFIG.split("/")), "wb") as f:
+            f.write(self.utf8({"wikiFolder": wiki}))
+        note = os.path.join(wiki, "shared", "notes", "windows", "שלום.md")
+        payload = {"tool_name": "Write", "tool_input": {"file_path": note, "content": self.TEXT}}
+        with mock.patch.dict(os.environ, home_at(self.tmp)):
+            with self.on_cp1252(payload):
+                self.assertEqual(load(NOTES_GUARD, "notes_guard_enc").main(["notes_guard.py", "windows"]), 0)
+            self.assertEqual(self.run_bytes(NOTES_GUARD, payload, "windows"), (0, ""))
 
     def test_check_edit_reads_utf8_whatever_the_code_page(self):
         path = write(self.tmp, "m.py", "X = 1\n")
@@ -1604,22 +1647,86 @@ class NotesGuardTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="notes test ")
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.root = os.path.join(self.tmp, "wiki", "shared", "notes", "claude-code")  # not created: Write makes it
+        self.wiki = os.path.join(self.tmp, "wiki")
+        self.root = os.path.join(self.wiki, "shared", "notes", "claude-code")  # not created: Write makes it
+        self.names_the_wiki(CONFIG, self.wiki)
 
-    def write_to(self, path, cwd=None, root=None):
+    def names_the_wiki(self, file, folder):
+        return write(self.tmp, file, json.dumps({"projectsFolder": self.tmp, "wikiFolder": folder}))
+
+    def write_to(self, path, cwd=None, notes="claude-code"):
         payload = {"tool_name": "Write", "tool_input": {"file_path": path, "content": "x"}, "cwd": cwd or ROOT}
-        return run_hook(NOTES_GUARD, payload, root or self.root)
+        return run_hook(NOTES_GUARD, payload, notes, home=self.tmp)
 
     def test_a_file_in_the_notes_folder_passes(self):
         self.assertEqual(self.write_to(os.path.join(self.root, "2026-11-29-levers.md")), (0, ""))
         self.assertEqual(self.write_to(os.path.join(self.root, "sub", "a.md")), (0, ""))
 
     def test_slashes_case_and_a_trailing_slash_do_not_matter(self):
-        root = self.root.replace("\\", "/") + "/"
+        wiki = self.wiki.replace("\\", "/") + "/"
         path = os.path.join(self.root, "a.md")
-        self.assertEqual(self.write_to(path.replace("\\", "/"), root=root), (0, ""))
+        self.names_the_wiki(CONFIG, wiki)
+        self.assertEqual(self.write_to(path.replace("\\", "/")), (0, ""))
         if os.name == "nt":
-            self.assertEqual(self.write_to(path.upper(), root=root.lower()), (0, ""))
+            self.names_the_wiki(CONFIG, wiki.lower())
+            self.assertEqual(self.write_to(path.upper()), (0, ""))
+
+    def test_with_no_config_the_state_file_names_the_wiki(self):
+        # #536 (spec #512): a PC the old installer set up has no config until it moves over; install.ps1 records the
+        # folder in the state file.
+        os.remove(os.path.join(self.tmp, *CONFIG.split("/")))
+        self.names_the_wiki(STATE, self.wiki)
+        self.assertEqual(self.write_to(os.path.join(self.root, "a.md")), (0, ""))
+        self.assertEqual(self.write_to(os.path.join(ROOT, "README.md"))[0], 2)
+
+    def test_where_there_is_a_config_the_state_files_folder_counts_for_nothing(self):
+        old = os.path.join(self.tmp, "old wiki")
+        self.names_the_wiki(STATE, old)
+        self.assertEqual(self.write_to(os.path.join(self.root, "a.md")), (0, ""))
+        self.assertEqual(self.write_to(os.path.join(old, "shared", "notes", "claude-code", "a.md"))[0], 2)
+
+    def assert_no_wiki(self, *said):
+        """A note that would land in the wiki, and one in the hook's own folder, are both refused, with said in the
+        reason."""
+        for path in (os.path.join(self.root, "a.md"), os.path.join(ROOT, "shared", "notes", "claude-code", "a.md")):
+            code, err = self.write_to(path)
+            self.assertEqual(code, 2, path)
+            for token in ("Refused by notes_guard", "Why:", *said):
+                self.assertIn(token, err)
+
+    def test_with_neither_file_it_refuses_and_says_the_pc_is_not_set_up(self):
+        os.remove(os.path.join(self.tmp, *CONFIG.split("/")))
+        self.assert_no_wiki("not set up", CONFIG, STATE)
+        # A PC whose last install.ps1 did not record the folder yet.
+        write(self.tmp, STATE, '{"repo": "C:\\\\dev\\\\claude-setup"}')
+        self.assert_no_wiki("not set up", CONFIG, STATE)
+
+    def test_a_config_it_cannot_use_is_refused_by_name_whatever_the_state_file_says(self):
+        self.names_the_wiki(STATE, self.wiki)
+        relative = json.dumps({"wikiFolder": "."})  # it would stand for the folder the hook runs in, a repo's
+        for text in ("", "{", "[]", '"x"', "{}", '{"wikiFolder": null}', '{"wikiFolder": ""}', '{"wikiFolder": 1}', relative):
+            with self.subTest(config=text):
+                write(self.tmp, CONFIG, text)
+                self.assert_no_wiki(CONFIG)
+                self.assertNotIn(STATE, self.write_to(os.path.join(self.root, "a.md"))[1])
+
+    def test_a_state_file_it_cannot_use_is_refused_by_name(self):
+        os.remove(os.path.join(self.tmp, *CONFIG.split("/")))
+        for text in ("{", "[]", '{"wikiFolder": "."}'):
+            with self.subTest(state=text):
+                write(self.tmp, STATE, text)
+                self.assert_no_wiki(STATE)
+
+    def test_a_config_an_editor_saved_with_a_byte_order_mark_is_read(self):
+        write(self.tmp, CONFIG, "\ufeff" + json.dumps({"wikiFolder": self.wiki}))
+        self.assertEqual(self.write_to(os.path.join(self.root, "a.md")), (0, ""))
+
+    def test_the_notes_folder_is_a_name_never_a_path(self):
+        # Why: a path could lead out of the wiki the config names, as the full one wired before #536 would.
+        for notes in ("C:/dev/agent-wiki/shared/notes/claude-code", self.root, "../..", "..", "a/b", "a\\b", " "):
+            code, err = self.write_to(os.path.join(self.root, "a.md"), notes=notes)
+            self.assertEqual(code, 2, notes)
+            self.assertIn("guard", err)
 
     def test_a_file_anywhere_else_is_refused(self):
         for path in (
@@ -1642,10 +1749,11 @@ class NotesGuardTest(unittest.TestCase):
 
     def test_it_fails_closed(self):
         for raw in ("", "not json", "[1]", json.dumps({"tool_name": "Write", "tool_input": {}})):
-            code, err = run_hook(NOTES_GUARD, None, self.root, raw=raw)
+            code, err = run_hook(NOTES_GUARD, None, "claude-code", raw=raw, home=self.tmp)
             self.assertEqual(code, 2, raw)
             self.assertIn("guard", err)
-        code, err = run_hook(NOTES_GUARD, {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.root, "a.md")}})
+        payload = {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.root, "a.md")}}
+        code, err = run_hook(NOTES_GUARD, payload, home=self.tmp)
         self.assertEqual(code, 2)  # no notes folder given
         self.assertIn("guard", err)
 
@@ -1767,6 +1875,93 @@ class GitGuardLocatorResultTest(GuardCase):
                             "git log -1 | where.exe %s" % self.GIT_EXE):
                 self.allowed(command)
                 self.allowed(command, tool="PowerShell")
+
+
+def wired_commands():
+    """Each distinct hook command in the agent files, as the engine reads it from their YAML."""
+    commands = set()
+    for file in os.listdir(AGENTS):
+        if file.endswith(".md"):
+            with open(os.path.join(AGENTS, file), encoding="utf-8") as f:
+                commands.update(command for _, _, command, _ in hooks_of(front_and_body(f.read())[0]))
+    return sorted(commands)
+
+
+class HookCommandTest(unittest.TestCase):
+    """#519 (spec #512): the commands the agent files wire, run in a shell as Claude Code runs them, on a PC with either
+    Python name, both or neither."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="hook command ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def run_command(self, shell_path, command, path, payload):
+        env = dict(os.environ, PATH=path, CLAUDE_PROJECT_DIR=ROOT, TEMP=HOOK_TEMP, TMP=HOOK_TEMP, TMPDIR=HOOK_TEMP,
+                   **home_at(self.tmp))
+        return subprocess.run([shell_path, "-c", command], input=json.dumps(payload), capture_output=True, text=True,
+                              encoding="utf-8", env=env, timeout=60)
+
+    def payloads(self, command):
+        """(one the hook refuses or None, one it lets through) for the script the command runs."""
+        if "check_edit.py" in command:  # advice, not a guard: its own findings need ruff or PowerShell on PATH
+            return None, {"tool_input": {}, "cwd": ROOT}
+        if "notes_guard.py" in command:
+            wiki = os.path.join(self.tmp, "wiki")
+            write(self.tmp, CONFIG, json.dumps({"wikiFolder": wiki}))
+            note = os.path.join(wiki, "shared", "notes", command.split()[-1], "2026-12-23-a-note.md")
+            return tuple({"tool_name": "Write", "tool_input": {"file_path": path}, "cwd": ROOT}
+                         for path in (os.path.join(ROOT, "README.md"), note))
+        return shell("git push --force origin x"), shell("ls")
+
+    def each_command(self, names, stub=()):
+        """(shell, command, PATH) for every wired command in every shell, each PATH holding only the fakes for names."""
+        commands = wired_commands()
+        self.assertTrue(commands)
+        return [(shell_path, command, python_folder(os.path.join(self.tmp, "%s path %d" % (shell_name, i)), names, stub))
+                for shell_name, shell_path in hook_shells(self) for i, command in enumerate(commands)]
+
+    def assert_runs_by(self, name, names, stub=()):
+        for shell_path, command, path in self.each_command(names, stub):
+            with self.subTest(shell=shell_path, command=command):
+                refused, passed = self.payloads(command)
+                p = self.run_command(shell_path, command, path, passed)
+                self.assertEqual((p.returncode, p.stderr), (0, ""))
+                if refused:
+                    p = self.run_command(shell_path, command, path, refused)
+                    self.assertEqual(p.returncode, 2, p.stderr)
+                    self.assertIn("Why:", p.stderr)
+                self.assertEqual(set(pythons_ran(path)), {name})
+
+    def test_with_python3_alone_every_hook_runs(self):
+        self.assert_runs_by("python3", ["python3"])
+
+    def test_with_python_alone_every_hook_runs(self):
+        self.assert_runs_by("python", ["python"])
+
+    def test_with_both_names_python_is_the_one_as_python3_may_be_the_stores_stub(self):
+        self.assert_runs_by("python", ["python", "python3"], stub=["python3"])
+
+    def test_with_neither_name_a_guard_refuses_whatever_it_is_given(self):
+        # Why any exit but 0: onFailure: block, which test_roster.py pins on every guard, makes it a refusal.
+        for shell_path, command, path in self.each_command([]):
+            with self.subTest(shell=shell_path, command=command):
+                p = self.run_command(shell_path, command, path, self.payloads(command)[1])
+                self.assertEqual((p.returncode, p.stdout), (127, ""), p.stderr)
+
+    def test_with_the_stores_stub_alone_a_guard_refuses_too(self):
+        for shell_path, command, path in self.each_command(["python3"], stub=["python3"]):
+            with self.subTest(shell=shell_path, command=command):
+                self.assertEqual(self.run_command(shell_path, command, path, self.payloads(command)[1]).returncode, 49)
+
+    def test_a_shell_this_pc_lacks_is_a_skip_that_names_it(self):
+        # #518: the shell was left out without a word, so each test above passed having run in no shell at all.
+        result = unittest.TestResult()
+        with mock.patch.object(support, "git_bash", lambda: None), mock.patch.object(support, "posix_shell", lambda: None):
+            type(self)("test_with_python3_alone_every_hook_runs").run(result)
+        self.assertEqual((result.failures, result.errors), ([], []))
+        self.assertEqual(len(result.skipped), 2, result.skipped)
+        for (_, reason), name in zip(result.skipped, ("bash", "plain POSIX shell")):
+            self.assertIn(name, reason)
 
 
 if __name__ == "__main__":

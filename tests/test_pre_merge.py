@@ -14,7 +14,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import git_bash, load, section
+from support import git_bash, hook_shells, load, python_folder, pythons_ran, section
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # #289: the lead plugin is the skill's one source; the installer copies it to the user level from there (#292).
@@ -761,6 +761,10 @@ class PushTest(GateCase):
             self.assertEqual(gate.norm_dir("/tmp/x", "C:\\cwd"), gate.UNKNOWN)
             self.assertEqual(gate.norm_dir("\\x", "C:\\cwd"), gate.UNKNOWN)
             self.assertEqual(gate.norm_dir("//server/share", "C:\\cwd"), "//server/share")
+        else:  # a rooted path is one folder in every shell there, and /c is a folder like any other (#518)
+            self.assertEqual(gate.norm_dir("/c/dev/x", "/cwd"), "/c/dev/x")
+            self.assertEqual(gate.norm_dir("'/tmp/a b'", "/cwd"), "/tmp/a b")
+            self.assertEqual(gate.norm_dir("sub", "/cwd"), "/cwd/sub")
         self.assertEqual(gate.norm_dir("sub", gate.UNKNOWN), gate.UNKNOWN)
 
 
@@ -791,23 +795,43 @@ class MonitorTest(GateCase):
         self.assertEqual(self.calls(), [])
 
 
+def flow():
+    """The project's merge flow, in the lead agent's own file (#505)."""
+    with open(os.path.join(ROOT, ".claude", "agents", "claude-setup.md"), encoding="utf-8") as f:
+        return section(f.read(), "Flow")
+
+
+def flow_command(holding):
+    """The Flow's one command that holds these words."""
+    (command,) = [c for c in re.findall(r"`([^`]+)`", flow()) if holding in c]
+    return command
+
+
 class LockedMergeTest(GateCase):
     """#376 (spec #361): the merge the project's Flow gives runs under the lead plugin's machine-wide lock, so two leads'
     merges to main take turns, and the gate still finds, checks and pins the merge the lock command wraps."""
 
     def flow_merge(self):
-        # #505: the Flow is the lead agent's own file's.
-        with open(os.path.join(ROOT, ".claude", "agents", "claude-setup.md"), encoding="utf-8") as f:
-            flow = section(f.read(), "Flow")
-        (command,) = [c for c in re.findall(r"`([^`]+)`", flow) if "gh pr merge <PR url>" in c]
-        return command
+        return flow_command("gh pr merge <PR url>")
 
-    def test_the_flows_merge_runs_under_the_lock_of_the_lead_plugin_copy(self):
-        m = re.match(r"python -I -S (\S+)/scripts/machine_lock\.py gh pr merge <PR url> ", self.flow_merge())
-        self.assertIsNotNone(m, self.flow_merge())
-        # The copy `lead` loads (install.ps1 copies plugins/lead there), so the path resolves on every PC.
-        self.assertEqual(m.group(1), "~/.claude/claude-setup-plugins/lead")
-        self.assertTrue(os.path.isfile(os.path.join(PLUGIN, "scripts", "machine_lock.py")))
+    def test_the_flows_merge_runs_under_the_lock_of_the_lead_plugin_copy_by_whichever_python_name_the_pc_has(self):
+        # #539 (spec #512): by either name, `python` first, as the hooks pick theirs (#519).
+        lock, _, merge = self.flow_merge().partition(" gh pr merge <PR url> ")
+        self.assertTrue(merge, self.flow_merge())
+        # The copy `lead` loads (the installer copies plugins/lead there), so the path resolves on every PC.
+        copy = "~/.claude/claude-setup-plugins/lead"
+        self.assertIn(" %s/scripts/machine_lock.py" % copy, lock)
+        shutil.copytree(PLUGIN, copy.replace("~", self.tmp), ignore=shutil.ignore_patterns("__pycache__"))
+        command = '%s "%s" -c "print(\'merged\')"' % (lock, sys.executable.replace("\\", "/"))
+        env = dict(self.env(), LEAD_MACHINE_LOCK=os.path.join(self.tmp, "machine.lock"))
+        env.pop("LEAD_MACHINE_LOCK_HELD", None)
+        for shell, exe in hook_shells(self):
+            for names, stub, ran in ((["python3"], [], "python3"), (["python", "python3"], ["python3"], "python")):
+                with self.subTest(shell=shell, names=names):
+                    path = python_folder(os.path.join(self.tmp, "%s with %s" % (shell, " and ".join(names))), names, stub)
+                    p = subprocess.run([exe, "-c", command], capture_output=True, text=True, encoding="utf-8",
+                                       env=dict(env, PATH=path), timeout=60)
+                    self.assertEqual((p.returncode, p.stdout.strip(), pythons_ran(path)), (0, "merged", [ran]), p.stderr)
 
     def test_the_gate_checks_and_pins_the_merge_inside_the_lock_command(self):
         command = self.flow_merge().replace("<PR url>", URL).replace("<full headRefOid>", SHA_A)
@@ -816,6 +840,58 @@ class LockedMergeTest(GateCase):
         self.assertIsNone(self.check(command))
         self.set_state([pr(sha=SHA_B)])  # a commit pushed after the record
         self.assertIn("bbbbbbb", self.denial(command))
+
+
+class WaitForChecksTest(GateCase):
+    """#539 (spec #512, N15): the Flow's command that waits for the pull request's checks, before the merge takes the
+    lock, so other leads are not held up. Run as given, with a stand-in `gh` whose exit codes are gh 2.101's: 0 all done,
+    1 one failed or none reported, 8 some still running."""
+
+    # Why an empty body for sleep: the command looks once a minute. Why the sum: macOS's wc pads its number with spaces.
+    STAND_IN = """sleep() { :; }
+gh() {
+  echo "$*" >> "$LOOKS"
+  case $(($(wc -l < "$LOOKS"))) in %s esac
+}
+"""
+
+    def flow_wait(self):
+        return flow_command("gh pr checks <PR url>")
+
+    def wait(self, looks):
+        """Run the command with a gh that answers by looks, the cases of a shell `case` on how many times it was asked;
+        returns the exit code, what was printed and how often it asked."""
+        if not GIT_BASH:
+            self.skipTest("needs bash (Git Bash on Windows), which this PC lacks")
+        path = os.path.join(self.tmp, "looks")
+        script = self.STAND_IN % looks + self.flow_wait().replace("<PR url>", URL)
+        p = subprocess.run([GIT_BASH, "-c", script], capture_output=True, text=True, encoding="utf-8",
+                           env=dict(self.env(), LOOKS=path.replace("\\", "/")), timeout=120)
+        self.assertEqual(p.stderr, "")
+        with open(path, encoding="utf-8") as f:
+            asked = f.read().splitlines()
+        self.assertEqual(set(asked), {"pr checks " + URL})  # every check: `--required` finds none until main requires CI
+        return p.returncode, p.stdout.strip(), len(asked)
+
+    def test_it_comes_before_the_merge_and_outside_the_lock(self):
+        steps = ["`lead:pre-merge-review`", self.flow_wait(), flow_command("gh pr merge <PR url>")]
+        at = [flow().index(step) for step in steps]
+        self.assertEqual(at, sorted(at))
+        self.assertNotIn("machine_lock", self.flow_wait())
+        self.assertIsNone(self.check(self.flow_wait().replace("<PR url>", URL)))
+
+    def test_it_looks_again_while_checks_run_and_prints_them_once_all_are_done(self):
+        looks = "1|2) echo 'test pending'; return 8;; *) echo 'test pass';;"
+        self.assertEqual(self.wait(looks), (0, "test pass", 3))
+
+    def test_a_failed_check_or_none_at_all_ends_it_at_once(self):
+        self.assertEqual(self.wait("*) echo 'test fail'; return 1;;"), (1, "test fail", 1))
+
+    def test_no_checks_reported_ends_it_with_ghs_words(self):
+        self.assertEqual(self.wait("*) echo 'no checks reported' >&2; return 1;;"), (1, "no checks reported", 1))
+
+    def test_a_check_that_never_ends_ends_it_after_an_hour_of_looks(self):
+        self.assertEqual(self.wait("*) echo 'test pending'; return 8;;"), (8, "test pending", 60))
 
 
 class PassThroughTest(GateCase):
@@ -848,8 +924,6 @@ class PluginHookTest(GateCase):
     naming a path. Run as Claude Code runs a plugin's command hook: through Git Bash, with CLAUDE_PLUGIN_ROOT set."""
 
     def setUp(self):
-        if not GIT_BASH:
-            self.skipTest("Git Bash is not on this PC")
         super().setUp()
         with open(os.path.join(PLUGIN, "hooks", "hooks.json"), encoding="utf-8") as f:
             self.config = json.load(f)
@@ -857,7 +931,9 @@ class PluginHookTest(GateCase):
         self.assertEqual(len(entries), 1)
         self.entry = entries[0]
 
-    def run_hook(self, command, path=None):
+    def run_hook(self, command, path=None, shell=GIT_BASH):
+        if not shell:  # here and not in setUp, so the tests that name a shell still run (#518)
+            self.skipTest("needs bash (Git Bash on Windows), which this PC lacks")
         (hook,) = self.entry["hooks"]
         self.assertEqual(hook["type"], "command")
         env = self.env()
@@ -865,7 +941,7 @@ class PluginHookTest(GateCase):
         if path is not None:
             env["PATH"] = path
         payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.cwd}
-        return subprocess.run([GIT_BASH, "-c", hook["command"]], input=json.dumps(payload), capture_output=True,
+        return subprocess.run([shell, "-c", hook["command"]], input=json.dumps(payload), capture_output=True,
                               text=True, encoding="utf-8", env=env, timeout=60)
 
     def test_it_meets_every_tool_that_runs_a_shell_command(self):
@@ -885,9 +961,23 @@ class PluginHookTest(GateCase):
         p = self.run_hook("gh pr merge 7 --squash" + PIN)
         self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
 
-    def test_without_python_it_lets_every_command_run(self):
-        p = self.run_hook("gh pr merge 7 --squash", path=self.tmp)  # a PATH holding no python
-        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+    def test_it_refuses_an_unreviewed_merge_by_whichever_python_name_the_pc_has(self):
+        # #519 (spec #512): Ubuntu and macOS may have `python3` alone, where the gate let every merge through. `python`
+        # comes first, as `python3` may be the Microsoft Store's stub on Windows.
+        for shell, exe in hook_shells(self):
+            for names, stub, ran in ((["python3"], [], "python3"), (["python"], [], "python"),
+                                     (["python", "python3"], ["python3"], "python")):
+                with self.subTest(shell=shell, names=names):
+                    path = python_folder(os.path.join(self.tmp, "%s with %s" % (shell, " and ".join(names))), names, stub)
+                    p = self.run_hook("gh pr merge 7 --squash" + PIN, path, exe)
+                    self.assertEqual((p.returncode, pythons_ran(path)), (0, [ran]), p.stderr)
+                    self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_with_neither_python_name_it_lets_every_command_run(self):
+        for shell, exe in hook_shells(self):
+            with self.subTest(shell=shell):
+                p = self.run_hook("gh pr merge 7 --squash", python_folder(os.path.join(self.tmp, "none"), []), exe)
+                self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
 
 
 class RecordTest(GateCase):
@@ -1361,6 +1451,12 @@ class FixStepTest(unittest.TestCase):
         end = re.compile(r"\n(\d+\. \*\*|## )").search(text, start + 1)
         return self.flat(text[start:end.start() if end else len(text)])
 
+    def test_its_python_commands_hold_on_a_pc_with_python3_alone(self):
+        # #519 (spec #512): said once, before the first step that runs one.
+        text = self.text()
+        self.assertEqual(text.count("`python3`"), 1)
+        self.assertLess(text.index("`python3`"), text.index('python "<this skill\'s folder>'))
+
     def test_a_prose_finding_is_fixed_by_removing_redundant_text_or_pointing_before_adding(self):
         # SIM 0016 (#126): on prose rules, each clause added to answer a finding drew new findings the next round;
         # removing redundant text and pointing at what already says it converged.
@@ -1503,6 +1599,43 @@ class FixStepTest(unittest.TestCase):
                        "`nothing to review`"):
             self.assertIn(anchor, review)
         self.assertIn("`nothing to review`", self.step("6. **Record.**"))
+
+    def test_a_finding_on_public_text_is_dropped_before_anything_counts_it(self):
+        # #550 (#548's decision 4, SIM 0069): public text is the user's alone, so a finding on it, real or not, never
+        # reaches the verdict file. It goes before the rerun rule, as a page the diff leaves alone would read as a review
+        # of something else, and a ticket's missing line on such a page is a finding on it too (decision 2).
+        review = self.step("3. **Review.**")
+        drop = review.index("drop each finding on public text")
+        self.assertLess(review.index("wait for both results"), drop)
+        self.assertLess(drop, review.index("names a file outside the pr's diff"))
+        rule = review[drop:review.index("a review that fails or never reports")]
+        for anchor in ("`## public writing`", "asks for a change to it", "a ticket", "no verdict line", "count",
+                       "follow-up", "mention to the user"):
+            self.assertIn(anchor, rule)
+
+    def test_a_credential_in_public_text_and_a_change_nobody_asked_for_are_kept(self):
+        # #548's decision 43: a leak reaches the user, and an unasked change to his page is a fault of the pull request.
+        # No review knows what he asked for, so the session raises that one itself; its verdict names the path alone, as
+        # the wording is his.
+        review = self.step("3. **Review.**")
+        kept = review[review.index("two stay"):review.index("a review that fails or never reports")]
+        self.assertLess(review.index("drop each finding on public text"), review.index("two stay"))
+        self.assertRegex(kept, r"live credential[^;]*user[^;]*;")
+        for anchor in ("a change to it in the diff that no ask of the user's covers", "raise yourself", "taken back",
+                       "only the path"):
+            self.assertIn(anchor, kept.split(";", 1)[1])
+
+    def test_a_pull_request_of_public_text_the_user_asked_for_alone_is_recorded_with_one_fixed_line(self):
+        # #550 (#548's decisions 11 and 41): the gate still wants a record of the head, and a review of the page would be
+        # work on it unasked. The two review calls alone are skipped, as "not reviewed" says; step 5's checks still run.
+        fixed = "public text: placed or changed as the owner asked, not reviewed"
+        review = self.step("3. **Review.**")
+        placed = review[review.index("whole diff is public text placed or changed as the user asked"):
+                        review.index("otherwise call both")]
+        for anchor in ("skip both", "step 4", "step 6"):
+            self.assertIn(anchor, placed)
+        self.assertIn("`%s`" % fixed, self.step("6. **Record.**"))
+        self.assertEqual(self.flat(self.text()).count(fixed), 1)
 
     def test_smells_and_spec_findings_are_checked_like_any_other(self):
         # #347 (Q139, Q140): a smell is judged on the code; a missing requirement is fixed inside the PR's tickets and

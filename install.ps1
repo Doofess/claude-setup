@@ -4,6 +4,8 @@
   Applies this repo's Claude Code config to the current machine. Safe to re-run.
 
 .DESCRIPTION
+  Once install.py, this installer's successor, has set the PC up (~/.claude/claude-setup.json is there), every run but
+  -Check, -Project's too, stops at once (exit 1) with one line that names install.py's matching command (#534).
   Every run but -Check runs whole under the lead plugin's machine-wide lock (plugins/lead/scripts/machine_lock.py): it
   runs itself again under the lock, in the same engine with the same parameters, and exits with that run's code, so a
   second install, or a lead's merge to main, waits its turn. A run already under the lock goes straight on. Before the
@@ -23,6 +25,7 @@
      is missing or differs (the file it replaces into the backup), and clones Doofess/agent-wiki to
      C:\dev\agent-wiki, whatever folder this clone is in, when it is missing or fast-forwards it when it is clean and
      behind, through git with gh's credentials. A wiki with local changes or unpushed commits is reported and left as it is.
+     The wiki's folder is recorded in the state file (`wikiFolder`).
      This clone, when it has no user.name or user.email in any config, gets them in its own .git/config from the
      GitHub account gh is signed in to (the name, else the login, and <id>+<login>@users.noreply.github.com), and a
      wiki clone with none gets this clone's, in its own .git/config
@@ -256,7 +259,7 @@ function Remove-ClonePluginDirs($settings, [string]$repoDir, [scriptblock]$git =
 #                   by Remove-DroppedSkillOverrides, from the record Save-SkillOverrides keeps
 #   permissions     arrays unioned, scalars repo
 #   modelSettings   per model and per key (repo wins): other models and the keys the template doesn't set survive;
-#                   a key it sets (claude-opus-5-5's autoCompactWindow) is put back on every install
+#                   a key it sets (each Opus's effortLevel and autoCompactWindow, #524) is put back on every install
 #   everything else replaced wholesale by the repo's value
 # A key the template does not hold stays as the PC has it. theme and statusLine left the template with #324: step 5
 # takes our own status line out (Remove-RetiredStatusBar, another app's stays, #209), and no step moves a theme since
@@ -1491,6 +1494,25 @@ function Get-MainCheckout([string]$repoDir, [scriptblock]$git = { & git @args })
     }
   }
   return [IO.Path]::GetFullPath($main)
+}
+
+# Why every run but -Check stops on a PC that install.py has set up (#534, spec #512): the choices in $configPath, which
+# only that installer writes, are the PC's, and this one would put its own commands and folders back over what that one
+# installed by them. Returns '' on a PC without the file, where this installer stays as it is, else the one line the run
+# says: the matching command of install.py, or with $check that this check goes by what this installer would set up.
+# $project is what -Project was given. Reads only.
+function Get-StandDownLine([string]$configPath, [string]$repoDir, [string]$project, [bool]$anyCheckout, [bool]$check) {
+  if (-not (Test-Path -LiteralPath $configPath)) { return '' }
+  $command = "python `"$(Join-Path $repoDir 'install.py')`""
+  if ($check) {
+    return "install.ps1: install.py is in charge of this PC now, so rows below may fail on what it does its own way; the check that counts is $command --check"
+  }
+  if ($project) {
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($project)
+    $command += " --project `"$($full.TrimEnd('\', '/'))`""   # a \ before the closing quote would escape it
+  }
+  if ($anyCheckout) { $command += ' --any-checkout' }
+  return "install.ps1: install.py is in charge of this PC now (its choices are in $configPath), so nothing here runs but -Check: run $command"
 }
 
 # Why a full run needs the main checkout on main (#470): it copies $repoDir's own rules, skills and plugins onto the PC,
@@ -3509,6 +3531,13 @@ function Get-WikiRow($wiki, [string[]]$localWork, [bool]$checkOnly) {
   [pscustomobject]@{ Actual = $actual; Ok = ($wiki.State -eq 'clean'); Kept = ($behindKept -or $localWork -contains $wiki.State) }
 }
 
+# Records the wiki's folder in the state file, as `wikiFolder`: a PC with no config of install.py's (claude-setup.json,
+# which has it under the same key) still tells the skills and guards that read the wiki where it is (#528). Writes only
+# when the record changes, so a second run leaves the file as it is.
+function Save-WikiFolder([string]$statePath, [string]$dir) {
+  if ((Get-StateValue $statePath 'wikiFolder') -cne $dir) { Set-StateValue $statePath 'wikiFolder' $dir }
+}
+
 # The commit identity git uses in the clone at $dir: its effective user.name and user.email (local, global or system
 # config), '' for one that is unset. Reads only.
 function Get-GitIdentity([string]$dir, [scriptblock]$git = { & git @args }) {
@@ -4626,6 +4655,9 @@ function Invoke-InstallUnderLock([bool]$check, [string]$held, [string]$python, [
   $run.ExitCode
 }
 
+# First of all, as install.py's PC need not have what this installer needs (#534; Get-StandDownLine says why).
+$standDown = Get-StandDownLine (Join-Path $claudeDir 'claude-setup.json') $repo $Project ([bool]$AnyCheckout) ([bool]$Check)
+if ($standDown) { if ($Check) { Write-Color $standDown 228 } else { Write-Color $standDown 203; exit 1 } }
 foreach ($tool in 'claude', 'git', 'python') {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "'$tool' not found on PATH. See docs/manual.md, 'Set up a new machine', for the desktop bootstrap list."
@@ -4984,6 +5016,7 @@ if (-not $Check) {
   # No flag is recorded any more: -KeepScheme (#324), -KeepFont and -SkipFont (#418) are retired and do nothing, so
   # the state file holds no `flags`, and a record of them from an earlier run goes on this one.
   Set-StateRepo (Join-Path $claudeDir 'claude-setup-state.json') $repo
+  Save-WikiFolder $stateFile $wikiDir
 
   # 6. No font step since #418 (spec #409, the owner's Q29): no Nerd Font is installed and Windows Terminal's font and
   # cell height are not set; what an earlier install set stays.

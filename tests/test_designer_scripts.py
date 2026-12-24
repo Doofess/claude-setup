@@ -1,6 +1,7 @@
 """The designer skills' scripts (spec #182), each run as a command on fixtures and judged by what it writes:
 `designer:loop`'s (#191) PNGs' sizes and pixels, the review sheet's dimensions, the capture's scale and alpha, the
-contrast ratio, a trace's viewBox, an optimised SVG's ids and render, a cut-out's alpha; `designer:photoshop`'s (#195) preview and export of a throwaway PSD. A script that cannot find its tool
+contrast ratio, a trace's viewBox, an optimised SVG's ids and render, a cut-out's alpha; `designer:taste`'s (#537) path of the
+notes in a scratch home; `designer:photoshop`'s (#195) preview and export of a throwaway PSD. A script that cannot find its tool
 exits 3 and names it on stderr; its case then skips with that line. The Photoshop cases run only with
 DESIGNER_PHOTOSHOP_TESTS=1, so a plain run never starts Photoshop (the user's decision of 2026-12-04), and the cut-out's
 model case only with DESIGNER_CUTOUT_TESTS=1, so a plain run never loads every CPU with it (#507)."""
@@ -261,6 +262,101 @@ class CutoutTest(ToolCase):
         self.assertIn(CUTOUT_OPT_IN + "=1", reason)
 
 
+class SetupCase(ToolCase):
+    """A scratch home (self.out), never the real one: the per-PC config and OneDrive as each case leaves them (#537)."""
+
+    def env(self, onedrive=None, **more):
+        # Dropped whatever its case: Windows names it ONEDRIVE here, and the real one would come through beside ours.
+        real = {k: v for k, v in os.environ.items() if k.upper() not in ("ONEDRIVE", "HOME", "USERPROFILE")}
+        return {**real, "HOME": self.out, "USERPROFILE": self.out, **({"OneDrive": onedrive} if onedrive else {}), **more}
+
+    def config(self, text):
+        os.makedirs(os.path.join(self.out, ".claude"), exist_ok=True)
+        with open(os.path.join(self.out, ".claude", "claude-setup.json"), "w", encoding="utf-8") as f:
+            f.write(text if isinstance(text, str) else json.dumps(text))
+
+    def folder(self, *parts):
+        path = os.path.join(self.out, *parts)
+        os.makedirs(path)
+        return path
+
+
+class NotesTest(SetupCase):
+    """`designer:taste`'s notes.py: where this PC's taste notes are, or why the session goes on without them."""
+
+    def notes(self, **env):
+        return run(sys.executable, os.path.join(SKILLS, "taste", "scripts", "notes.py"), env=self.env(**env))
+
+    def test_a_moved_pc_reads_the_configs_synced_folder(self):
+        synced, notes = os.path.join(self.out, "Sync", "Claude"), self.folder("Sync", "Claude", "designer")
+        self.folder("OneDrive", "Claude", "designer")  # where they were: read by nothing once the PC has moved
+        self.config({"syncedFolder": synced})
+        r = self.notes(onedrive=os.path.join(self.out, "OneDrive"))
+        self.assertEqual((r.returncode, r.stdout.splitlines()), (0, [os.path.join(notes, "taste.md")]), r.stderr)
+
+    def test_a_pc_that_has_not_moved_reads_where_install_ps1_put_them(self):
+        notes = self.folder("OneDrive", "Claude", "designer")
+        r = self.notes(onedrive=os.path.join(self.out, "OneDrive"))
+        self.assertEqual((r.returncode, r.stdout.splitlines()), (0, [os.path.join(notes, "taste.md")]), r.stderr)
+
+    def without(self, *said, **env):
+        """The run prints no path and says why in one line, which holds each of said."""
+        r = self.notes(**env)
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+        for word in said:
+            self.assertIn(word, r.stderr)
+
+    def test_with_no_synced_folder_the_session_goes_on_without_them(self):
+        # The person's no counts on a PC whose OneDrive still holds the old notes.
+        self.folder("OneDrive", "Claude", "designer")
+        self.config({"syncedFolder": None})
+        self.without("no synced folder", onedrive=os.path.join(self.out, "OneDrive"))
+
+    def test_a_synced_folder_never_chosen_names_the_new_installer(self):
+        self.config({"projectsFolder": self.out})
+        self.without("install.py")
+
+    def test_a_folder_that_is_not_there_names_the_installer_in_charge_and_is_not_made(self):
+        self.without("install.ps1")
+        self.without("install.ps1", onedrive=self.folder("OneDrive"))
+        self.config({"syncedFolder": os.path.join(self.out, "Sync")})
+        self.without("install.py")
+        self.assertEqual(sorted(os.listdir(self.out)), [".claude", "OneDrive"])
+
+    def test_a_config_it_cannot_use_is_named_and_nothing_is_guessed(self):
+        self.folder("OneDrive", "Claude", "designer")
+        for text in ("{", "[]", {"syncedFolder": 3}, {"syncedFolder": "Sync"}):
+            with self.subTest(text):
+                self.config(text)
+                self.without("claude-setup.json", onedrive=os.path.join(self.out, "OneDrive"))
+
+
+class InstallerInChargeTest(SetupCase):
+    """A script that lacks its tool names the installer in charge of the PC: the new one where there is a config, as
+    #512 says, install.ps1 where there is none."""
+
+    def test_a_missing_tool_names_it(self):
+        svg, png = os.path.join(FIXTURES, "mark.svg"), os.path.join(FIXTURES, "disc.png")
+        scripts = {"render.py": (svg, self.out), "sheet.py": (svg,), "trace.py": (png, "x.svg"),
+                   "optimize.py": (svg, "x.svg"), "cutout.py": (png, "x.png"),
+                   "capture.js": (os.path.join(FIXTURES, "card.html"), "x.png")}
+        # No PATH and empty app data folders: nowhere a tool could be. node and Python run by their full paths.
+        env = self.env(PATH="", LOCALAPPDATA=self.out, APPDATA=self.out)
+        for in_charge, other in (("install.ps1", "install.py"), ("install.py", "install.ps1")):
+            if in_charge == "install.py":
+                self.config({})
+            for script, args in scripts.items():
+                with self.subTest(script, in_charge=in_charge):
+                    engine = shutil.which("node") if script.endswith(".js") else sys.executable
+                    if not engine:
+                        self.skipTest("missing tool: node")
+                    r = run(engine, os.path.join(SCRIPTS, script), *args, env=env)
+                    self.assertEqual(r.returncode, MISSING_TOOL, r.stderr)
+                    self.assertRegex(r.stderr, r"\b%s\b" % re.escape(in_charge))
+                    self.assertNotRegex(r.stderr, r"\b%s\b" % re.escape(other))
+
+
 PHOTOSHOP = os.path.join(SKILLS, "photoshop", "scripts", "photoshop.ps1")
 OPT_IN = "DESIGNER_PHOTOSHOP_TESTS"  # the one switch that lets a test start Photoshop
 REFUSED = 2  # the wrapper's exit code for a usage error or a refused path, given before Photoshop is looked for
@@ -338,6 +434,7 @@ class PhotoshopRefusalTest(WrapperCase):
         self.assertEqual(r.returncode, REFUSED, r.stderr)
         self.assertIn("refused", r.stderr)
 
+    @unittest.skipUnless(os.name == "nt", "needs Windows' 8.3 short names")
     def test_an_output_naming_its_source_in_another_form_is_refused(self):
         # #204 review: an 8.3 short form and its long form name one file. Written with its fix and never run red: past
         # a missing refusal, the wrapper starts Photoshop.

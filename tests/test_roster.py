@@ -15,7 +15,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # Why: the shared helpers sit beside this file
-from support import front_and_body, section, top
+from support import front_and_body, git_bash, hooks_of, load, section, top, write
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENTS = os.path.join(ROOT, ".claude", "agents")
@@ -50,9 +50,9 @@ ROSTER = {
     "docs-writer": ("sonnet", "medium", "Read, Edit, Write, Grep, Glob, Bash", [], [BUILDER_GUARD]),
     # #504 (spec #500): the engine scout keeps engine.ps1's commands in its own file and preloads none of the live check.
     "engine-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
-                     [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/claude-code"'), SCOUT_GUARD]),
+                     [("PreToolUse", "Write", "notes_guard.py claude-code"), SCOUT_GUARD]),
     "platform-scout": ("sonnet", "medium", SCOUT_TOOLS, [],
-                       [("PreToolUse", "Write", 'notes_guard.py "C:/dev/agent-wiki/shared/notes/windows"'), SCOUT_GUARD]),
+                       [("PreToolUse", "Write", "notes_guard.py windows"), SCOUT_GUARD]),
     "live-checker": ("sonnet", "medium", "Read, Write, Grep, Glob, Bash, PowerShell", [LIVE_CHECK], [SCOUT_GUARD]),
     "machine-checker": ("sonnet", "medium", "Read, Grep, Glob, Bash, PowerShell", [SETUP_CHECK], [SCOUT_GUARD]),
     "test-runner": ("haiku", "low", "Bash, Read", [], [SCOUT_GUARD]),
@@ -64,8 +64,11 @@ ROSTER = {
 # better-tui, which Doofess/better-tui builds now.
 BUILDERS = ("installer-dev", "skill-writer", "docs-writer")
 CODE_BUILDERS = BUILDERS[:2]
-# #499: the public-writing procedure, which a builder (no Skill tool) reads by the skill's installed path.
-PUBLIC_WRITING = "`~/.claude/skills/chief-of-staff/public-writing.md`"
+# #549: how a file whose agent loads the global rules points at the public-text rule, and the procedure #548 replaced,
+# each phrase of which had an agent work on the owner's pages unasked.
+PUBLIC_WRITING = "the global rules' `## Public writing`"
+OLD_PUBLIC_WRITING = (r"(?i)fact-only|facts for (?:a|the lead's|its) brief|writing Project|Placing it unchanged"
+                      r"|while placing|reworded prose|pictures you need|leave its place marked")
 SCOUTS = ("engine-scout", "platform-scout")
 # The agents that can run a live-check demo: one preloads live-check, and one holds the Skill tool, which loads it as it
 # is model-invocable (#286, PR #288 review round 3). #504: the engine scout preloads it no more.
@@ -75,15 +78,18 @@ NO_BUILDER = {
     "tests/": "a test goes with the code it tests (the runner itself is skill-writer's, in OWNED_FILES)",
     "GLOSSARY.md": "Matt's domain-modeling writes it, in the lead's grilling with the user (docs/agents/domain.md)",
     "LICENSE": "the user's own choice of licence",
+    "README.md": "public text, the user's alone: no ticket takes it (global/CLAUDE.md, Public writing; #548, #549)",
     ".gitignore": "a line goes with the change that needs it, as a test does",
     ".worktreeinclude": "a line goes with the change that needs it, as a test does (#143: the shared memory setting)",
     "devops-manifest.toml": "an entry goes with the change that needs it, so any builder edits its own feature's entry (#261)",
     "devops-manifest.schema.json": "it changes with tests/test_devops_manifest.py, which checks the manifest by it (#261)",
 }
 # Files the user gave a builder on 2026-11-30 (#103): named in its description, scope line, standing seams and row.
+# #516 (spec #512): the new installer's entries have their owner before the tickets that create them (#517, #522, #540).
 OWNED_FILES = {
     "skill-writer": ("tests/run.py", "tests/test_runner.py"),
-    "installer-dev": ("ruff.toml",),   # #489: the Node package and its linter's config left with the mod (spec #480)
+    # #489: the Node package and its linter's config left with the mod (spec #480)
+    "installer-dev": ("ruff.toml", "install.py", "installer/", "SETUP.md", ".github/"),
 }
 SKILL_TOOL = ("skill-writer",)
 OMIT_CLAUDE_MD =("test-runner", "merger", "live-checker", "machine-checker")
@@ -110,7 +116,9 @@ PLAYWRIGHT_TOOLS = {"browser_" + t for t in (
     "handle_dialog", "hover", "navigate", "navigate_back", "network_request", "network_requests", "press_key", "resize",
     "run_code_unsafe", "select_option", "snapshot", "tabs", "take_screenshot", "type", "wait_for")}
 BROWSER_JOB_TOOLS = {"browser_" + t for t in ("navigate", "resize", "wait_for", "snapshot", "take_screenshot", "close")}
-HOOK_COMMAND ='python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
+# #519 (spec #512): each picks its interpreter itself, so it runs where Python has only one of its two names; what the
+# form does on each PC is HookCommandTest's (tests/test_agent_hooks.py).
+HOOK_COMMAND = '"$(command -v python || command -v python3)" -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/'
 SUITE = "python tests/run.py"  # the whole Python suite, test classes in parallel (#91)
 # Each plugin claude-setup ships, by its folder (#289); `|| exit 1` stops at the first that fails.
 # #296: and the project plugin, .claude/plugin, validated beside them. #491 (spec #480): no repo root since the
@@ -181,23 +189,6 @@ def items(block):
     return [line.strip()[2:] for line in block] if isinstance(block, list) else []
 
 
-def hooks_of(front):
-    """Each hook as (event, matcher, script and arguments, the comment right above its matcher)."""
-    found, event, matcher, why = [], None, None, None
-    lines = front.splitlines()
-    for i, line in enumerate(lines):
-        m = re.match(r"^  (\w+):$", line)
-        if m:
-            event = m.group(1)
-        m = re.match(r"^    - matcher: (.+)$", line)
-        if m:
-            matcher, why = m.group(1), lines[i - 1].strip()
-        m = re.match(r"^          command: (.+)$", line)
-        if m:
-            found.append((event, matcher, m.group(1), why))
-    return found
-
-
 class RosterTest(unittest.TestCase):
     def setUp(self):
         self.agents = {name: (top(read(name)[0]), read(name)[1], read(name)[0]) for name in ROSTER}
@@ -231,7 +222,7 @@ class RosterTest(unittest.TestCase):
     def test_the_lead_only_sections_load_only_in_the_leads_session(self):
         # #505 (spec #500, stories 15 to 17): five of the nine agents load CLAUDE.md, so the lead's flow, its notes on
         # running the roster and the agents' guards live in the lead's own file; CLAUDE.md keeps the one roster table,
-        # which ticket routing and the README and manual point at.
+        # which ticket routing points at.
         text, body = rules(), read(LEAD)[1]
         for heading in ("Flow", "Roster", "Guards"):
             self.assertTrue(lead_section(heading).strip(), heading)
@@ -246,8 +237,9 @@ class RosterTest(unittest.TestCase):
             self.assertNotIn("## Flow", self.agents[name][1], name)
         # Every pointer at the moved sections follows them: none still finds them in CLAUDE.md.
         stale = re.compile(r"CLAUDE\.md`?(?:'s)? \(?`?(?:##+ )?(?:Flow|Guards)\b")
-        paths = [os.path.join(ROOT, n) for n in ("CLAUDE.md", "README.md", "GLOSSARY.md", "devops-manifest.toml")]
-        for folder in (".claude", "docs", "global", "plugins", "skills", "workflows"):
+        # Why docs/ by its two agent folders: no test reads the user's pages, so a new one never turns the suite red (#548).
+        paths = [os.path.join(ROOT, n) for n in ("CLAUDE.md", "GLOSSARY.md", "devops-manifest.toml")]
+        for folder in (".claude", "docs/adr", "docs/agents", "global", "plugins", "skills", "workflows"):
             for dirpath, _, files in os.walk(os.path.join(ROOT, folder)):
                 if "worktrees" in os.path.relpath(dirpath, ROOT).split(os.sep):
                     continue
@@ -329,64 +321,82 @@ class RosterTest(unittest.TestCase):
                 self.assertIn("`codebase-design`", self.section(name, "Pitfalls"), name)
         self.assertNotIn("skills", self.agents["docs-writer"][0])  # prose has no red-green loop
 
-    def test_the_docs_writer_places_the_writing_projects_text_unchanged(self):
-        # #499 decision 12: a public-writing ticket brings the user's writing Project's text, placed by the procedure's
-        # "Placing it unchanged" bullet, which the writer reads by its path (it has no Skill tool).
-        line = lines_with_text(self.section("docs-writer", "How to write here"), "public-writing ticket")
-        self.assertEqual(len(line), 1, line)
-        for token in ("writing Project", PUBLIC_WRITING, "\"Placing it unchanged\""):
-            self.assertIn(token, line[0])
-
-    def test_a_builder_makes_only_cuts_and_fact_only_changes_in_a_public_file_and_reports_new_prose(self):
-        # #499 decisions 2 and 5 (the lead's ruling of 2026-12-22): a subagent writes no new or reworded prose in a
-        # README or the manual; it cuts or makes fact-only changes and reports the facts for the lead's brief.
-        # PR #501 review: public-writing.md holds the one definition of a fact-only change; every other file points.
-        definition = "a command, a flag, a path"
-
-        def loop(name):
-            return self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
-
+    def test_a_code_builders_docs_step_leaves_public_text_to_the_global_rule(self):
+        # #549 (the owner's rule of 2026-12-24, #548, SIM 0069): the step had a builder cut and correct his pages and
+        # report the lines it left. The rule has one home, the global rules, which the step points at.
+        with open(os.path.join(ROOT, "global", "CLAUDE.md"), encoding="utf-8") as f:
+            self.assertTrue(section(f.read(), "Public writing").strip())  # the heading each pointer names
         for name in CODE_BUILDERS:
-            step = loop(name)[loop(name).index("5. **Docs.**"):loop(name).index("6. **")]
-            for token in ("Any README and docs/manual.md", "cut a line your change made false", "fact-only change",
-                          PUBLIC_WRITING, "\"Fact-only changes\"", "report the facts for the lead's brief"):
-                self.assertIn(token, step, name)
-            self.assertNotIn(definition, step, name)
-            # Decision 4's report: the facts for a brief.
-            report = loop(name)[loop(name).index("9. **Report**"):]
-            self.assertIn("the facts for a brief", report, name)
+            loop = self.agents[name][1].split("\n## Ticket loop\n", 1)[1]
+            step = loop[loop.index("5. **Docs.**"):loop.index("6. **")]
+            self.assertIn(PUBLIC_WRITING, step, name)
+            self.assertNotRegex(step + loop[loop.index("9. **Report**"):], OLD_PUBLIC_WRITING, name)
+
+    def test_the_docs_writer_writes_the_agent_docs_and_leaves_public_text_to_the_global_rule(self):
+        # #549: decisions 9 and 40 of #548 give a placement and an asked edit to the session the user asked, and decision
+        # 21 has no agent mark a place for a picture in his page.
+        description, body = self.agents["docs-writer"][0]["description"], self.agents["docs-writer"][1]
         scope = self.scope("docs-writer")
-        for token in ("fact-only changes", "writing Project", "report the facts", "`docs/agents/`", "`docs/adr/`"):
-            self.assertIn(token, scope)
-        # PR #501 review: its own writing is the agent docs; in public files new prose is reported as facts, and it
-        # places, cuts and changes facts there.
-        how = self.section("docs-writer", "How to write here")
-        self.assertNotIn(definition, scope + how)
-        prose = lines_with_text(how, "New or reworded prose there")
-        self.assertEqual(len(prose), 1, how)
-        for token in ("report its facts", "\"Fact-only changes\""):
-            self.assertIn(token, prose[0])
-        self.assertEqual(len(lines_with_text(how, "the outcome first")), 1, how)
-        self.assertIn("`docs/agents/`", lines_with_text(how, "the outcome first")[0])
-        docs_loop = loop("docs-writer")
-        self.assertIn("every change you made while placing", docs_loop[docs_loop.index("7. **Report**"):])
-        self.assertIn("the facts for a brief", docs_loop[docs_loop.index("7. **Report**"):])
-        # Decision 4: a review finding that would reword placed text goes to the user and the Project.
-        self.assertTrue(lines_with_text(docs_loop, "goes to the user and the Project"), docs_loop)
-        text = rules()
-        row = lines_with_text(text, "| `docs-writer` |")
+        row = lines_with_text(rules(), "| `docs-writer` |")
         self.assertEqual(len(row), 1, row)
-        for token in ("fact-only", "a restructure", "`docs/agents/`", "ADRs"):
-            self.assertIn(token, row[0])
-        own = lines_with_text(text, "code ticket's own doc lines")
-        self.assertEqual(len(own), 1, own)
-        for token in ("cuts and fact-only changes", "`public-writing.md`"):
-            self.assertIn(token, own[0])
-        finding = lines_with_text(lead_section("Flow"), "- Each finding to fix goes back to the builder")
-        self.assertEqual(len(finding), 1, finding)
-        self.assertIn("would change the wording of public text placed from the user's writing Project", finding[0])
-        for line in row + own:
-            self.assertNotIn(definition, line)
+        for where, part in (("description", description), ("scope line", scope), ("row", row[0])):
+            for token in ("docs/agents/", "docs/adr/"):
+                self.assertIn(token, part, where)
+            self.assertNotRegex(part, r"README|\bmanual\b", where)  # what the lead would brief it on
+        self.assertIn(PUBLIC_WRITING, scope)
+        self.assertNotRegex(body + row[0], OLD_PUBLIC_WRITING)
+
+    def test_ticket_routing_and_the_leads_flow_leave_public_text_out(self):
+        # #549: Matt's to-tickets reads the routing, so his pages stay out of a breakdown there (decision 30 of #548); a
+        # finding on one is dropped by the review skill (decision 4), so the Flow sends none on.
+        rule = rules().split("\n### Ticket routing\n", 1)[1].split("\n## ", 1)[0]
+        own = lines_with_text(rule, "code ticket's own doc lines")
+        self.assertEqual(len(own), 1, rule)
+        self.assertIn(PUBLIC_WRITING, own[0])
+        self.assertNotRegex(rule, OLD_PUBLIC_WRITING)
+        self.assertNotRegex(read(LEAD)[1], OLD_PUBLIC_WRITING)
+
+    def test_the_merger_never_merges_a_public_page_by_hand(self):
+        # #549, decisions 12 and 13 of #548: it loads no rules file, so its own file carries the rule with its reason.
+        # MergerIntegrationWorktreeTest (tests/test_agent_hooks.py) runs each command the step names through its guard.
+        body = self.agents["merger"][1]
+        step = body[body.index("2. **Merge.**"):body.index("3. **Green.**")]
+        self.assertIn("A public page", step)
+        rule = step[step.index("A public page"):]
+        for token in ("README", "manual", "outside the repo", "the user's alone", "last placed", "whole",
+                      "`git merge --abort`", 'only "conflict in <path>"'):
+            self.assertIn(token, rule)
+        self.assertIn("public page", section(body, "Report"))
+        # Decision 46: a clean merge of two versions is a page the user never wrote, so the merger looks for one before
+        # it merges and holds the commit back. Why not --ours and --theirs: they take a side of a conflicted path only,
+        # and after a clean merge leave the mixed page as it is.
+        for token in ("`git diff --name-only HEAD...<builder branch>`", "`git diff --name-only <builder branch>...HEAD`",
+                      "`--no-commit`", "conflict or not", "`git checkout HEAD -- <path>`",
+                      "`git checkout MERGE_HEAD -- <path>`", "`git commit --no-edit`"):
+            self.assertIn(token, rule)
+        self.assertNotRegex(rule, r"--(?:ours|theirs)\b")
+
+    def test_the_lead_asks_the_user_which_version_of_a_public_page_stands_and_says_nothing_else_of_it(self):
+        # #549, decision 47 of #548: the merger's abort reaches the user as one question, and the answer goes back.
+        rule = lines_with_text(lead_section("Flow"), '"conflict in <path>"')
+        self.assertEqual(len(rule), 1)
+        for token in ("merger", "tell the user only", "which side's version stands", "quoted with its date"):
+            self.assertIn(token, rule[0])
+        body = self.agents["merger"][1]
+        self.assertIn("quoted in your brief", body[body.index("A public page"):body.index("3. **Green.**")])
+
+    def test_the_live_checker_takes_a_docs_picture_only_on_the_users_own_ask(self):
+        # #549, decisions 2, 13 and 21 of #548: a picture a public page embeds is part of the page. It loads no rules
+        # file, so its own file carries the rule with its reason; its description and row are what the lead briefs by.
+        rule = lines_with_text(self.section("live-checker", "A docs picture"), "the user's alone")
+        self.assertEqual(len(rule), 1)
+        for token in ("README", "manual", "outside the repo", "only when the brief quotes the user's own message",
+                      "date", "where that message says", "take none"):
+            self.assertIn(token, rule[0])
+        row = lines_with_text(rules(), "| `live-checker` |")
+        self.assertEqual(len(row), 1, row)
+        for part in (self.agents["live-checker"][0]["description"], row[0]):
+            self.assertIn("a docs picture the user asked for", part)
 
     def test_matts_plugin_comes_from_user_level_and_nothing_here_turns_it_off(self):
         # #291: install.ps1 turns it on at user scope (MattPluginTest in tests/test_install.py); a project file that
@@ -407,6 +417,14 @@ class RosterTest(unittest.TestCase):
             self.assertEqual([h[:2] for h in found[:2]], [("PreToolUse", "Write"), ("PreToolUse", "Bash|PowerShell")])
             self.assertIn(HOOK_COMMAND + 'git_guard.py" scout', [h[2] for h in found])
 
+    def test_the_platform_scout_covers_all_three_systems_in_its_description_scope_and_sources(self):
+        # #516 (spec #512): the installer runs on three systems, so the scout the lead sends has sources for each.
+        for where, part in (("description", self.agents["platform-scout"][0]["description"]),
+                            ("scope", self.scope("platform-scout")),
+                            ("sources", self.section("platform-scout", "Sources, strongest first"))):
+            for system in ("Windows", "macOS", "Linux"):
+                self.assertRegex(part, r"\b%s\b" % system, where)
+
     def test_every_agent_with_a_shell_carries_a_git_guard(self):
         # Why: a shell can push or write to GitHub; each role's profile (builder, merger, scout) says what it may do.
         # Any agent file, not just the roster's: a new agent with a shell gets a profile too. The lead is the one that
@@ -421,11 +439,29 @@ class RosterTest(unittest.TestCase):
             self.assertEqual([h[1] for h in guards], ["Bash|PowerShell"], file)
             self.assertIn(guards[0][2].rsplit(" ", 1)[1], ("builder", "merger", "scout"), file)
 
-    def test_scout_notes_go_to_the_wiki_clone_outside_the_repo(self):
+    def test_a_scout_finds_its_notes_folder_in_the_wiki_as_its_guard_does(self):
+        # #536 (spec #512): the folder its file sends notes to is the one its guard allows, in the wiki this PC's config
+        # names, else the state file; no scout loads the chief-of-staff skill, so its own file says where to look.
         for name, folder in (("engine-scout", "claude-code"), ("platform-scout", "windows")):
             _, body, front = self.agents[name]
-            self.assertIn('notes_guard.py" "C:/dev/agent-wiki/shared/notes/%s"' % folder, front)
-            self.assertIn("C:\\dev\\agent-wiki\\shared\\notes\\%s\\" % folder, body)
+            self.assertIn('notes_guard.py" %s\'' % folder, front)
+            self.assertIn("`<wiki>/shared/notes/%s/" % folder, body)
+            self.assertRegex(body, r"`<wiki>`[^\n]*`wikiFolder`[^\n]*`~/\.claude/claude-setup\.json`[^\n]*"
+                                   r"`~/\.claude/claude-setup-state\.json`[^\n]*not set up", name)
+
+    def test_nothing_an_agent_reads_or_runs_names_a_fixed_wiki_folder(self):
+        # #536, #538 (spec #512): the wiki is where the PC's config says.
+        named = []
+        for top_folder in ("skills", "plugins", "workflows", "global", ".claude/agents", ".claude/hooks", ".claude/plugin"):
+            for folder, subfolders, files in os.walk(os.path.join(ROOT, *top_folder.split("/"))):
+                # Why: bytecode a checkout kept from before #536 still holds the old folder.
+                subfolders[:] = [name for name in subfolders if name != "__pycache__"]
+                for file in files:
+                    path = os.path.join(folder, file)
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        if re.search(r"dev[\\/]+agent-wiki", f.read()):
+                            named.append(os.path.relpath(path, ROOT))
+        self.assertEqual(named, [])
 
     def test_hooks_are_as_approved_and_their_scripts_exist(self):
         wired = set()
@@ -934,7 +970,9 @@ class RosterTest(unittest.TestCase):
             "merger": [suite, plugins],  # #103 item 8: the merge commit's plugins are validated too
             "live-checker": ["capture.ps1"],  # a docs picture is a demo window (#326)
             "engine-scout": [".claude/plugin/skills/live-check/engine.ps1"],
-            "machine-checker": ["install.ps1 -Check -Json"],
+            # #538: a branch's check, by the installer in charge of the PC it is on.
+            "machine-checker": ['pwsh -NoProfile -File "<worktree>\\install.ps1" -Check -Json',
+                                'python "<worktree>/install.py" --check --json'],
         }.items():
             for command in commands:
                 self.assertIn(command, self.agents[name][1], name)
@@ -1121,15 +1159,15 @@ class RosterTest(unittest.TestCase):
         self.assertTrue(route, rule)
         for entry in NO_BUILDER:
             self.assertNotIn(entry, rule.replace("`tests/test_roster.py`", ""))
-        # #122 item 2: the scouts cover Claude Code and Windows only and write only their wiki notes, so codebase
-        # exploration stays with the lead, and the lead files what lasts in the wiki. PR #123 review: picked by its lead
-        # words, so a later line naming Matt's research skill leaves it alone.
+        # #122 item 2: the scouts cover Claude Code and the platforms only (Windows; macOS and Linux too since #516) and
+        # write only their wiki notes, so codebase exploration stays with the lead, and the lead files what lasts in the
+        # wiki. PR #123 review: picked by its lead words, so a later line naming Matt's research skill leaves it alone.
         research = [line for line in rule.splitlines() if line.startswith("- Research is no ticket")]
         self.assertEqual(len(research), 1, rule)
         # PR #123 review round 2: an outside fact that is neither Claude Code nor Windows (Matt's repo, Biome, GitHub's
         # API) had no route, so the line covers the web too: WebSearch or the web-fetch agent.
-        for token in ("scout", "Claude Code", "Windows", "codebase", "the lead", "Explore", "wiki", "WebSearch",
-                      "`web-fetch`"):
+        for token in ("scout", "Claude Code", "Windows", "macOS", "Linux", "codebase", "the lead", "Explore", "wiki",
+                      "WebSearch", "`web-fetch`"):
             self.assertIn(token, research[0])
         # Round 2: Matt's setup rewrites the block in place when re-run, so the subsection carries its reason to stay.
         self.assertTrue([line for line in lines_with_text(rule, "Why:") if "setup" in line], rule)
@@ -1383,6 +1421,21 @@ class LeadInClaudeMdTest(unittest.TestCase):
         for token in ("lead plugin", "gate"):
             self.assertIn(token, gate[0])
 
+    def test_the_flow_installs_after_the_merge_from_main_with_the_installer_in_charge(self):
+        # #539 (spec #512): which installer that is, its command and its one exception to installing from main have one
+        # home, CLAUDE.md's Install; the notice and the wiki lines around an install, lead-sessions.md (#377).
+        flow = lead_section("Flow")
+        rule = [line for line in flow.splitlines() if line.startswith("- After the merge")]
+        self.assertEqual(len(rule), 1, flow)
+        self.assertLess(flow.index("gh pr merge <PR url>"), flow.index(rule[0]))
+        for token in ("pull `main`", "installer in charge", "`## Install`", "`lead-sessions.md`", "`machine-checker`"):
+            self.assertIn(token, rule[0])
+        install = self.section("Install")
+        only = [line for line in install.splitlines() if line.startswith("- Only from main")]
+        self.assertEqual(len(only), 1, install)
+        for token in ("`pwsh -NoProfile -File install.ps1`", "`python install.py`", "`python3`", "`--any-checkout`"):
+            self.assertIn(token, only[0])
+
     def test_the_agents_section_keeps_the_lead_outside_the_roster(self):
         agents = self.section("Agents")
         rows = re.findall(r"^\| `([\w-]+)` \|", agents, re.MULTILINE)
@@ -1478,6 +1531,116 @@ class MachineCheckerStepsTest(unittest.TestCase):
         cited = {step for name in self.cited for step in self.resolve(name)}
         self.assertEqual(set(self.steps) - cited, set())
         self.assertNotRegex(self.body, r"(?i)\bsteps? \d")
+
+
+def every_shell():
+    """Each shell of this PC an agent's command may run in, as (name, the words before a script's path, its suffix)."""
+    policy = ["-ExecutionPolicy", "Bypass"] if os.name == "nt" else []  # Why: Windows blocks scripts by default
+    for name, path, args, suffix in (
+        ("powershell", shutil.which("powershell"), ["-NoProfile", "-NonInteractive", *policy, "-File"], ".ps1"),
+        ("pwsh", shutil.which("pwsh"), ["-NoProfile", "-NonInteractive", *policy, "-File"], ".ps1"),
+        ("bash", git_bash(), [], ".sh"),
+        ("zsh", shutil.which("zsh"), [], ".sh"),
+    ):
+        if path:
+            yield name, [path, *args], suffix
+
+
+class SetupCheckCommandsTest(unittest.TestCase):
+    """setup-check's own commands (#538), read from the skill and run in every shell this PC has, each a scratch home and
+    a clone whose path holds a space. What it holds for install.ps1 alone is in tests/test_install.py."""
+
+    def setUp(self):
+        self.text = read_skill(SETUP_CHECK)
+        self.tmp = tempfile.mkdtemp(prefix="setup check ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = os.path.join(self.tmp, "my clone").replace("\\", "/")
+        self.env = dict(os.environ, HOME=self.tmp, USERPROFILE=self.tmp)
+
+    def in_every_shell(self, command, expected):
+        command = command.replace("<repo>", self.repo)
+        if not shutil.which("python"):  # as the skill says, for a PC that is not Windows
+            command = re.sub(r"^python\b", "python3", command)
+        ran = 0
+        for name, words, suffix in every_shell():
+            with self.subTest(shell=name, command=command):
+                script = os.path.join(self.tmp, "run" + suffix)
+                # Why the BOM: Windows PowerShell 5.1 reads a script without one in the ANSI code page.
+                with open(script, "w", encoding="utf-8-sig" if suffix == ".ps1" else "utf-8", newline="\n") as f:
+                    f.write(command + "\n")
+                env = {k: v for k, v in self.env.items() if name != "powershell" or k.upper() != "PSMODULEPATH"}
+                done = subprocess.run([*words, script], capture_output=True, encoding="utf-8", env=env, timeout=60)
+                self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
+                self.assertEqual(done.stdout.splitlines(), expected)
+                ran += 1
+        self.assertGreater(ran, 0)
+
+    def test_the_hooks_listing_prints_each_hook_by_its_type(self):
+        # #212 item 4: a hook that is no command printed an empty line, so the user's own went unreported. #211: the
+        # whole command shows, quotes and all.
+        guard = "bash -c 'guard' && echo שלום"  # the file holds it as UTF-8, whatever this PC's code page
+        write(self.tmp, ".claude/settings.json", json.dumps({"hooks": {
+            "PreToolUse": [
+                {"matcher": "Bash", "hooks": [{"type": "command", "command": guard}]},
+                {"matcher": "Write", "hooks": [{"type": "http", "url": "https://example.com/hook"},
+                                               {"type": "command", "command": "guard", "args": ["-a", "b"]}]}],
+            "Stop": [{"hooks": [{"type": "prompt", "prompt": "Is it done?\nSay why."},
+                                {"type": "agent", "prompt": "Look."},
+                                {"type": "mcp_tool", "server": "notes", "tool": "save"}]}]}}, ensure_ascii=False))
+        listing = re.search(r"`(python [^`]*settings\.json[^`]*)`", self.text).group(1)
+        self.in_every_shell(listing, [
+            "PreToolUse | Bash | command | " + guard,
+            "PreToolUse | Write | http | https://example.com/hook",
+            "PreToolUse | Write | command | guard ['-a', 'b']",
+            "Stop |  | prompt | Is it done? Say why.",
+            "Stop |  | agent | Look.",
+            "Stop |  | mcp_tool | notes save",
+        ])
+        write(self.tmp, ".claude/settings.json", "{}")
+        self.in_every_shell(listing, [])
+
+    def test_the_matrix_the_check_and_the_repair_run_the_clones_own_scripts(self):
+        for script in ("install.py", "shell_matrix.py"):
+            write(self.repo, script, "import sys\nprint(%r, *sys.argv[1:])\n" % script)
+        for command, said in (('python -I "<repo>/shell_matrix.py"', "shell_matrix.py"),
+                              ('python "<repo>/install.py" --check --json', "install.py --check --json"),
+                              ('python "<repo>/install.py"', "install.py")):  # plain: a flag is an answer of the user's
+            self.assertIn("`%s`" % command, self.text)
+            self.in_every_shell(command, [said])
+        self.assertEqual({c for c in re.findall(r"`(python [^`]*install\.py[^`]*)`", self.text)},
+                         {'python "<repo>/install.py" --check --json', 'python "<repo>/install.py"'})
+
+    def test_it_explains_each_word_the_matrix_has_for_a_shell_it_did_not_ask(self):
+        # The owner's decision on #535 (M1): off Windows another bash or zsh is no difference, so its column is no fault.
+        matrix = load(os.path.join(ROOT, "shell_matrix.py"), "shell_matrix")
+        prove = self.text[self.text.index("\n4. **"):self.text.index("\n5. **")]
+        for word in (matrix.MISSING, matrix.NOT_COMPARED):
+            self.assertIn("`%s`" % word, prove)
+
+    def test_its_sign_in_row_names_each_state_the_wiki_reads_before_the_sign_in(self):
+        # #543: on a new PC nobody has signed in on, the wiki was never cloned, and the row named the other state alone.
+        load(os.path.join(ROOT, "shell_matrix.py"), "shell_matrix")  # puts the checkout on sys.path, for installer/
+        from installer.parts import wiki
+        row = [line for line in self.text.splitlines() if line.lstrip().startswith("| GitHub CLI not signed in")]
+        self.assertEqual(len(row), 1)
+        for state in (wiki.MISSING, wiki.UNREACHABLE):
+            self.assertIn("`%s`" % state, row[0])
+
+    def test_every_row_it_names_is_one_a_check_prints(self):
+        source = ""
+        for folder, _, files in os.walk(os.path.join(ROOT, "installer")):
+            for name in files:
+                if name.endswith(".py"):
+                    with open(os.path.join(folder, name), encoding="utf-8") as f:
+                        source += f.read()
+        steps = self.text[self.text.index("\n6. **"):self.text.index("\n7. **")] + self.text[self.text.index("\n8. **"):]
+        named = set(re.findall(r"`([A-Z][A-Za-z.-]*(?: [\w.-]+)+|claude\.ai sync|agent-wiki|Photoshop)`", steps))
+        self.assertLessEqual({  # the rows the global layer and the handover must send the checker to
+            "Per-PC config", "Global rules file", "Global skills", "Saved workflows", "Matt Pocock plugin", "agent-wiki",
+            "Repo commit identity", "Wiki commit identity", "Pre-merge gate", "Python for the merge gate", "Synced folder",
+            "Shared memory", "Keybindings sync", "Memory conflicts", "claude.ai sync", "Model settings", "Photoshop",
+        }, named)
+        self.assertEqual([row for row in sorted(named) if row not in source], [])
 
 
 if __name__ == "__main__":
