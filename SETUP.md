@@ -49,7 +49,7 @@ Try each one's command, and install only what is missing.
 - git and Python 3.11 or later: `git --version` and `python3 --version`. A missing one is the person's to install, by the table above. Ubuntu 22.04's own Python is 3.10, too old: tell the person, and stop there.
 - Any other Linux is not supported: the installer gets no tools for it.
 
-A program you just installed may not be found in your own session, which keeps the PATH it started with. For Claude Code, go on all the same: the installer finds it in `~/.local/bin`, where its own installer puts it. If git's or Python's command still fails, have the person open a new terminal, start Claude Code there, from `~/.local/bin` if that terminal does not find it yet, and point you here again.
+A program you just installed may not be found in your own session, which keeps the PATH it started with. For Claude Code, go on all the same: the installer finds it in `~/.local/bin`, where its own installer puts it. If another program's command still fails, have the person open a new terminal, start Claude Code there, from `~/.local/bin` if that terminal does not find it yet, and point you here again.
 
 ## 2. The clone
 
