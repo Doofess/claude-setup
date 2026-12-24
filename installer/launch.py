@@ -40,11 +40,21 @@ class Lead(NamedTuple):
     plugin: Path | None
 
 
-def on_path(name):
-    """The program's full path, or None. Why not shutil.which: on Windows it looks in the current folder first, where a
-    project may hold a git.cmd or a claude.cmd of its own."""
-    ends = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if os.name == "nt" else [""]
-    files = (os.path.join(folder, name + end) for folder in os.get_exec_path() if folder for end in ends)
+def on_path(name, path=None):
+    """The program's full path, or None: the first on PATH, or on the path given; of a name with a folder in it, that file.
+    The installer's one lookup too (commands.py), kept here as this file runs without the clone. Why not shutil.which: on
+    Windows it looks in the current folder first, where a project may hold a git.cmd or a claude.cmd of its own. Why only
+    full paths of PATH: any other, an empty one or a dot, is a place in the current folder too."""
+    ends = [""]
+    if os.name == "nt":
+        ends = [end for end in (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";") if end]
+        if name.lower().endswith(tuple(end.lower() for end in ends)):
+            ends.insert(0, "")
+    if os.path.dirname(name):
+        folders = [""]
+    else:
+        folders = filter(os.path.isabs, os.get_exec_path() if path is None else path.split(os.pathsep))
+    files = (os.path.join(folder, name + end) for folder in folders for end in ends)
     return next((os.path.abspath(file) for file in files if os.path.isfile(file) and os.access(file, os.X_OK)), None)
 
 

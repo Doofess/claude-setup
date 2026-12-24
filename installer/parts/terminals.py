@@ -5,7 +5,6 @@ is changed (installer/jsonc.py) and the rest stays byte for byte."""
 import functools
 import os
 import re
-import shutil
 from pathlib import Path
 
 from .. import commands, jsonc, report, shells
@@ -163,7 +162,7 @@ def codes():
     found = []
     for settings, folder, command, program in CODES:
         places = [*under("LOCALAPPDATA", "Programs", folder), *under("ProgramFiles", folder)]
-        on_path = shutil.which(command)
+        on_path = commands.find(command)
         if on_path:
             places.append(Path(on_path).parent.parent)
         if any((place / program).is_file() for place in places):
@@ -209,7 +208,7 @@ def is_guid(value, guid):
 
 def set_terminal(run, part, path):
     document, folder = read(path), run.choices["projectsFolder"]
-    known = shutil.which("pwsh") or any(is_guid(profile.get("guid"), SEVEN) for profile in profiles(document))
+    known = commands.find("pwsh") or any(is_guid(profile.get("guid"), SEVEN) for profile in profiles(document))
     if known and not is_guid(document.get("defaultProfile"), SEVEN):
         document.put(SEVEN, "defaultProfile")
     held = document.get(*START[:-1]) or {}
@@ -295,7 +294,7 @@ class Terminals(Part):
                 save(run, path, with_block(path, run.choices["projectsFolder"])[1])
         with run.step(self, "Windows PowerShell policy"):
             set_policy()
-        seven = shutil.which("pwsh")
+        seven = commands.find("pwsh")
         if not seven:
             report.line("no PowerShell 7 on this PC, so each default terminal stays as it is")
         for path in terminals():

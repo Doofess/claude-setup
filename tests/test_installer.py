@@ -206,6 +206,32 @@ class EveryPartTest(InstallerTest):
                 self.assertEqual(self.pc.lock.exists(), state == "an installed one")  # the install's own
             self.pc.install()
 
+    def test_no_program_is_taken_from_the_folder_it_is_started_in(self):
+        # Windows looks there before PATH, unless this variable is set, as Claude Code sets it in its own shells.
+        self.assertNotIn("NODEFAULTCURRENTDIRECTORYINEXEPATH", map(str.upper, self.pc.env))
+        project, started = self.pc.folder / "project", self.pc.folder / "started"
+        on_pc = {file.stem for file in self.pc.bin.iterdir()}
+        for name in on_pc | {"git", "python", "python3", "winget", "brew", "code", "code-insiders"}:
+            if WINDOWS:
+                self.pc.put(name + ".cmd", '@echo %s>>"%s"\r\n@exit /b 3\r\n' % (name, started), under=project)
+            else:
+                self.pc.put(name, '#!/bin/sh\necho %s >>"%s"\nexit 3\n' % (name, started), under=project).chmod(0o755)
+
+        def assertSameRows():
+            said = [json.loads(self.pc.install("--check", "--json", at=at).out) for at in (self.pc.folder, project)]
+            self.assertEqual(said[1], said[0])
+
+        ran = self.pc.install(at=project)
+        self.assertFalse(started.exists(), started.exists() and started.read_text())
+        self.assertEqual(ran.code, 0, ran)
+        assertSameRows()
+        for name in on_pc - {"git", "python3"}:  # a PC that lacks them, where only the project's are left to find
+            (self.pc.bin / (name + (".cmd" if WINDOWS else ""))).unlink()
+        if WINDOWS:  # elsewhere the hooks' own shell, which the rows ask too, takes an entry like these at its word
+            self.pc.env["PATH"] += os.pathsep * 2 + "."
+        assertSameRows()
+        self.assertFalse(started.exists(), started.exists() and started.read_text())
+
 
 class ConfigTest(InstallerTest):
     """The per-PC config, ~/.claude/claude-setup.json, with the one choice every PC makes: the projects folder. It runs

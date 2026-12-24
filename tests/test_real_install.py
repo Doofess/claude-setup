@@ -273,7 +273,7 @@ class ClaudeOffPathTest(RunnerTest):
         # It looks on PATH alone, as before V2; the second install, in a new terminal, puts all of it right.
         module = self.pc.clone / "installer/commands.py"
         self.pc.put("installer/commands.py", module.read_text("utf-8") + "\n\ndef find(name, path=None):\n"
-                    "    return shutil.which(name, path=path)\n", under=self.pc.clone)
+                    "    return launch.on_path(name, path)\n", under=self.pc.clone)
         said, faults = self.job()
         self.assertEqual([fault.split(" is to come")[0] for fault in faults if fault.startswith("First install: ")], [
             "First install: " + row for row in ("Claude Code version", "Matt Pocock plugin", "better-tui", *(

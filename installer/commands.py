@@ -2,9 +2,10 @@
 outside the home, but for a vendor's release, which tools.py downloads itself."""
 import contextlib
 import os
-import shutil
 import subprocess
 from pathlib import Path
+
+from . import launch
 
 
 class CommandFailed(Exception):
@@ -17,9 +18,9 @@ def find(name, path=None):
     there yet, and what needs claude would wait for a second run (#524). Why the folder is not put on this run's PATH
     instead: off Windows that PATH says what the person's terminal finds, so the step and the rows of on_path.py would
     take it for done."""
-    found = shutil.which(name, path=path)
+    found = launch.on_path(name, path)
     if not found and name == "claude":
-        found = shutil.which(name, path=str(Path.home() / ".local/bin"))
+        found = launch.on_path(name, str(Path.home() / ".local/bin"))
     return found
 
 

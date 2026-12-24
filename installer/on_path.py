@@ -2,7 +2,6 @@
 user's Path; on Linux the login files of the usual ones hold it already; on macOS the shell's profile gets one line, once
 the person said yes."""
 import os
-import shutil
 import sys
 from pathlib import Path
 
@@ -37,7 +36,7 @@ def first(command, path, extensions):
 def windows_rows(run, command):
     path = shells.new_terminal_path()
     extensions = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").lower().split(";")
-    seven = shutil.which("pwsh", path=os.pathsep.join(path))
+    seven = commands.find("pwsh", os.pathsep.join(path))
     bash = shells.in_hook_shell('file=$(command -v %s) && cygpath -w "$file"' % command)
     found = {
         "Windows PowerShell": first(command, path, [".ps1", *extensions]),
@@ -117,7 +116,7 @@ def put_on_login_path(run):
 
 def login_row(run, command):
     name, expected = command + " on PATH", run.show(launchers.folder(run) / command)
-    file = shutil.which(command)
+    file = commands.find(command)
     if on_path(run):
         return found_row(run, name, expected, file and Path(file))
     return Row(name, expected, *unfound(run))

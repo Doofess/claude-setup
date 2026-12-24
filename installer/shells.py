@@ -2,7 +2,6 @@
 on Windows, and the Python the hooks' own line picks there. All of it only reads."""
 import os
 import re
-import shutil
 import sys
 from pathlib import Path
 
@@ -63,7 +62,7 @@ def git_bash():
     named = os.environ.get("CLAUDE_CODE_GIT_BASH_PATH")
     if named and os.path.isfile(named):
         return named
-    git = Path(os.path.realpath(shutil.which("git") or ""))
+    git = Path(os.path.realpath(commands.find("git") or ""))
     return next((str(folder / "bin/bash.exe") for folder in list(git.parents)[1:4]
                  if (folder / "bin/bash.exe").is_file()), None)
 

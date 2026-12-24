@@ -3,7 +3,6 @@ the folder install.ps1 has it, as the scripts look for it there, and the Node tw
 person. One that is there already is left alone."""
 import os
 import re
-import shutil
 from pathlib import Path
 
 from .. import commands, designer, jsonfile, on_path, releases, report, shells, tools
@@ -104,7 +103,7 @@ class Playwright:
         return self.folder / "cli.js", "install", "chromium"
 
     def look(self, run):
-        if not shutil.which("node"):
+        if not commands.find("node"):
             return False, "no Node to run it", tools.NODE.route.repair(run, [tools.NODE])
         repair = tools.Npm("playwright").repair(run, [])
         if not self.folder.is_dir():

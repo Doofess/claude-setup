@@ -2,7 +2,6 @@
 owner's PCs git has none for the whole PC, so each clone gets its own: give() sets it, row() says how it stands."""
 import functools
 import json
-import shutil
 
 from . import commands, report
 from .commands import CommandFailed, output
@@ -53,7 +52,7 @@ def signed_in():
 @functools.cache
 def asked():
     """signed_in()'s account, or its failure. Once a run: three rows may want it, and no network costs a minute each."""
-    if not shutil.which("gh"):
+    if not commands.find("gh"):
         return NoSignIn("gh not found on PATH")
     try:
         done = commands.run("gh", "api", "user", timeout=60)

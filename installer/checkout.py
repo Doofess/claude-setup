@@ -2,7 +2,6 @@
 import io
 import os
 import re
-import shutil
 import sys
 import tarfile
 
@@ -32,7 +31,7 @@ class Checkout:
         Python, which may be one too old to run this. With forward slashes, so that no quotes are needed for them:
         PowerShell runs no command that starts with one."""
         name = "python" if os.name == "nt" else "python3"
-        found = shutil.which(name)
+        found = commands.find(name)
         if found and os.path.samefile(found, sys.executable):
             return name
         return quoted(sys.executable.replace("\\", "/") if os.name == "nt" else sys.executable)
@@ -44,7 +43,7 @@ class Checkout:
     def refusal(self):
         """Why an install must not take its files from here, in one line, or "". Why it wants the main checkout on main
         (#470): anywhere else it would put rules and skills nobody reviewed on the PC."""
-        if not shutil.which("git"):
+        if not commands.find("git"):
             return "git not found on PATH: install git, then run this again"
         try:
             top, own, shared = self.git("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir",
