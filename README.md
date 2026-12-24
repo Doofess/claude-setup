@@ -33,7 +33,7 @@ claude-setup's own Roster is the worked example: three builders, two scouts, thr
 - **Least Privilege.** Builders cannot push. The merger cannot touch `main`. Scouts are read-only. A guard that cannot run refuses the call.
 - **Fresh Eyes.** Three verifiers and a pre-merge review check what the builders made, with none of the builder's trial and error in their context.
 
-Note: this pays off on multi-step work, at the cost of a slower start and a lead that must brief well. A lookup or a one-line doc fix the lead still does itself.
+Note: this pays off on multi-step work, at the cost of a slower start and a lead that must brief well. A lookup or a one-line fix the lead still does itself.
 
 ## Install
 
