@@ -189,6 +189,14 @@ class PC:
             command.write_text('#!/bin/sh\nexec "%s" -I -S "%s" "$@"\n' % (sys.executable, script))
             command.chmod(0o755)
 
+    def off_path(self, name):
+        """Move the fake `name` to ~/.local/bin, where the terminal the installer runs in does not look: a PC on which that
+        program's own installer has just run. Its answers go first, as answer() puts it back on PATH."""
+        file = name + (".cmd" if WINDOWS else "")
+        folder = self.home / ".local/bin"
+        folder.mkdir(parents=True, exist_ok=True)
+        return (self.bin / file).replace(folder / file)
+
     def choices(self):
         """What the PC's config holds; nothing where there is none."""
         return json.loads(self.config.read_text("utf-8")) if self.config.exists() else {}

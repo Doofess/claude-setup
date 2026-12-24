@@ -120,27 +120,24 @@ def login_row(run, command):
     file = shutil.which(command)
     if on_path(run):
         return found_row(run, name, expected, file and Path(file))
-    if named_at_login(run):
-        return Row(name, expected, "found %s" % (
-            "in a new terminal" if sys.platform == "darwin" else "after your next login"), KEPT)
-    how = "add this line to %s: %s" % (profile_named(run), LINE)
-    if run.choices[OPTION.key] is False:
-        return Row(name, expected, "not on PATH, as you chose; to have it, " + how, KEPT)
-    return Row(name, expected, "%s is not on PATH" % run.show(launchers.folder(run)), FAIL, how)
+    return Row(name, expected, *unfound(run))
 
 
 # ---- What a part calls ----
-def cure(run):
-    """The repair of a row whose program is in the folder and not on this run's PATH: what has a terminal find it, then
-    the installer again, there, for what the run could not do without the program."""
-    again, folder = run.checkout.command(), run.show(launchers.folder(run))
+def unfound(run):
+    """What a row says of a program in the folder that this run's PATH does not find, from its actual on: whether the
+    person's next terminal finds it, else what has it do so."""
+    folder = run.show(launchers.folder(run))
     if os.name == "nt":
         if any(same(entry, launchers.folder(run)) for entry in shells.new_terminal_path()):
-            return "open a new terminal and run %s there" % again
-        return "run %s, which puts %s on your Path, then open a new terminal and run it again there" % (again, folder)
-    line = "" if named_at_login(run) else "add this line to %s: %s, then " % (profile_named(run), LINE)
-    return line + ("open a new terminal and run %s there" if sys.platform == "darwin" else
-                   "log out and in again, then run %s") % again
+            return "found in a new terminal", KEPT, ""
+        return "%s is not on your Path" % folder, FAIL, ""  # an install puts it there
+    if named_at_login(run):
+        return "found %s" % ("in a new terminal" if sys.platform == "darwin" else "after your next login"), KEPT, ""
+    how = "add this line to %s: %s" % (profile_named(run), LINE)
+    if run.choices.get(OPTION.key) is False:
+        return "not on PATH, as you chose; to have it, " + how, KEPT, ""
+    return "%s is not on PATH" % folder, FAIL, how
 
 
 def put(run):

@@ -1,13 +1,26 @@
-"""The programs the installer calls, each found on PATH: the one way it reaches anything outside the home, but for a
-vendor's release, which tools.py downloads itself."""
+"""The programs the installer calls, each found on PATH, or claude in its own folder too: the one way it reaches anything
+outside the home, but for a vendor's release, which tools.py downloads itself."""
 import contextlib
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 
 class CommandFailed(Exception):
     pass
+
+
+def find(name, path=None):
+    """The file run() starts for the program, or None: the first on PATH, or on the path given. claude is then looked for
+    in ~/.local/bin, where its native installer puts it on Windows, macOS and Linux alike: on a new PC no terminal looks
+    there yet, and what needs claude would wait for a second run (#524). Why the folder is not put on this run's PATH
+    instead: off Windows that PATH says what the person's terminal finds, so the step and the rows of on_path.py would
+    take it for done."""
+    found = shutil.which(name, path=path)
+    if not found and name == "claude":
+        found = shutil.which(name, path=str(Path.home() / ".local/bin"))
+    return found
 
 
 def run(name, *args, env=None, cwd=None, timeout=None, live=False, console=False):
@@ -22,7 +35,7 @@ def run(name, *args, env=None, cwd=None, timeout=None, live=False, console=False
     console  on Windows it gets a hidden console of its own, whose code page it may set: the terminal's stays
     """
     env = {**os.environ, **(env or {})}
-    found = shutil.which(name, path=env.get("PATH"))
+    found = find(name, env.get("PATH"))
     if not found:
         raise CommandFailed("%s not found on PATH" % name)
     asked, to = [found, *map(str, args)], None if live else subprocess.PIPE

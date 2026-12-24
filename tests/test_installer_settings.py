@@ -216,60 +216,73 @@ class RowTest(SettingsTest):
 
 class ClaudeNotOnPathTest(InstallerTest):
     """A PC where Claude Code's own installer has just run: claude is in ~/.local/bin, and the terminal that is open does
-    not find it. The row leads to what cures that, and never to a second install of Claude Code (#543)."""
+    not find it. The row judges that one all the same, says what has a terminal find it, and never leads to a second
+    install of Claude Code (#524, #543)."""
 
     PARTS = ("lead", "settings")
+    LINE = 'add this line to ~/%s: export PATH="$HOME/.local/bin:$PATH"'
 
     def setUp(self):
         super().setUp()
-        for file in self.pc.bin.glob("claude*"):
-            file.unlink()
-        self.claude = self.pc.put(".local/bin/claude" + (".exe" if WINDOWS else ""), "")
-        self.claude.chmod(0o755)
+        self.claude = self.pc.off_path("claude")
 
-    def assertCure(self, cure):
-        """The row's repair is this, with the installer's command where cure says %s."""
+    def install(self, *args, code=0):
+        ran = self.pc.install(*args)
+        self.assertEqual(ran.code, code, ran)
+
+    def assertVersion(self, status, actual, repair=None):
         row = self.pc.row("Claude Code version")
-        self.assertEqual((row["status"], row["actual"]),
-                         ("FAIL", "installed in ~/.local/bin, where this terminal does not find it"))
-        python = "python" if WINDOWS else "python3"
-        self.assertEqual(row["repair"], cure % ('%s "%s"' % (python, self.pc.clone / "install.py")))
+        self.assertEqual((row["status"], row["actual"], row.get("repair")), (status, actual, repair))
+
+    @property
+    def command(self):
+        return '%s "%s"' % ("python" if WINDOWS else "python3", self.pc.clone / "install.py")
 
     def on(self, system):
         self.pc.patch("import sys\nsys.platform = %r\n" % system)
 
     @unittest.skipUnless(WINDOWS, "the user's Path is Windows'")
-    def test_windows_needs_a_new_terminal_once_the_folder_is_on_the_users_path(self):
-        self.assertEqual(self.pc.install().code, 1)  # which puts it there
-        self.assertCure("open a new terminal and run %s there")
-        (self.pc.folder / "user-path").unlink()
-        self.assertCure("run %s, which puts ~/.local/bin on your Path, then open a new terminal and run it again there")
+    def test_windows_finds_it_in_a_new_terminal_once_the_folder_is_on_the_users_path(self):
+        self.assertVersion("FAIL", "2.1.357, native; ~/.local/bin is not on your Path", "run " + self.command)
+        self.install()  # which puts it there
+        self.assertVersion("kept", "2.1.357, native; found in a new terminal")
 
     @unittest.skipIf(WINDOWS, "a login file puts the folder on PATH on Linux and macOS")
-    def test_linux_needs_the_next_login_or_a_line_in_the_profile(self):
+    def test_linux_finds_it_after_the_next_login_or_needs_a_line_in_the_profile(self):
         self.on("linux")
-        self.assertEqual(self.pc.install().code, 1)
-        self.assertCure("log out and in again, then run %s")
+        self.install()
+        self.assertVersion("kept", "2.1.357, native; found after your next login")
         self.pc.put(".profile", "")
-        self.assertCure('add this line to ~/.profile: export PATH="$HOME/.local/bin:$PATH", then log out and in again, '
-                        "then run %s")
+        self.assertVersion("FAIL", "2.1.357, native; ~/.local/bin is not on PATH", self.LINE % ".profile")
 
     @unittest.skipIf(WINDOWS, "a login file puts the folder on PATH on Linux and macOS")
-    def test_macos_needs_the_line_in_the_profile_then_a_new_terminal(self):
+    def test_macos_finds_it_in_a_new_terminal_unless_the_person_said_no_to_the_line(self):
         self.on("darwin")
         self.pc.env["SHELL"] = "/bin/zsh"
-        self.assertEqual(self.pc.install("--no-shell-profile-line").code, 1)
-        self.assertCure('add this line to ~/.zprofile: export PATH="$HOME/.local/bin:$PATH", then open a new terminal and '
-                        "run %s there")
-        self.assertEqual(self.pc.install("--shell-profile-line").code, 1)
-        self.assertCure("open a new terminal and run %s there")
+        self.install("--no-shell-profile-line")
+        self.assertVersion("kept", "2.1.357, native; not on PATH, as you chose; to have it, " + self.LINE % ".zprofile")
+        self.install("--shell-profile-line")
+        self.assertVersion("kept", "2.1.357, native; found in a new terminal")
+
+    def test_one_that_is_too_old_or_not_its_own_installers_fails_there_too(self):
+        self.install()
+        kept = self.pc.home / ".local/share/claude/versions/2.1.357"
+        kept.unlink()
+        row = self.pc.row("Claude Code version")
+        self.assertEqual((row["status"], row["actual"]),
+                         ("FAIL", "2.1.357, not from the native installer: no ~/.local/share/claude/versions/2.1.357"))
+        self.pc.put(".local/share/claude/versions/2.1.345", "")
+        self.pc.answer("claude", ["--version"], "print('2.1.345 (Claude Code)')")
+        self.pc.off_path("claude")
+        row = self.pc.row("Claude Code version")
+        self.assertEqual((row["status"], row["repair"]), ("FAIL", "run claude update, then restart Claude Code"))
+        self.assertIn("2.1.345, native; found ", row["actual"])
 
     def test_it_is_at_neither_place(self):
         self.claude.unlink()
-        self.pc.install()
-        row = self.pc.row("Claude Code version")
-        self.assertEqual((row["status"], row["actual"]), ("FAIL", "claude not found on PATH"))
-        self.assertIn("install Claude Code with its native installer", row["repair"])
+        self.install(code=1)
+        self.assertVersion("FAIL", "claude not found on PATH", "install Claude Code with its native installer, as "
+                           "https://code.claude.com/docs/en/setup says, then run " + self.command)
 
 
 class LanguageServersTest(InstallerTest):

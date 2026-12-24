@@ -13,7 +13,7 @@ import os
 import re
 import shutil
 
-from .. import commands, jsonfile, launchers, on_path, report
+from .. import commands, jsonfile, on_path, report
 from ..part import Part
 from ..report import FAIL, KEPT, OK, Row
 
@@ -102,14 +102,10 @@ def version_row(run):
     """New enough, and from its own installer, which alone updates itself. A check may ask this of a Claude Code that
     never ran: unlike its other commands, --version writes nothing in the home (2.1.357)."""
     name, expected = "Claude Code version", ">= %s, native installer" % ".".join(map(str, FLOOR))
-    own = "install Claude Code with its native installer, as %s says, then open a new terminal" % SETUP
-    if not shutil.which("claude"):
-        # Where its installer puts it, and where no terminal looks yet right after that installer ran (#543).
-        folder = launchers.folder(run)
-        if shutil.which("claude", path=str(folder)):
-            return Row(name, expected, "installed in %s, where this terminal does not find it" % run.show(folder), FAIL,
-                       on_path.cure(run))
-        return Row(name, expected, "claude not found on PATH", FAIL, own)
+    native = "install Claude Code with its native installer, as %s says, then " % SETUP
+    own = native + "open a new terminal"
+    if not commands.find("claude"):
+        return Row(name, expected, "claude not found on PATH", FAIL, native + "run " + run.checkout.command())
     try:
         found = re.search(rb"\d+\.\d+\.\d+", commands.output("claude", "--version", timeout=60))
     except commands.CommandFailed as failed:
@@ -120,8 +116,14 @@ def version_row(run):
     kept = run.home / ".local/share/claude/versions" / have
     if not kept.exists():
         return Row(name, expected, "%s, not from the native installer: no %s" % (have, run.show(kept)), FAIL, own)
-    new = tuple(map(int, have.split("."))) >= FLOOR
-    return Row(name, expected, have + ", native", OK if new else FAIL, "run claude update, then restart Claude Code")
+    actual, status, repair = have + ", native", OK, ""
+    if not shutil.which("claude"):
+        # This run does without, but the person types claude in a terminal, and right after its installer none finds it.
+        said, status, repair = on_path.unfound(run)
+        actual += "; " + said
+    if tuple(map(int, have.split("."))) < FLOOR:
+        status, repair = FAIL, ", then ".join(filter(None, [repair, "run claude update, then restart Claude Code"]))
+    return Row(name, expected, actual, status, repair)
 
 
 def model_row(template, held):
