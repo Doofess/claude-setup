@@ -94,7 +94,8 @@ class Homebrew:
         return "brew install %s ended with exit code %d" % (self.formula, done.returncode)
 
     def repair(self, run, missing):
-        return with_manager(run, "brew", "Homebrew (https://brew.sh)")
+        # Both ways, as from here a Homebrew this terminal is too old to find looks like none.
+        return with_manager(run, "brew", "Homebrew (https://brew.sh), or open a new terminal if it is installed")
 
 
 class Apt:

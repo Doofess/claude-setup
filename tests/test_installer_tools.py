@@ -165,7 +165,9 @@ class HomebrewTest(ToolsTest):
         ran = self.pc.install()
         self.assertEqual(ran.code, 1, ran)
         self.assertIn("  - Tools: ruff: brew not found on PATH\n", ran.out)
-        self.assertRegex(self.pc.row("ruff")["repair"], "https://brew.sh.*install.py")
+        # It may be there, and only this terminal older than it.
+        self.assertRegex(self.pc.row("ruff")["repair"], r"^install Homebrew \(https://brew\.sh\), or open a new terminal if "
+                         r"it is installed, then run .*install\.py")
 
     def test_a_failed_install_fails_its_row(self):
         share.missing(self.pc, "ruff")
