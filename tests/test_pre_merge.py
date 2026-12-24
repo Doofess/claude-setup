@@ -1600,6 +1600,30 @@ class FixStepTest(unittest.TestCase):
             self.assertIn(anchor, review)
         self.assertIn("`nothing to review`", self.step("6. **Record.**"))
 
+    def test_a_finding_on_public_text_is_dropped_before_anything_counts_it(self):
+        # #550 (#548's decision 4, SIM 0069): public text is the user's alone, so a finding on it, real or not, never
+        # reaches the verdict file. It goes before the rerun rule, as a page the diff leaves alone would read as a review
+        # of something else, and a ticket's missing line on such a page is a finding on it too (decision 2).
+        review = self.step("3. **Review.**")
+        drop = review.index("drop each finding on public text")
+        self.assertLess(review.index("wait for both results"), drop)
+        self.assertLess(drop, review.index("names a file outside the pr's diff"))
+        rule = review[drop:review.index("a review that fails or never reports")]
+        for anchor in ("`## public writing`", "asks for a change to it", "a ticket", "no verdict line", "count",
+                       "follow-up", "mention to the user"):
+            self.assertIn(anchor, rule)
+
+    def test_a_pull_request_of_the_users_placed_files_alone_is_recorded_with_one_fixed_line(self):
+        # #550 (#548's decision 11): the gate still wants a record of the head, and a review of the page would be work on
+        # it unasked. The two review calls alone are skipped, as "not reviewed" says; step 5's checks still run.
+        fixed = "public text: placed as handed over, not reviewed"
+        review = self.step("3. **Review.**")
+        placed = review[review.index("whole diff is public text the user handed over"):review.index("otherwise call both")]
+        for anchor in ("skip both", "step 4", "step 6"):
+            self.assertIn(anchor, placed)
+        self.assertIn("`%s`" % fixed, self.step("6. **Record.**"))
+        self.assertEqual(self.flat(self.text()).count(fixed), 1)
+
     def test_smells_and_spec_findings_are_checked_like_any_other(self):
         # #347 (Q139, Q140): a smell is judged on the code; a missing requirement is fixed inside the PR's tickets and
         # goes to the user outside them, as scope creep does.
