@@ -95,8 +95,8 @@ name = "Installer check"
 status = "shipped"
 spec = "#512"
 area = "installer-dev"
-does = "Every install run ends with the Same experience table of what decides the screen and the setup and fails on a FAIL row, and -Check prints only that table, as JSON with -Json, changing nothing; install.py does the same for what it installs, with --check and --json, names each failing row's repair, for a missing commit identity the run that sets it in the clone alone, after the sign-in where nobody is signed in, and for a missing tool on Ubuntu and Debian the sudo command to run, and says which claude.ai sync switches drifted and whether the template's model settings still apply to the model it selects."
-decided = "#17, #47, #92, #96, #144, #155, #163, #166, #172, #176, #178, #180, #185, #249, #250, #285, #293, #294, #317, #324, #336, #337, #361, #374, #418, #470, #489, #512, #524"
+does = "Every install run ends with the Same experience table of what decides the screen and the setup and fails on a FAIL row, and -Check prints only that table, as JSON with -Json, changing nothing; install.py does the same for what it installs, with --check and --json, names each failing row's repair, for a missing commit identity the run that sets it in the clone alone, after the sign-in where nobody is signed in, and for a missing tool on Ubuntu and Debian the sudo command to run, and says which claude.ai sync switches drifted, whether the template's model settings still apply to the model it selects and whether Claude Code is older than better-tui asks for."
+decided = "#17, #47, #92, #96, #144, #155, #163, #166, #172, #176, #178, #180, #185, #249, #250, #285, #293, #294, #317, #324, #336, #337, #361, #374, #418, #470, #489, #512, #524, #527"
 
 [feature.installer-cleanups]
 name = "Installer cleanups of older installs"

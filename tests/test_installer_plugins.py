@@ -195,6 +195,88 @@ class BetterTuiTest(PluginTest):
         row = self.pc.row(self.ROW)
         self.assertEqual((row["actual"], row["status"]), ("not installed at user scope", "FAIL"))
 
+    def asks_for(self, wanted, have, on=True, **said):
+        """Its row where the installed one's own manifest has this range and the PC this Claude Code; said is what the
+        list says of it besides."""
+        self.pc.put(".claude.json", "{}")  # Claude Code has started here
+        manifest = {"name": "better-tui", **({"engines": {"claude-code": wanted}} if wanted else {})}
+        folder = self.pc.put("installed/.claude-plugin/plugin.json", json.dumps(manifest)).parent.parent
+        entry = {"id": BETTER_TUI, "scope": "user", "enabled": on, "installPath": str(folder), **said}
+        self.pc.answer("claude", ["plugin", "list"], "print(%r)" % json.dumps([entry]))
+        self.pc.answer("claude", ["--version"], "print('%s (Claude Code)')" % have)
+        return self.pc.row(self.ROW)
+
+    def test_a_claude_code_older_than_it_asks_for_fails_its_row(self):
+        # What the list says of such a one (2.1.358), which alone would send the person to /plugin.
+        why = 'Plugin "better-tui" not loaded: needs Claude Code >=2.1.353, this is 2.1.352. Run `claude update`'
+        row = self.asks_for(">=2.1.353", "2.1.352", errors=[why],
+                            errorDetails=[{"type": "engine-range-unsatisfied", "plugin": "better-tui"}])
+        self.assertEqual(row, {
+            "name": self.ROW, "expected": BETTER_TUI + " installed at user scope", "status": "FAIL",
+            "actual": "installed and on at user scope, asks for Claude Code 2.1.353 or later, this is 2.1.352",
+            "repair": "run claude update, then restart Claude Code"})
+
+    def test_one_the_person_turned_off_stays_theirs_and_says_what_it_asks_for(self):
+        row = self.asks_for(">=2.1.353", "2.1.352", on=False)  # the list says nothing of it then (2.1.358)
+        self.assertEqual((row["actual"], row["status"]), (
+            "installed and off at user scope, asks for Claude Code 2.1.353 or later, this is 2.1.352", "kept"))
+
+    def refused(self, have, why, source="./plugin"):
+        """The PC knows its marketplace, whose copy on disk is as Claude Code clones it, and an install of it fails."""
+        market = self.pc.put("market/.claude-plugin/marketplace.json", json.dumps(
+            {"name": "rotemgrinhut", "plugins": [{"name": "better-tui", "source": source}]})).parent.parent
+        self.pc.put("market/plugin/.claude-plugin/plugin.json", json.dumps({"engines": {"claude-code": ">=2.1.353"}}))
+        self.pc.answer("claude", ["plugin", "marketplace", "list"], "print(%r)" % json.dumps(
+            [{"name": "rotemgrinhut", "source": "github", "repo": "Doofess/better-tui", "installLocation": str(market)}]))
+        self.pc.answer("claude", ["plugin", "install", BETTER_TUI], "sys.exit(%r)" % why)
+        self.pc.answer("claude", ["--version"], "print('%s (Claude Code)')" % have)
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        return ran, self.pc.row(self.ROW)
+
+    def test_a_new_install_on_a_claude_code_too_old_for_it_says_to_update_that(self):
+        # Word for word what 2.1.356 to 2.1.358 say, but for the versions.
+        why = ('Failed to install plugin "better-tui@rotemgrinhut": "better-tui" was not installed: it needs Claude Code '
+               ">=2.1.353, this is 2.1.352. Run `claude update`.")
+        ran, row = self.refused("2.1.352", why)
+        update = "run claude update, then restart Claude Code"
+        old = "asks for Claude Code 2.1.353 or later, this is 2.1.352"
+        self.assertIn("  - better-tui: %s: %s (claude plugin install %s --scope user: %s)\n" % (
+            old, update, BETTER_TUI, why), ran.out)
+        self.assertIn("\nTo repair better-tui: %s\n" % update, ran.out)
+        self.assertEqual((row["actual"], row["status"], row["repair"]), (
+            "not installed at user scope, " + old, "FAIL", update))
+
+    def test_a_new_install_that_fails_otherwise_says_only_why_and_to_run_the_installer(self):
+        # The second: a marketplace that has it from a repository of its own has no copy to read what it asks for from.
+        for have, source in (("2.1.353", "./plugin"), ("2.1.352", {"source": "github", "repo": "Doofess/better-tui"})):
+            with self.subTest(have=have, source=source):
+                ran, row = self.refused(have, "offline", source)
+                self.assertIn("  - better-tui: claude plugin install %s --scope user: offline\n" % BETTER_TUI, ran.out)
+                self.assertEqual((row["actual"], row["status"]), ("not installed at user scope", "FAIL"))
+                self.assertIn("install.py", row["repair"])
+
+    def test_a_claude_code_as_new_as_it_asks_for_passes(self):
+        for wanted, have in ((">=2.1.353", "2.1.353"), (">=2.1.353", "2.1.1000"), (">=2.1.353", "2.2.0"),
+                             (">= 2.1", "2.1.346")):
+            with self.subTest(wanted=wanted, have=have):
+                row = self.asks_for(wanted, have)
+                self.assertEqual((row["actual"], row["status"]), ("installed and on at user scope", "ok"))
+
+    def test_what_else_keeps_it_from_loading_is_still_for_plugin_to_say(self):
+        row = self.asks_for(">=2.1.353", "2.1.353", errors=["bad hooks.json"], errorDetails=[{"type": "generic-error"}])
+        self.assertEqual((row["actual"], row["status"]), ("installed and on at user scope: bad hooks.json", "FAIL"))
+        self.assertIn("/plugin", row["repair"])
+
+    def test_where_either_version_cannot_be_told_its_row_is_as_the_list_has_it(self):
+        for wanted, have in ((None, "2.1.352"), ("latest", "2.1.352"), (353, "2.1.352"), (">=2.1.353", "?")):
+            with self.subTest(wanted=wanted, have=have):
+                self.assertEqual(self.asks_for(wanted, have)["status"], "ok")
+        self.pc.answer("claude", ["--version"], "sys.exit(1)")
+        self.assertEqual(self.pc.row(self.ROW)["status"], "ok")
+        self.pc.put("installed/.claude-plugin/plugin.json", "{")
+        self.assertEqual(self.pc.row(self.ROW)["status"], "ok")
+
     def test_turned_off_it_is_neither_asked_about_checked_nor_removed(self):
         self.installed()
         held, done = self.held("plugins/installed_plugins.json"), len(self.changes())

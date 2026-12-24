@@ -5,10 +5,12 @@ switch in place of the person's (2.1.357), and an install can rewrite its tracke
 is about a project's own, at project scope, takes the project's folder and runs there.
 """
 import json
+import re
 import shutil
+from pathlib import Path
 from typing import NamedTuple
 
-from . import commands, report
+from . import commands, jsonfile, report
 from .memory import same
 
 ON, OFF, MISSING = "on", "off", "missing"
@@ -16,6 +18,7 @@ ON, OFF, MISSING = "on", "off", "missing"
 ABSENT = {"plugin-not-installed", "plugin-cache-miss"}
 # What a command that changes something may rewrite in ~/.claude: the switches, the marketplaces and the installs.
 REWRITTEN = ("settings.json", "plugins/known_marketplaces.json", "plugins/installed_plugins.json")
+UPDATE = "run claude update, then restart Claude Code"  # what mends a Claude Code older than a plugin asks for
 
 
 class Plugin(NamedTuple):
@@ -35,11 +38,12 @@ BETTER_TUI = Plugin("better-tui@rotemgrinhut", "Doofess/better-tui")
 
 
 class Found(NamedTuple):
-    """How a plugin stands at a scope: ON, OFF or MISSING, and why it does not load, or ""."""
+    """How a plugin stands at a scope: ON, OFF or MISSING, why it does not load, or "", and the folder it is in, or ""."""
 
     state: str
     error: str = ""
     scope: str = "user"
+    folder: str = ""
 
     def __str__(self):
         said = {ON: "installed and on", OFF: "installed and off", MISSING: "not installed"}[self.state]
@@ -62,7 +66,8 @@ def find(run, plugin, project=None, look=look):
                 not project or same(entry.get("projectPath", ""), project)):
             if ABSENT & {detail.get("type") for detail in entry.get("errorDetails", ())}:
                 break
-            return Found(ON if entry.get("enabled") else OFF, "; ".join(entry.get("errors", ())), scope)
+            return Found(ON if entry.get("enabled") else OFF, "; ".join(entry.get("errors", ())), scope,
+                         entry.get("installPath", ""))
     return Found(MISSING, scope=scope)
 
 
@@ -112,15 +117,61 @@ def switch(run, plugin, on):
     _change(run, "enable" if on else "disable", plugin.id)
 
 
-def row(run, name, plugin, wanted, on=report.OK, off=report.FAIL, missing=report.FAIL, project=None, look=look):
+def too_old(run, plugin, found):
+    """What a plugin asks for in its own manifest and this PC's Claude Code is below, in words, or "": the installed
+    one's, or for a missing one that of its marketplace's copy, where the PC has it. It goes by a range that starts with
+    >= alone, better-tui's kind; where either version cannot be told it says nothing, as the list and the Claude Code
+    version row have their own word on that."""
+    try:
+        folder = found.folder if found.state != MISSING else _offered(run, plugin)
+        manifest = folder and jsonfile.read(Path(folder, ".claude-plugin/plugin.json"))
+    except (commands.CommandFailed, jsonfile.Unreadable):
+        return ""
+    engines = (manifest or {}).get("engines")
+    floor = re.match(r"\s*>=\s*(\d+(?:\.\d+)*)", str(engines.get("claude-code"))) if isinstance(engines, dict) else None
+    if not floor:
+        return ""
+    try:
+        have = re.search(r"\d+\.\d+\.\d+", commands.output("claude", "--version", timeout=60).decode("utf-8", "replace"))
+    except commands.CommandFailed:
+        return ""
+    if not have or _numbers(have[0]) >= _numbers(floor[1]):
+        return ""
+    return "asks for Claude Code %s or later, this is %s" % (floor[1], have[0])
+
+
+def _offered(run, plugin):
+    """The plugin's folder in the copy of its marketplace that Claude Code keeps from the add on, before any install
+    (2.1.358); "" where there is none, or the marketplace has the plugin from elsewhere."""
+    at = marketplaces(run).get(plugin.marketplace, {}).get("installLocation")
+    listed = at and jsonfile.read(Path(at, ".claude-plugin/marketplace.json"))
+    for entry in (listed or {}).get("plugins", ()):
+        if entry.get("name") == plugin.id.rpartition("@")[0] and isinstance(entry.get("source"), str):
+            return Path(at, entry["source"])
+    return ""
+
+
+def _numbers(version):
+    return tuple(map(int, version.split(".")))
+
+
+def row(run, name, plugin, wanted, on=report.OK, off=report.FAIL, missing=report.FAIL, project=None, look=look,
+        floor=False):
     """The table's row for it, called name: wanted is how it should stand, in words, and on, off and missing are the
-    statuses of the ways it can. One that does not load fails it. project and look are find()'s."""
+    statuses of the ways it can. One that does not load fails it. With floor, so does a Claude Code older than it asks
+    for, which one that is off only says. project and look are find()'s."""
     expected = "%s %s at %s scope" % (plugin.id, wanted, "project" if project else "user")
     try:
         found = find(run, plugin, project, look)
     except commands.CommandFailed as failed:
         return report.Row(name, expected, "unreadable: %s" % failed, report.FAIL, "see that `claude plugin list --json` "
                           "works in a terminal, which takes Claude Code, then run the installer again")
+    old = too_old(run, plugin, found) if floor else ""
+    # Why before the error: Claude Code gives this as one too (2.1.358), and what mends it is no word of /plugin's. It
+    # gives none for one that is off, which loads nothing, so an error there is another.
+    if old and not (found.state == OFF and found.error):
+        return report.Row(name, expected, "%s, %s" % (found._replace(error=""), old),
+                          off if found.state == OFF else report.FAIL, UPDATE)
     if found.error:
         # Why not the installer: it does not install again what is there, and that would not mend it either.
         return report.Row(name, expected, str(found), report.FAIL, "open /plugin in Claude Code, which says what is "
