@@ -999,7 +999,10 @@ class PublicWritingTest(unittest.TestCase):
         self.assertTrue(lines_with(meets, "`git mv`", "deleting", "the user's word"), meets)
         self.assertTrue(lines_with(meets, "conflict", "latest placed bytes", "whole", "abort", "\"conflict in <path>\""),
                         meets)
-        self.assertTrue(lines_with(meets, "formatter", "ignore file", "scaffold"), meets)
+        # Decision 46: a clean merge of two versions is a page the user never wrote, and it commits itself unasked.
+        self.assertTrue(lines_with(meets, "both sides changed", "conflict or clean", "`--no-commit`",
+                                   "`git checkout HEAD -- <path>`", "`git checkout MERGE_HEAD -- <path>`"), meets)
+        self.assertTrue(lines_with(meets, "formatter","ignore file", "scaffold"), meets)
         self.assertTrue(lines_with(meets, "test", "text for agents", "program output"), meets)
         self.assertTrue(lines_with(meets, "uncommitted", "main checkout", "stop", "ask"), meets)
 
