@@ -80,7 +80,7 @@ name = "The global rules"
 status = "shipped"
 area = "skill-writer"
 does = "global/CLAUDE.md, installed as ~/.claude/CLAUDE.md, gives every session on the PC its scope and the rules on the team lead, plans, gh, outside text, public writing, the DevOps manifest, guards, Matt's code-review and memory."
-decided = "#71, #75, #76, #90, #101, #120, #135, #203, #240, #246, #248, #252, #285, #361, #499, #503"
+decided = "#71, #75, #76, #90, #101, #120, #135, #203, #240, #246, #248, #252, #285, #361, #499, #503, #548"
 
 [feature.installer]
 name = "The installer"
@@ -283,7 +283,7 @@ status = "shipped"
 spec = "#512"
 area = "skill-writer"
 does = "The lead's skill, adapted from Matt Pocock's, holds the agent-wiki conventions, with where the PC's config or state file says the wiki is, and the lead's procedures: lead sessions' notices, the case pass, the DevOps manifest steps, public writing, roster routing for Matt's plan chain and SIM records."
-decided = "#75, #76, #90, #120, #131, #135, #138, #140, #150, #157, #165, #174, #214, #246, #248, #252, #255, #259, #274, #275, #277, #285, #334, #361, #432, #499, #503, #512, #513, #536"
+decided = "#75, #76, #90, #120, #131, #135, #138, #140, #150, #157, #165, #174, #214, #246, #248, #252, #255, #259, #274, #275, #277, #285, #334, #361, #432, #499, #503, #512, #513, #536, #548"
 
 [feature.skill-chief-of-staff-cleanest-solution]
 name = "Cleanest solution in every brief"
