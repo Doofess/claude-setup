@@ -793,7 +793,9 @@ class StartTest(OwnPartsTest):
                 self.assertIn("no git clone", self.refused(*args, clone=clone))
 
     def test_no_git_is_refused(self):
-        self.assertIn("git not found on PATH", self.refused(env={"PATH": str(self.pc.tmp)}))
+        # It may be there, and only this terminal older than it.
+        self.assertIn("git not found on PATH: install git, or open a new terminal if it is installed, then run this again",
+                      self.refused(env={"PATH": str(self.pc.tmp)}))
 
     def test_any_checkout_installs_the_checked_out_commits_files(self):
         tree = self.worktree()

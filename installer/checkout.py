@@ -44,7 +44,7 @@ class Checkout:
         """Why an install must not take its files from here, in one line, or "". Why it wants the main checkout on main
         (#470): anywhere else it would put rules and skills nobody reviewed on the PC."""
         if not commands.find("git"):
-            return "git not found on PATH: install git, then run this again"
+            return "git not found on PATH: install git, or open a new terminal if it is installed, then run this again"
         try:
             top, own, shared = self.git("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir",
                                         "--git-common-dir").decode("utf-8", "replace").splitlines()
