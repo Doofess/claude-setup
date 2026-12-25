@@ -13,6 +13,9 @@ class Workflows(Part):
         return {run.claude / "workflows" / path: data for path, data in run.checkout.files("workflows").items()
                 if path.endswith(".js") and "/" not in path}
 
+    def roots(self, run):
+        return (run.claude / "workflows",)
+
     def rows(self, run):
         states = {path.name: run.compare(path, data) for path, data in run.files(self).items()}
         actual = "; ".join("%s %s" % found for found in states.items()) or "no workflows/*.js in this commit"

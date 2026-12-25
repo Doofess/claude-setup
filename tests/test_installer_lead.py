@@ -436,6 +436,20 @@ class RowsBase(LeadBase):
 
 
 class RowsTest(RowsBase):
+    def test_a_file_the_command_no_longer_has_goes(self):
+        # As #554 has it: the launcher under another name, in the folder the person's own commands are in too.
+        self.pc.put(".local/bin/mine", "mine\n")
+        self.pc.install()
+        module = self.pc.clone / "installer/launchers.py"
+        module.write_text(module.read_text("utf-8").replace('"claude-setup-launch.py"', '"renamed.py"'), "utf-8")
+        self.assertRow("Dropped files", "FAIL", "~/.local/bin/claude-setup-launch.py")
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 0, ran)
+        self.assertEqual({path.name for path in (self.pc.home / ".local/bin").iterdir()},
+                         {"lead", "mine", "renamed.py"} | ({"lead.cmd"} if WINDOWS else set()))
+        self.assertEqual(len([*(self.pc.home / ".claude/backups").glob("*/.local/bin/claude-setup-launch.py")]), 1)
+        self.assertRow("Dropped files", "ok")
+
     def test_a_launcher_file_that_differs_or_cannot_be_run(self):
         self.pc.install()
         row = self.assertRow("Lead launcher", "ok")

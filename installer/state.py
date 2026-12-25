@@ -6,7 +6,8 @@ the wiki is on a PC that has no config yet; where there is one, the config's own
 over reads it until it has a fact of its own: skillOverrides (settings), leadPlugins (project). The installer's own:
   repo   the clone the last run installed from (/setup:setup-check reads it, as install.ps1 records it too)
   files  each part's files, by the part's module name, every path from the home, or in full where it is outside, with
-         forward slashes
+         forward slashes. One the commit dropped is there until a run has removed it (dropped.py), or, of a part whose
+         files no run removes, until it is gone; a part that is off keeps its list
   parts  each part's own facts, by its module name: Run.note() and Run.noted()
   movedOver  true where install.ps1 ran before this installer's first run; not there otherwise
 """

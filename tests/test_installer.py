@@ -919,25 +919,28 @@ class ReplaceTest(OwnPartsTest):
         self.assertUnchanged(before)
 
     def test_a_file_the_setup_stopped_shipping_is_its_own_only_while_it_is_there(self):
-        kept, gone = (self.pc.home / ".claude/workflows" / name for name in ("kept.js", "gone.js"))
+        # The rules stay when the commit has none, as nothing removes them; the workflow the person deleted themselves.
+        files = ("global/CLAUDE.md", "workflows/gone.js")
+        gone = self.pc.home / ".claude/workflows/gone.js"
 
         def ship(text):
-            for path in (kept, gone):
+            for rel in files:
                 if text:
-                    self.pc.put("workflows/" + path.name, text, under=self.pc.clone)
+                    self.pc.put(rel, text, under=self.pc.clone)
                 else:
-                    (self.pc.clone / "workflows" / path.name).unlink()
+                    (self.pc.clone / rel).unlink()
             self.pc.commit()
             return self.pc.install()
 
         self.assertEqual(ship("// one\n").code, 0)
         gone.unlink()
-        self.assertEqual(ship("").code, 0)
+        self.assertIn("no global/CLAUDE.md in this commit", ship("").out)
+        self.assertEqual((self.pc.home / ".claude/CLAUDE.md").read_text(), "// one\n")
         gone.write_text("mine\n")
         ran = ship("// two\n")
         self.assertEqual(ran.code, 1, ran)
         self.assertIn("~/.claude/workflows/gone.js", ran.err)
-        self.assertNotIn("kept.js", ran.err)
+        self.assertNotIn("CLAUDE.md", ran.err)
 
     def test_a_state_file_that_cannot_be_read_is_refused_by_name(self):
         for text in ("{not json", "[]"):
@@ -949,6 +952,322 @@ class ReplaceTest(OwnPartsTest):
                 self.assertIn("claude-setup-state.json", ran.err)
                 self.assertNotIn("Traceback", ran.err)
                 self.assertUnchanged(before)
+
+
+class DroppedTest(OwnPartsTest):
+    """A file the setup put on the PC and the commit has no more (#554): the next run removes it, after a backup."""
+
+    def setUp(self):
+        super().setUp()
+        self.claude = self.pc.home / ".claude"
+
+    def ship(self, files, drop=()):
+        """Commit these files of the clone, path to text, and the removal of others."""
+        for rel, text in files.items():
+            self.pc.put(rel, text, under=self.pc.clone)
+        for rel in drop:
+            self.pc.git("rm", "-q", "-r", rel)
+        self.pc.commit()
+
+    def installed(self, files=None, drop=()):
+        """An install that went well, of a commit with these changes where there are any."""
+        if files or drop:
+            self.ship(files or {}, drop)
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 0, ran)
+        return ran
+
+    def backups(self):
+        """Each backed up file, by its path in the home, to its text."""
+        return {path.relative_to(self.claude / "backups").as_posix().partition("/")[2]: path.read_text("utf-8")
+                for path in (self.claude / "backups").rglob("*") if path.is_file()}
+
+    def recorded(self, part):
+        return json.loads((self.claude / "claude-setup-state.json").read_text("utf-8"))["files"][part]
+
+    def test_a_dropped_skill_a_skills_file_and_a_workflow_go_after_a_backup(self):
+        self.installed({"skills/old/SKILL.md": "old\n", "skills/old/a/b.md": "deep\n", "skills/kept/SKILL.md": "kept\n",
+                        "skills/kept/notes.md": "notes\n", "workflows/old.js": "// old\n"})
+        self.assertEqual(self.pc.row("Dropped files")["status"], "ok")
+        self.ship({}, drop=("skills/old", "skills/kept/notes.md", "workflows/old.js"))
+        gone = {".claude/skills/old/SKILL.md": "old\n", ".claude/skills/old/a/b.md": "deep\n",
+                ".claude/skills/kept/notes.md": "notes\n", ".claude/workflows/old.js": "// old\n"}
+        before = self.pc.snapshot()
+        row = self.pc.row("Dropped files")
+        self.assertEqual((row["status"], row["repair"]), ("FAIL", "run " + COMMAND % (self.pc.clone / "install.py")))
+        for rel in gone:
+            self.assertIn("~/" + rel, row["actual"])
+        self.assertUnchanged(before)
+        ran = self.installed()
+        for rel in gone:
+            self.assertFalse((self.pc.home / rel).exists(), rel)
+            self.assertIn("removed ~/%s" % rel, ran.out)
+        self.assertEqual(self.backups(), gone)
+        self.assertFalse((self.claude / "skills/old").exists())
+        self.assertEqual((self.claude / "skills/kept/SKILL.md").read_text(), "kept\n")
+        self.assertEqual(self.pc.row("Dropped files")["status"], "ok")
+        before = self.pc.snapshot()
+        self.installed()
+        self.assertUnchanged(before)
+
+    def test_a_part_whose_files_cannot_be_read_removes_nothing_and_forgets_nothing(self):
+        self.installed({"skills/old/SKILL.md": "old\n", "workflows/old.js": "// old\n"})
+        (self.claude / "skills/advisor-switch/advisor.py").unlink()  # recorded all the same
+        recorded, held = self.recorded("skills"), sorted((self.claude / "skills").rglob("*"))
+        self.ship({}, drop=("skills/old", "workflows/old.js"))
+        real = shutil.which("git")
+        self.pc.fake("git", "import subprocess\nif args[-2:] == ['HEAD', 'skills']:\n    sys.exit('no such object')\n"
+                            "sys.exit(subprocess.run([%r, *args]).returncode)" % real)
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertIn("no such object", ran.out)
+        self.assertEqual(sorted((self.claude / "skills").rglob("*")), held)
+        self.assertEqual(self.recorded("skills"), recorded)
+        # Nor does another part: a file it dropped may be the unread one's now.
+        self.assertTrue((self.claude / "workflows/old.js").exists())
+        row = self.pc.row("Dropped files")
+        self.assertEqual(row["status"], "FAIL")
+        self.assertIn("Global skills", row["actual"])
+        (self.pc.bin / ("git.cmd" if WINDOWS else "git")).unlink()
+        if not WINDOWS:
+            (self.pc.bin / "git").symlink_to(real)
+        self.installed()
+        self.assertFalse((self.claude / "skills/old").exists())
+        self.assertFalse((self.claude / "workflows/old.js").exists())
+
+    def test_a_file_the_person_makes_in_a_removed_ones_place_is_theirs(self):
+        self.installed({"skills/old/SKILL.md": "old\n", "workflows/old.js": "// old\n"})
+        self.installed(drop=("skills/old", "workflows/old.js"))
+        recorded = self.recorded("skills") + self.recorded("workflows")
+        theirs = [self.pc.put(".claude/" + rel, "mine\n") for rel in ("skills/old/SKILL.md", "workflows/old.js")]
+        self.installed()
+        self.assertEqual([path.read_text() if path.exists() else None for path in theirs], ["mine\n"] * 2)
+        self.assertEqual([name for name in recorded if "old" in name], [])
+        self.assertEqual(self.pc.row("Dropped files")["status"], "ok")
+        self.ship({"skills/old/SKILL.md": "new\n", "workflows/old.js": "// new\n"})
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertIn("  ~/.claude/skills/old/SKILL.md\n  ~/.claude/workflows/old.js\n", ran.err)
+
+    def test_a_part_that_fails_on_a_pc_of_the_old_installers_leaves_its_files_the_setups(self):
+        self.pc.put(".claude/claude-setup-state.json", json.dumps({"repo": "C:\\dev\\claude-setup"}))
+        self.pc.put(".claude/workflows/setup-review.js", "an older version\n")
+        workflows = self.pc.clone / "installer/parts/workflows.py"
+        held = workflows.read_text("utf-8")
+        workflows.write_text(held.replace("        return {run.claude", "        raise OSError('not now')\n"
+                                          "        return {run.claude", 1), "utf-8")
+        self.assertIn("not now", self.pc.install().out)
+        workflows.write_text(held, "utf-8")
+        self.installed()
+
+    # A part of another's: it has the files of moved/ in the skills folder, where the person wants it.
+    EXTRA = """
+from ..options import YesNo
+from ..part import Part
+
+
+class Extra(Part):
+    name = "Extra"
+    options = (YesNo("haveExtra", "Have extra", asked=lambda run: False),)
+
+    def on(self, run):
+        return bool(run.choices["haveExtra"])
+
+    def files(self, run):
+        return {run.claude / "skills" / path: data for path, data in {}.items()}
+
+    def roots(self, run):
+        return (run.claude / "skills",)
+
+
+PART = Extra()
+"""
+
+    def extra(self, files):
+        """Have the clone's Extra part hold these files, path in the skills folder to text."""
+        said = repr({path: text.encode() for path, text in files.items()})
+        self.pc.put("installer/parts/extra.py", self.EXTRA.replace("{}", said), under=self.pc.clone)
+
+    def test_a_file_that_moved_to_another_part_stays_and_is_that_parts_alone(self):
+        self.pc.choose(haveExtra=True)
+        self.extra({})
+        self.installed({"skills/moved/SKILL.md": "moved\n"})
+        moved = self.claude / "skills/moved/SKILL.md"
+        self.extra({"moved/SKILL.md": "moved\n"})
+        self.ship({}, drop=("skills/moved",))
+        self.assertEqual(self.pc.row("Dropped files")["status"], "ok")
+        self.installed()
+        self.assertEqual(moved.read_text(), "moved\n")
+        self.assertNotIn(".claude/skills/moved/SKILL.md", self.recorded("skills"))
+        # The part it left has no say in it any more.
+        self.installed()
+        self.assertEqual(moved.read_text(), "moved\n")
+        self.assertEqual(self.backups(), {})
+
+    def test_a_part_that_is_off_keeps_its_files_and_no_row_names_them(self):
+        self.pc.choose(haveExtra=True)
+        self.extra({"extra/SKILL.md": "extra\n", "shared/SKILL.md": "shared\n"})
+        self.installed({"skills/shared/SKILL.md": "shared\n"})
+        ran = self.pc.install("--no-have-extra")
+        self.assertEqual(ran.code, 0, ran)
+        self.extra({})
+        self.ship({}, drop=("skills/shared",))  # which the part that is off has too
+        self.assertEqual(self.pc.row("Dropped files")["status"], "ok")
+        self.installed()
+        for name in ("extra", "shared"):
+            self.assertEqual((self.claude / "skills" / name / "SKILL.md").read_text(), name + "\n")
+        ran = self.pc.install("--have-extra")
+        self.assertEqual(ran.code, 0, ran)
+        self.assertFalse((self.claude / "skills/extra").exists())
+        self.assertFalse((self.claude / "skills/shared").exists())
+
+    def test_a_file_renamed_in_case_alone_stays_where_case_does_not_count(self):
+        self.installed({"skills/kept/SKILL.md": "kept\n", "skills/kept/Notes.md": "notes\n"})
+        folder = self.claude / "skills/kept"
+        same = (folder / "NOTES.md").exists()  # what this PC's file system says of case
+        self.pc.git("mv", "skills/kept/Notes.md", "skills/kept/notes.md")
+        self.pc.commit()
+        self.assertEqual(self.pc.row("Dropped files")["status"], "ok" if same else "FAIL")
+        self.installed()
+        self.assertEqual((folder / "notes.md").read_text(), "notes\n")
+        self.assertEqual(len(list(folder.iterdir())), 2)
+        self.assertEqual([name for name in self.recorded("skills") if "otes.md" in name], [".claude/skills/kept/notes.md"])
+        self.assertEqual(self.backups(), {} if same else {".claude/skills/kept/Notes.md": "notes\n"})
+
+    def test_the_persons_files_stay_and_a_scripts_cache_goes_with_it(self):
+        self.installed({"skills/old/SKILL.md": "old\n", "skills/old/x[1].py": "1\n", "skills/kept/SKILL.md": "kept\n",
+                        "skills/kept/lib/y.py": "2\n", "skills/kept/lib/z.py": "3\n"})
+        skills = self.claude / "skills"
+        for rel in ("old/mine.md", "old/__pycache__/x[1].cpython-311.pyc", "old/__pycache__/x1.cpython-311.pyc",
+                    "kept/lib/__pycache__/y.cpython-311.pyc", "kept/lib/__pycache__/y.cpython-313.opt-1.pyc"):
+            self.pc.put(rel, "any", under=skills)
+        self.installed(drop=("skills/old", "skills/kept/lib"))
+        self.assertEqual(sorted(path.relative_to(skills / "old").as_posix() for path in (skills / "old").rglob("*")),
+                         ["__pycache__", "__pycache__/x1.cpython-311.pyc", "mine.md"])
+        self.assertEqual([path.name for path in (skills / "kept").iterdir()], ["SKILL.md"])
+        self.assertEqual(sorted(self.backups()), [".claude/skills/kept/lib/y.py", ".claude/skills/kept/lib/z.py",
+                                                  ".claude/skills/old/SKILL.md", ".claude/skills/old/x[1].py"])
+
+    def test_a_parts_own_folder_stays_when_its_last_file_goes(self):
+        self.installed()
+        self.pc.git("rm", "-q", "-r", "workflows", "skills")
+        self.pc.git("rm", "-q", "-r", "plugins/lead/skills")
+        self.pc.commit()
+        self.pc.install()
+        self.assertEqual([list((self.claude / name).iterdir()) for name in ("skills", "workflows")], [[], []])
+
+    def test_a_folder_in_a_dropped_files_place_stays(self):
+        self.installed({"workflows/empty.js": "// 1\n", "workflows/full.js": "// 2\n"})
+        empty, full = (self.claude / "workflows" / name for name in ("empty.js", "full.js"))
+        for at in (empty, full):
+            at.unlink()
+            at.mkdir()
+        (full / "mine.md").write_text("mine\n")
+        self.ship({}, drop=("workflows/empty.js", "workflows/full.js"))
+        self.assertEqual(self.pc.row("Dropped files")["status"], "ok")
+        self.installed()
+        self.assertTrue(empty.is_dir())
+        self.assertEqual((full / "mine.md").read_text(), "mine\n")
+        self.assertEqual(self.recorded("workflows"), [".claude/workflows/setup-review.js"])
+
+    def test_a_link_in_a_dropped_files_place_goes_and_what_it_leads_to_stays(self):
+        self.installed({"workflows/file.js": "// 1\n", "workflows/folder.js": "// 2\n", "workflows/nowhere.js": "// 3\n"})
+        theirs = self.pc.put("dotfiles/file.js", "mine\n")
+        links = [self.claude / "workflows" / name for name in ("file.js", "folder.js", "nowhere.js")]
+        for link, to in zip(links, (theirs, theirs.parent, self.pc.home / "nowhere")):
+            link.unlink()
+            self.link(link.relative_to(self.pc.home), to)
+        self.installed(drop=["workflows/" + link.name for link in links])
+        self.assertEqual([os.path.lexists(link) for link in links], [False] * 3)
+        self.assertEqual(theirs.read_text(), "mine\n")
+
+    def test_a_folder_that_is_a_link_stays_and_so_does_what_it_leads_to(self):
+        self.installed({"skills/linked/SKILL.md": "1\n", "skills/cached/SKILL.md": "2\n", "skills/cached/x.py": "3\n"})
+        linked, cached = (self.claude / "skills" / name for name in ("linked", "cached"))
+        theirs = self.pc.home / "dotfiles"
+        linked.rename(theirs)
+        self.folder_link(linked, theirs)
+        cache = self.pc.put("cache/x.cpython-311.pyc", "theirs").parent
+        self.folder_link(cached / "__pycache__", cache)
+        self.installed(drop=("skills/linked", "skills/cached"))
+        self.assertEqual((linked.is_dir(), list(theirs.iterdir())), (True, []))
+        self.assertEqual([path.name for path in cached.iterdir()], ["__pycache__"])
+        self.assertEqual([path.name for path in cache.iterdir()], ["x.cpython-311.pyc"])
+
+    def test_a_dropped_skills_folder_that_leads_to_another_skill_costs_that_one_nothing(self):
+        self.installed({"skills/old/SKILL.md": "the same\n", "skills/new/SKILL.md": "the same\n"})
+        old, new = (self.claude / "skills" / name for name in ("old", "new"))
+        shutil.rmtree(old)
+        self.folder_link(old, new)
+        self.installed(drop=("skills/old",))
+        self.assertEqual((new / "SKILL.md").read_text(), "the same\n")
+        self.assertEqual(self.backups(), {})
+
+    # Python of the installer's in which the file named old.js, or old.py, cannot be removed: %s happens in its place.
+    UNREMOVABLE = """import os
+real = os.unlink
+def unlink(path, *args, **how):
+    if os.path.basename(path) in ('old.js', 'old.py'):
+        %s
+    return real(path, *args, **how)
+os.unlink = os.remove = unlink
+"""
+
+    def test_a_removal_that_failed_fails_the_run_and_the_next_one_tries_again(self):
+        self.installed({"workflows/old.js": "// old\n", "workflows/other.js": "// other\n"})
+        self.ship({}, drop=("workflows/old.js", "workflows/other.js"))
+        self.pc.patch(self.UNREMOVABLE % "raise PermissionError('it is in use')")
+        ran = self.pc.install()
+        self.assertEqual(ran.code, 1, ran)
+        self.assertIn("  - Saved workflows: ~/.claude/workflows/old.js: it is in use\n", ran.out)
+        self.pc.unpatch()
+        self.assertFalse((self.claude / "workflows/other.js").exists())
+        self.assertEqual(self.recorded("workflows"), [".claude/workflows/old.js", ".claude/workflows/setup-review.js"])
+        self.assertEqual(self.pc.row("Dropped files")["actual"], "~/.claude/workflows/old.js")
+        self.installed()
+        self.assertFalse((self.claude / "workflows/old.js").exists())
+
+    def test_a_run_that_is_cut_off_leaves_too_much_and_the_next_one_finishes_it(self):
+        self.installed({"skills/old/SKILL.md": "same\n", "skills/old/old.py": "1\n", "workflows/old.js": "// old\n"})
+        self.ship({"skills/new/SKILL.md": "same\n", "workflows/new.js": "// new\n"}, drop=("skills/old", "workflows/old.js"))
+        for how in ("os._exit(3)", "real(path); os._exit(3)"):  # before the file goes, and right after it
+            with self.subTest(how):
+                self.pc.patch(self.UNREMOVABLE % how)
+                self.assertEqual(self.pc.install().code, 3)
+                self.pc.unpatch()
+                for rel in ("skills/new/SKILL.md", "workflows/new.js", "workflows/old.js"):
+                    self.assertTrue((self.claude / rel).exists(), rel)
+                self.assertTrue((self.claude / "skills/old").exists())
+        self.installed()
+        self.assertFalse((self.claude / "skills/old").exists())
+        self.assertFalse((self.claude / "workflows/old.js").exists())
+        self.assertEqual(self.pc.row("Dropped files")["status"], "ok")
+
+    def test_the_old_file_stays_while_the_new_one_cannot_be_written(self):
+        self.installed({"skills/old/SKILL.md": "same\n"})
+        in_the_way = self.claude / "skills/new/SKILL.md"
+        in_the_way.mkdir(parents=True)
+        self.ship({"skills/new/SKILL.md": "same\n"}, drop=("skills/old",))
+        self.assertEqual(self.pc.install().code, 1)
+        self.assertTrue((self.claude / "skills/old/SKILL.md").exists())
+        in_the_way.rmdir()
+        self.installed()
+        self.assertFalse((self.claude / "skills/old").exists())
+
+    def test_a_check_says_that_the_state_file_cannot_be_read(self):
+        self.installed()
+        self.pc.put(".claude/claude-setup-state.json", "{not json")
+        row = self.pc.row("Dropped files")
+        self.assertEqual(row["status"], "FAIL")
+        self.assertIn("claude-setup-state.json", row["actual"])
+
+    def folder_link(self, link, to):
+        """Make link lead to the folder to: a junction on Windows, which needs no right a person may lack."""
+        if WINDOWS:
+            import _winapi
+            _winapi.CreateJunction(str(to), str(link))
+        else:
+            link.symlink_to(to)
 
 
 class PartTest(OwnPartsTest):
