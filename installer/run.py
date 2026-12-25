@@ -23,7 +23,8 @@ class Run:
         self.choices = {}  # each option's value by its key, None where there is none; a part reads the person's here
         # config.settle()'s: what the config is to hold, the options it lacks, and those the PC had an earlier answer to
         self.answers, self.unanswered, self.carried = {}, {}, []
-        self._files, self._unread, self._config, self._state, self._backup = {}, {}, None, None, None
+        self.unread = {}  # each part whose files() could not say, to why; files() below fills it
+        self._files, self._config, self._state, self._backup = {}, None, None, None
 
     @property
     def config(self):
@@ -64,7 +65,7 @@ class Run:
                 try:
                     self._files[part] = part.files(self)
                 except Exception as error:
-                    self._unread[part] = error
+                    self.unread[part] = error
                     raise
         return self._files[part]
 
@@ -85,8 +86,8 @@ class Run:
         try:
             rows = part.rows(self)
             # Why: a row reckoned from no files would find nothing wrong and say ok.
-            if part in self._unread:
-                raise self._unread[part]
+            if part in self.unread:
+                raise self.unread[part]
             return rows
         except Exception as error:
             return [report.Row(part.name, "a check that runs", "unreadable: %s" % (error or type(error).__name__),
@@ -114,10 +115,16 @@ class Run:
         its own files for the person's next time."""
         files = {**self.state.values.get("files", {})}
         for part in parts:
-            # Why a file it no longer has stays while it is on the PC: the setup put it there. Once gone, the next one
-            # of that name is the person's. A part that is off is not here, so all it put on the PC stays the setup's.
+            now = [*map(self.name, self.files(part))]
+            if part in self.unread:
+                # Why its list stays as it is: from no files the run would forget its own, or, where there is no list
+                # yet, write one that makes all install.ps1 put here the person's.
+                continue
+            # Why a file it no longer has stays while it is on the PC: the setup put it there, and dropped.remove()
+            # forgets it once it is gone. Then the next one of that name is the person's. A part that is off is not
+            # here, so all it put on the PC stays the setup's.
             before = {name for name in files.get(part.key, []) if os.path.lexists(self.home / name)}
-            files[part.key] = sorted({*before, *map(self.name, self.files(part))})
+            files[part.key] = sorted({*before, *now})
         own = {"repo": str(self.checkout.root), "files": files}
         if self.state.old_installer_ran():
             own["movedOver"] = True
@@ -127,6 +134,11 @@ class Run:
             except OSError as error:
                 return "nothing was installed, as %s cannot be written: %s" % (self.show(file.path), error)
         return ""
+
+    def forget(self, part, name):
+        """Take the file of that name off the part's list, so that the next one there is the person's."""
+        files = self.state.values["files"]
+        self._save(self.state, {"files": {**files, part.key: [held for held in files[part.key] if held != name]}})
 
     def noted(self, part):
         """The part's own facts, as note() left them on this PC."""
@@ -165,7 +177,7 @@ class Run:
             while self._backup.exists():
                 again += 1
                 self._backup = stamp.with_name("%s-%d" % (stamp.name, again))
-            report.line("backup of what this run replaces: " + self.show(self._backup))
+            report.line("backup of what this run replaces or removes: " + self.show(self._backup))
         if path.is_relative_to(self.home):
             copy = self._backup / path.relative_to(self.home)
         else:

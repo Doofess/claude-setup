@@ -9,6 +9,7 @@ class Rules(Part):
     order = 10
     old_installer = True
 
+    # Why no roots(): it is one file, which nothing drops, and the row fails on a commit without it.
     def files(self, run):
         rules = run.checkout.files("global").get("CLAUDE.md")
         return {} if rules is None else {run.claude / "CLAUDE.md": rules}

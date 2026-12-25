@@ -27,6 +27,8 @@ class Keybindings(Part):
         """This PC's file, and the synced folder's."""
         return run.claude / "keybindings.json", synced.folder(run) / SHARED
 
+    # Why no roots(), ever: these are the person's own, and files() leaves one out when they change the synced folder, and
+    # both when that folder is away, so a run that removed what is not in it would delete their keybindings.
     def files(self, run):
         sides = self.sides(run)
         there = {path: path.read_bytes() for path in sides if path.is_file()}

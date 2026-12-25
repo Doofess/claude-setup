@@ -666,6 +666,35 @@ class KeybindingsTest(SyncedTest):
         self.assertFalse((self.pc.home / "Dropbox").exists())
         self.assertEqual(self.pc.row("Keybindings sync")["status"], "FAIL")
 
+    def test_they_are_never_removed_as_files_the_setup_dropped(self):
+        # They are the person's own, wherever their choices put them (#554).
+        for how in ("another synced folder", "no synced folder", "a folder that is away"):
+            with self.subTest(how):
+                self.pc = self.make_pc(self.PARTS)
+                self.look()
+                cloud = self.pc.home / "Cloud"
+                self.synced, self.there = cloud / "Synced", cloud / "Synced" / self.SHARED
+                self.synced.mkdir(parents=True)
+                self.pc.choose(syncedFolder=str(self.synced))
+                self.write(self.here, "mine", 0)
+                self.installed()
+                self.assertEqual(self.both(), ("mine", "mine"))
+                if how == "another synced folder":
+                    self.installed("--synced-folder", str(self.pc.home / "Other"))
+                    self.assertEqual((self.pc.home / "Other" / self.SHARED).read_text(), "mine")
+                    self.installed()
+                elif how == "no synced folder":
+                    self.installed("--no-synced-folder")
+                    self.installed()
+                else:
+                    cloud.rename(self.pc.home / "away")
+                    self.assertEqual(self.pc.install().code, 1)
+                    self.assertEqual(self.here.read_text(), "mine")
+                    (self.pc.home / "away").rename(cloud)
+                    self.installed()
+                self.assertEqual(self.both(), ("mine", "mine"))
+                self.assertEqual(self.backups(), [])
+
     def test_no_synced_folder_leaves_them_alone(self):
         self.write(self.here, "mine", 0)
         self.pc.choose(syncedFolder=None)

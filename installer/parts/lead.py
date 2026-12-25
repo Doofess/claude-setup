@@ -14,6 +14,9 @@ class Lead(Part):
     def files(self, run):
         return {**launchers.wrappers(run, "lead"), **launchers.launcher(run)}
 
+    def roots(self, run):
+        return (launchers.folder(run),)
+
     def install(self, run):
         launchers.make_runnable(run, "lead")
         # The copy before the PATH: a fault there leaves a lead that starts by its full path.
