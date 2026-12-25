@@ -1,49 +1,59 @@
 # claude-setup
 
-My Claude Code setup. A lead session runs each project like a team lead: it agrees the plan with you, hands the building to a roster of specialist agents and keeps a wiki of what they found.
+My Claude Code setup for work that is too big for one session. You agree on the plan with a Lead Session. A Roster of specialist agents builds it, checks it and gets it merged.
 
-**The problem.** One long session drags every workflow, tool and debug log through every turn. The context fills up, and the rules that matter get lost among the ones that don't.
+**The problem.** By the afternoon, a long session has lost what you agreed on in the morning. It drags every tool, workflow and debug log through every turn, and the rules that matter drown in it.
 
-**The fix.** Split the work the way a team of developers does. Each session loads only what its job uses.
+**The fix.** Work like a team of developers. Each agent gets one job, loads only what that job needs, and hands its work to someone else to check.
+
+An LLM is steel. Shape it into an axe and it's at its best cutting trees. This repo is how I shape it: a guard on every agent in the Roster, a gate before the merge, and an installer for Windows, macOS and Linux.
 
 ## How it works
 
-- **A Lead Session orchestrates.** Type `lead` in a project and its lead agent starts. It grills the ask, plans, briefs the agents and relays what comes back. It leaves the building to others.
-- **A Roster does the work.** Each agent is made for one kind of work, like a developer in a team. It loads only what its own file declares: tools, model and effort, skills, its own MCP server, its guards.
-- **Matt Pocock's skills drive the workflow.** `grilling` first: nothing is built until you and the agent share the same understanding. Then `to-spec`, `to-tickets`, `tdd` and `code-review` carry the work from spec to merge.
-- **Each project bundles its setup into a plugin.** The project's skills live in `.claude/plugin` in its own repo, beside its lead agent and roster. Only that project's lead and its agents load them. A plain `claude` does not load the plugin.
+1. **You and the Lead agree on the plan** (`grilling`). It questions you, round by round, until you both mean the same thing.
+2. **The Lead splits the work into tickets** (`to-spec`, `to-tickets`). Each ticket fits one agent. When the work splits, three to four agents run at once.
+3. **Builders build, test first** (`tdd`). Each one gets its own git worktree, so parallel agents stay out of each other's way.
+4. **Someone else checks it** (`code-review`). Verifiers run it. Two code reviews read the pull request, and every finding is checked against the code.
+5. **The Merge Gate has the last word.** It refuses the Lead's merge until a review is on record. Push one more commit, and it refuses again.
 
-## Build a Roster for any project
+The skills in brackets are [Matt Pocock's](https://github.com/mattpocock/skills). They keep each agent's context focused, and you and the agent on the same page.
 
-1. **Start from the project's history.** Make an agent for each job that recurs there. No agent for a job that came up once.
-2. **Split by kind of work.** Builders write the code. Scouts find facts before a design leans on them. Verifiers run it, look at it and report. A merger brings a finished branch in.
-3. **Draw the areas.** Each builder owns one part of the codebase. A ticket stays inside one area, so one builder builds it.
-4. **Give each agent only its own capabilities.** Its file declares its tools, its preloaded skills and its guards. An MCP server goes to the one agent that needs it.
-5. **Match model and effort to the job.** A strong model at high effort for the hard building. A small one at low effort for running the tests.
-6. **Put the know-how in the agent's file.** Its commands, seams and pitfalls live there, so a brief only names the ticket and points at files.
+## What it has done
 
-claude-setup's own Roster is the worked example: three builders, two scouts, three verifiers and a merger. Its table is in `CLAUDE.md`, under `## Agents`.
+I build this repo with it. I make the design decisions, review the code the agents write, and write some of it by hand. The main decision: a session loads only what its job uses ([ADR 0001](docs/adr/0001-lead-agents.md)).
 
-## What it gives you
+- **A new installer in about a day.** The old one was Windows only. The new one runs on Windows, macOS and Linux: 26 tickets, merged 25 hours after they were filed ([#546](https://github.com/Doofess/claude-setup/pull/546)).
+- **Problems stopped before `main`.** In that pull request, review found that a program dropped in the wrong folder could run in place of the real one. Reviews have led to about 1,000 fixes, large and small, across 120 [merged pull requests](https://github.com/Doofess/claude-setup/pulls?q=is%3Apr+is%3Amerged).
+- **Installed for real, on every pull request.** CI now does it on a throwaway Windows, macOS and Ubuntu machine. More than 2,000 tests cover the installers, the guards and the agents' files.
 
-- **Focused Context.** Grep dumps, stack traces and failed test runs stay in the agent's window. The lead gets the outcome back, so its context fills slowly and early decisions survive.
-- **On-Demand Loading.** At user level there are no hooks, MCP servers, language servers or agents. An agent's MCP server starts with that agent and stops with it.
-- **Usage Optimization.** Model and effort follow the job: Opus at `high` for the two code builders, Haiku at `low` for the test runner. A skill that is not loaded costs nothing.
-- **Parallel Work.** Three to four agents run at once when the work splits. Each builder works in its own worktree, fresh per ticket.
-- **Least Privilege.** Builders cannot push. The merger cannot touch `main`. Scouts are read-only. A guard that cannot run refuses the call.
-- **Fresh Eyes.** Three verifiers and a pre-merge review check what the builders made, with none of the builder's trial and error in their context.
+## What you get
 
-Note: this pays off on multi-step work, at the cost of a slower start and a lead that must brief well. A lookup or a one-line fix the lead still does itself.
+- **Focused Context.** Stack traces, search dumps and failed test runs stay with the agent that made them. The Lead gets the result, and keeps its context for the plan.
+- **The right model for each job.** Opus at high effort writes the code. A test run on its own goes to Haiku at low effort.
+- **Small jobs stay light.** A plain `claude` starts with no guards, no MCP servers and no Roster. The browser starts with the one agent that uses it, and stops with it.
+- **Mistakes stopped early.** Guards check an agent's commands before they run. Builders can't push. The merger can't touch `main`. If an agent's guard can't run, the command is refused.
+- **A memory that lasts.** The Lead keeps a wiki of decisions, findings and lessons. Tomorrow's session picks up from there, on any of your PCs.
+- **A team per project.** The Lead, the Roster and a plugin with the project's skills live in the project's own repo.
+
+## When not to use it
+
+A small fix doesn't need a team. The setup starts slower and needs a good brief. It earns that back on work with many steps.
+
+The guards catch honest mistakes. They are not a security boundary.
 
 ## Install
 
-I built this for my own PCs. Clone it and adapt it.
+I built this for my own PCs. Clone it, then make it yours. You need Git, Python 3.11 or later and Claude Code. [SETUP.md](SETUP.md) names the rest.
 
-`install.py` sets up a PC on Windows, macOS, Ubuntu or Debian: the global rules, the skills, Matt Pocock's plugin, the `lead` command with the lead plugin, and the wiki's clone. By choice it adds better-tui (a status bar and session cards) and a synced folder for memory and keybindings. It sets no font, colour theme or status line.
+```
+git clone https://github.com/Doofess/claude-setup
+cd claude-setup
+claude "Set up this PC with SETUP.md"
+```
 
-To set up a PC, point an agent at [SETUP.md](SETUP.md). Git, Python 3.11 or later and Claude Code must be there first.
+The agent asks for your choices, runs `install.py` and checks the result. It merges into your Claude Code settings, and backs up a file before it replaces it.
 
-Update and check:
+To update:
 
 ```
 git pull
@@ -51,20 +61,27 @@ python install.py            # python3 on macOS and Linux
 python install.py --check    # changes nothing
 ```
 
-Note: `install.ps1` is the older installer, for Windows only. It stays on a Windows PC that it set up, until `install.py` first runs there.
+## Build a Roster for any project
+
+1. **Start from the project's history.** Make an agent for each job that keeps coming back.
+2. **Split by kind of work.** Builders write the code. Scouts find the facts first. Verifiers run it and report. A merger brings the branches together.
+3. **Draw the areas.** Each builder owns one part of the codebase, so one ticket needs one builder.
+4. **Give each agent only its own tools, skills, guards and model.**
+5. **Put the know-how in the agent's file.** Its commands and pitfalls live there, so briefs stay short.
+
+Then add the [lead agent](docs/manual.md#lead-agents) and type `lead` in the project. This repo's own Lead and nine agents are the worked example: [`.claude/agents`](.claude/agents).
 
 ## Status
 
-- In daily use on Windows, under `install.ps1`. `install.py` is new, and with it the setup on macOS and Linux.
-- CI installs the setup for real on Windows, macOS and Ubuntu, on every pull request. Debian has not been run.
-- Windows only for now: the terminal setup and the live checker's browser.
-- Another Linux is not supported. The setup has no releases.
+- I use it daily on Windows. A full setup also passed on Ubuntu, in WSL. macOS is proven in CI only.
+- Debian has not been run. No other Linux is supported.
+- Windows only for now: the terminal setup, and the agent that screenshots windows and web pages.
+- `install.ps1` is the older, Windows-only installer. It goes once both my PCs have moved.
 
 ## Docs
 
-- [SETUP.md](SETUP.md): the guide an agent follows to set up a PC.
-- [docs/manual.md](docs/manual.md): daily use, [lead agents](docs/manual.md#lead-agents) and [the roster](docs/manual.md#the-roster). Its setup section describes `install.ps1`.
-- `CLAUDE.md`: what lives where in this repo, and its tests.
+- [SETUP.md](SETUP.md): the guide your agent follows to set up a PC.
+- [docs/manual.md](docs/manual.md): daily use, [lead agents](docs/manual.md#lead-agents) and [the roster](docs/manual.md#the-roster). Parts of it still describe `install.ps1`.
 
 ## License
 
