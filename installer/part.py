@@ -34,9 +34,17 @@ class Part:
 
     def files(self, run):
         """The whole files it owns, path on the PC to bytes. Only reads, as a check asks too. The run does the rest: it
-        stops at one that is the person's, records them, backs up and writes each that is missing or differs. A file
-        that holds something of the person's too (a settings file) is not one of these: change it in install()."""
+        stops at one that is the person's, records them, backs up and writes each that is missing or differs, and with
+        roots() removes those it has no more. A file that holds something of the person's too (a settings file) is not one
+        of these: change it in install()."""
         return {}
+
+    def roots(self, run):
+        """The folders files() puts its files in, for a part whose files come from the commit alone. Naming them has the
+        run remove each file it recorded for the part that files() has no more, and each folder that leaves empty, but
+        never these. Why a part opts in: one that forgets to leaves litter, where one that forgot to opt out would lose
+        the person's own data, as files() may also leave a file out for a choice of theirs or a folder that is away."""
+        return ()
 
     def install(self, run):
         """What files() cannot say, after they are written: an installed program, a changed settings file (through

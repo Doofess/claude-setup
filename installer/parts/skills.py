@@ -20,6 +20,9 @@ class Skills(Part):
         return {run.claude / "skills" / path: data for path, data in found.items()
                 if path.split("/")[0] + "/SKILL.md" in found}
 
+    def roots(self, run):
+        return (run.claude / "skills",)
+
     def rows(self, run):
         skills, folder = {}, run.claude / "skills"
         for path, data in run.files(self).items():

@@ -32,6 +32,9 @@ class Designer(Part):
     def files(self, run):
         return {**launchers.wrappers(run, "designer"), **self.settings(run)}
 
+    def roots(self, run):
+        return launchers.folder(run), run.claude
+
     def settings(self, run):
         """The settings file, path to bytes. Why the effort is in it: a session started with --agent ignores the agent's
         own (2.1.336)."""

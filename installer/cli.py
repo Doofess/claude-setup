@@ -6,7 +6,7 @@ import pkgutil
 import subprocess
 import sys
 
-from . import config, parts, report
+from . import config, dropped, parts, report
 from .checkout import ANY_CHECKOUT, Checkout
 from .jsonfile import Unreadable
 from .run import Run
@@ -112,11 +112,14 @@ def main(root, argv):
             return again_under_lock(root, argv)
         if not why:
             found = run.on(found)
+            before = run.state.values.get("files", {})
             why = run.record(found)
         if why:
             print("install.py: " + why, file=sys.stderr)
             return 1
         config.tell_carried(run)
         install(run, found)
-    rows = [config.row(run, fault), *(row for part in found for row in run.rows(part))]
+        # Why last: a run that is cut off leaves too much on the PC, never too little, and the next one finishes it.
+        dropped.remove(run, found, before)
+    rows = [config.row(run, fault), *(row for part in found for row in run.rows(part)), *dropped.row(run, found)]
     return report.finish(rows, run.failures, "run " + run.checkout.command(), args.json)

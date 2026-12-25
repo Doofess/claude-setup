@@ -106,6 +106,21 @@ class RowsTest(RowsBase):
         self.installed()
         self.assertEqual(self.rows(), rows)
 
+    def test_a_file_the_designer_no_longer_has_goes_once_the_designer_is_on(self):
+        self.installed()
+        old = self.pc.home / ".claude/designer-settings.json"
+        module = self.pc.clone / "installer/parts/designer.py"
+        module.write_text(module.read_text("utf-8").replace('"designer-settings.json"', '"renamed.json"'), "utf-8")
+        self.installed("--no-designer")
+        self.assertRow("Dropped files", "ok")  # turned off, it keeps what it has (#554)
+        self.assertTrue(old.exists())
+        self.pc.choose(designer=True)
+        self.assertRow("Dropped files", "FAIL", "~/.claude/designer-settings.json")
+        self.installed()
+        self.assertFalse(old.exists())
+        self.assertTrue(old.with_name("renamed.json").exists())
+        self.assertEqual(len([*(self.pc.home / ".claude/backups").glob("*/.claude/designer-settings.json")]), 1)
+
     def test_the_taste_notes_have_a_folder_in_the_synced_folder(self):
         notes = self.pc.home / "Synced/designer"
         self.assertRow("Taste notes folder", "FAIL", "not there")
