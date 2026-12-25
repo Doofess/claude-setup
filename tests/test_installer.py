@@ -1229,13 +1229,14 @@ os.unlink = os.remove = unlink
 
     def test_a_run_that_is_cut_off_leaves_too_much_and_the_next_one_finishes_it(self):
         self.installed({"skills/old/SKILL.md": "same\n", "skills/old/old.py": "1\n", "workflows/old.js": "// old\n"})
-        self.ship({"skills/new/SKILL.md": "same\n", "workflows/new.js": "// new\n"}, drop=("skills/old", "workflows/old.js"))
+        # The workflows only lose one: with a new file of their own, theirs would wait for that one, whatever the order.
+        self.ship({"skills/new/SKILL.md": "same\n"}, drop=("skills/old", "workflows/old.js"))
         for how in ("os._exit(3)", "real(path); os._exit(3)"):  # before the file goes, and right after it
             with self.subTest(how):
                 self.pc.patch(self.UNREMOVABLE % how)
                 self.assertEqual(self.pc.install().code, 3)
                 self.pc.unpatch()
-                for rel in ("skills/new/SKILL.md", "workflows/new.js", "workflows/old.js"):
+                for rel in ("skills/new/SKILL.md", "workflows/old.js"):
                     self.assertTrue((self.claude / rel).exists(), rel)
                 self.assertTrue((self.claude / "skills/old").exists())
         self.installed()
